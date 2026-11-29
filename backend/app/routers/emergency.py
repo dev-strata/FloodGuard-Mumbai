@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.services.emergency import compute_civic_playbook, compute_medical_isolation
 from app.services.hydrology import evaluate_graph_hydrology
 from app.services.security import require_operator, verify_operator_token
+from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
@@ -45,9 +46,10 @@ async def get_medical_isolation(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports)
+    sensors = sensor_store.list_active_sensors()
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
 
-    return compute_medical_isolation(g, hydro_map, hospitals, hotspots, telemetry, reports)
+    return compute_medical_isolation(g, hydro_map, hospitals, hotspots, telemetry, reports, sensors=sensors)
 
 
 @router.get("/civic-playbook", dependencies=[Depends(require_operator)])
@@ -66,4 +68,5 @@ async def get_civic_playbook(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
-    return compute_civic_playbook(hotspots, telemetry, reports)
+    sensors = sensor_store.list_active_sensors()
+    return compute_civic_playbook(hotspots, telemetry, reports, sensors=sensors)

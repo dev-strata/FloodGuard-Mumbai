@@ -1,0 +1,66 @@
+{
+  "snapshots": [],
+  "archive": [
+    {
+      "id": "hist-2019-07-02",
+      "eventDate": "2019-07-02",
+      "ward": "P/N",
+      "corridorName": "Malad Subway & Milan Subway Corridors",
+      "durationHours": 9.5,
+      "peakRainfallMm24h": 375.2,
+      "causeSummary": "Extreme 24h monsoon burst coupled with high Arabian Sea spring tide; low-HAND railway subways inundated.",
+      "recordType": "historical_reference",
+      "sourceAttribution": "Documented IMD Santacruz / BMC Monsoon Archive Reference (2019)",
+      "isSimulated": false
+    },
+    {
+      "id": "hist-2020-08-05",
+      "eventDate": "2020-08-05",
+      "ward": "D",
+      "corridorName": "Pedder Road, Hindmata & South Mumbai Lowlands",
+      "durationHours": 7.0,
+      "peakRainfallMm24h": 331.8,
+      "causeSummary": "Intense Colaba cloudburst + gusting onshore winds overwhelming gravity outfalls.",
+      "recordType": "historical_reference",
+      "sourceAttribution": "Documented IMD Colaba / BMC Monsoon Archive Reference (2020)",
+      "isSimulated": false
+    },
+    {
+      "id": "hist-2021-07-18",
+      "eventDate": "2021-07-18",
+      "ward": "M/W",
+      "corridorName": "Chembur Shell Colony, Vikhroli & Kurla LBS",
+      "durationHours": 8.0,
+      "peakRainfallMm24h": 253.0,
+      "causeSummary": "Mithi River catchment runoff spike + hill-slope drainage congestion.",
+      "recordType": "historical_reference",
+      "sourceAttribution": "Documented IMD / BMC Monsoon Research Reference (2021)",
+      "isSimulated": false
+    },
+    {
+      "id": "hist-2023-07-26",
+      "eventDate": "2023-07-26",
+      "ward": "K/W",
+      "corridorName": "Andheri Subway & Sion Circle",
+      "durationHours": 5.5,
+      "peakRainfallMm24h": 182.4,
+      "causeSummary": "Short-duration intense rainfall peak coinciding with >4.4m high tide.",
+      "recordType": "historical_reference",
+      "sourceAttribution": "Documented Public News & BMC Advisory Reference (2023)",
+      "isSimulated": false
+    },
+    {
+      "id": "hist-2024-07-08",
+      "eventDate": "2024-07-08",
+      "ward": "F/N",
+      "corridorName": "King's Circle, Dadar TT & Mankhurd Link Road",
+      "durationHours": 6.5,
+      "peakRainfallMm24h": 268.0,
+      "causeSummary": "Overnight 300mm-class cell over Island City and Eastern Suburbs causing rail/road delays.",
+      "recordType": "historical_reference",
+      "sourceAttribution": "Documented IMD / BMC Monsoon Archive Reference (2024)",
+      "isSimulated": false
+    }
+  ],
+  "outcomes": []
+}

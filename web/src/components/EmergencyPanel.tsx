@@ -45,11 +45,11 @@ export default function EmergencyPanel({
         <div className="flex items-center gap-2">
           <Ambulance className="w-4 h-4 text-red-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider">
-            Medical Isolation &amp; 108 Dispatch
+            Medical Access Screening
           </h2>
         </div>
         <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/35">
-          ALS 35 cm Limit
+          ALS Screening
         </span>
       </div>
 
@@ -77,11 +77,14 @@ export default function EmergencyPanel({
 
       {summary.estimatedCitizensInDelayedZones > 0 && (
         <div className="px-3 py-2 rounded-xl bg-red-500/14 border border-red-500/35 text-xs flex items-center justify-between">
-          <span className="text-red-200">Citizens in delayed ambulance zones</span>
+          <span className="text-red-200">Est. catchment exposure (Census 2011)</span>
           <span className="font-mono font-bold text-red-300">
             ~{(summary.estimatedCitizensInDelayedZones / 1000).toFixed(0)}k
           </span>
         </div>
+      )}
+      {isolation.disclaimer && (
+        <p className="text-[10px] opacity-65 leading-snug">{isolation.disclaimer}</p>
       )}
 
       {/* Isolation Zones */}
@@ -121,7 +124,7 @@ export default function EmergencyPanel({
         <div className="space-y-1.5">
           <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60 flex items-center gap-1">
             <MapPin className="w-3 h-3 text-sky-400" />
-            108 Ambulance Pre-Staging Pins
+            Candidate Staging Locations (Simulated)
           </div>
           <div className="max-h-28 overflow-y-auto glass-scroll space-y-1.5 pr-1">
             {standbyPins.slice(0, 5).map((p) => (

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import VEHICLE_THRESHOLDS, settings
 from app.services.hydrology import (
@@ -352,4 +353,118 @@ async def explain_location(
         "summaryText": summary_text,
         "factors": factors,
         "telemetry": telemetry,
+    }
+
+
+class ScenarioCompareBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rainfallMmHr: float = Field(default=75.0, ge=0.0, le=250.0)
+    rainfallDurationHours: float = Field(default=3.0, ge=0.5, le=24.0)
+    tideHeightM: float = Field(default=4.4, ge=0.5, le=5.5)
+    drainageEfficiencyPct: float = Field(default=75.0, ge=20.0, le=100.0)
+    drainInterventionBoostPct: float = Field(default=0.0, ge=0.0, le=50.0)
+    offlineMode: bool = False
+
+
+def _summarize_hydro(g, hydro_map: dict) -> tuple[dict, dict[str, list[float]]]:
+    seen: set[tuple[str, str]] = set()
+    scores: list[float] = []
+    high_cnt = 0
+    severe_cnt = 0
+    rec_sum = 0
+    ward_scores: dict[str, list[float]] = {}
+
+    for u, v, data in g.edges(data=True):
+        pair = (min(u, v), max(u, v))
+        if pair in seen:
+            continue
+        seen.add(pair)
+        h = hydro_map[(u, v)]
+        sc = float(h["risk_score"])
+        scores.append(sc)
+        if sc >= 50.0:
+            high_cnt += 1
+        if sc >= 75.0:
+            severe_cnt += 1
+        rec_sum += int(h["drainage_recovery_mins"])
+        w = str(data.get("ward", "Mumbai"))
+        ward_scores.setdefault(w, []).append(sc)
+
+    n = max(1, len(scores))
+    summary = {
+        "avgRiskScore": round(sum(scores) / n, 1),
+        "highRiskSegments": high_cnt,
+        "severeSegments": severe_cnt,
+        "avgRecoveryMins": int(round(rec_sum / n)),
+    }
+    return summary, ward_scores
+
+
+@router.post("/scenarios/compare")
+async def compare_what_if_scenario(request: Request, body: ScenarioCompareBody):
+    """
+    Reproducible What-If scenario comparison against current baseline.
+    Strictly tagged `isSimulated = True` and never written to real observation/evaluation logs.
+    """
+    g = request.app.state.road_graph
+    reports = report_store.list_active_reports()
+    sensors = sensor_store.list_active_sensors()
+
+    baseline_tel = await resolve_telemetry(offline_mode=body.offlineMode)
+    baseline_hydro = evaluate_graph_hydrology(g, baseline_tel, reports, sensors=sensors)
+    base_sum, base_wards = _summarize_hydro(g, baseline_hydro)
+    base_sum["dataFreshness"] = baseline_tel["provenance"]["status"]
+
+    eff_after = min(100.0, body.drainageEfficiencyPct + body.drainInterventionBoostPct)
+    scen_tel = await resolve_telemetry(
+        rainfall_mm_hr=body.rainfallMmHr,
+        tide_height_m=body.tideHeightM,
+        drainage_efficiency_pct=eff_after,
+        offline_mode=body.offlineMode,
+    )
+    # Scale 6h accumulation by scenario duration for multi-hour stress tests
+    scen_tel["rainfall6hMm"] = round(body.rainfallMmHr * min(6.0, body.rainfallDurationHours), 1)
+    scen_tel["rainfall24hMm"] = round(
+        max(float(scen_tel["rainfall24hMm"]), body.rainfallMmHr * min(12.0, body.rainfallDurationHours)),
+        1,
+    )
+    scen_hydro = evaluate_graph_hydrology(g, scen_tel, reports, sensors=sensors)
+    scen_sum, scen_wards = _summarize_hydro(g, scen_hydro)
+    scen_sum["dataFreshness"] = "simulated"
+
+    ward_deltas = []
+    for w in set(base_wards.keys()) | set(scen_wards.keys()):
+        b_avg = sum(base_wards.get(w, [0.0])) / max(1, len(base_wards.get(w, [])))
+        s_avg = sum(scen_wards.get(w, [0.0])) / max(1, len(scen_wards.get(w, [])))
+        ward_deltas.append(
+            {
+                "ward": w,
+                "baselineRisk": round(b_avg, 1),
+                "scenarioRisk": round(s_avg, 1),
+                "delta": round(s_avg - b_avg, 1),
+            }
+        )
+    ward_deltas.sort(key=lambda x: abs(x["delta"]), reverse=True)
+
+    variables_changed = [
+        f"Rainfall: {baseline_tel['rainfallMmHr']} -> {body.rainfallMmHr:.1f} mm/hr ({body.rainfallDurationHours:.1f}h duration)",
+        f"Tide context: {baseline_tel['tideHeightM']} -> {body.tideHeightM:.2f}m",
+        f"Drainage efficiency: {baseline_tel['drainageEfficiencyPct']}% -> {eff_after:.0f}%",
+    ]
+    if body.drainInterventionBoostPct > 0:
+        variables_changed.append(f"Hypothetical drain clearance boost: +{body.drainInterventionBoostPct:.0f}%")
+
+    return {
+        "isSimulated": True,
+        "variablesChanged": variables_changed,
+        "baselineSummary": base_sum,
+        "scenarioSummary": scen_sum,
+        "delta": {
+            "avgRiskDelta": round(scen_sum["avgRiskScore"] - base_sum["avgRiskScore"], 1),
+            "highRiskSegmentsDelta": scen_sum["highRiskSegments"] - base_sum["highRiskSegments"],
+            "severeSegmentsDelta": scen_sum["severeSegments"] - base_sum["severeSegments"],
+            "avgRecoveryMinsDelta": scen_sum["avgRecoveryMins"] - base_sum["avgRecoveryMins"],
+        },
+        "topWardDeltas": ward_deltas[:8],
     }

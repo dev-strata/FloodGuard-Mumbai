@@ -272,6 +272,9 @@ export interface IsolationZone {
 export interface AmbulanceStandbyPin {
   id: string;
   callsign: string;
+  label: string;
+  isSimulated: true;
+  screeningCriteria: string;
   lat: number;
   lng: number;
   targetWard: string;
@@ -282,6 +285,9 @@ export interface AmbulanceStandbyPin {
 
 export interface MedicalIsolationResponse {
   telemetry: TelemetryCondition;
+  populationSource: string;
+  populationMethodology: string;
+  disclaimer: string;
   summary: {
     totalHospitals: number;
     accessibleHospitals: number;
@@ -305,6 +311,9 @@ export interface CivicPlaybookAction {
   lat: number;
   lng: number;
   triggerMetric: string;
+  triggerRule: string;
+  supportingEvidence: string;
+  isRecommendedSimulated: true;
   actionType:
     | 'dewatering_pump'
     | 'traffic_diversion'
@@ -318,6 +327,7 @@ export interface CivicPlaybookAction {
 export interface CivicPlaybookResponse {
   telemetry: TelemetryCondition;
   alertLevel: 'NORMAL' | 'ORANGE_ALERT' | 'RED_ALERT_TIDAL_LOCK';
+  disclaimer: string;
   actions: CivicPlaybookAction[];
   wardReadiness: Array<{
     ward: string;
@@ -325,6 +335,108 @@ export interface CivicPlaybookResponse {
     activeHotspots: number;
     pumpUtilizationPct: number;
     avgRecoveryMins: number;
+  }>;
+}
+
+export type IncidentStatus =
+  | 'new'
+  | 'reviewing'
+  | 'acknowledged'
+  | 'assigned'
+  | 'in_progress'
+  | 'resolved'
+  | 'rejected';
+
+export interface IncidentStatusHistoryEntry {
+  status: IncidentStatus;
+  timestamp: string;
+  actor: string;
+  notes?: string;
+}
+
+export interface FloodIncident {
+  id: string;
+  title: string;
+  locationName: string;
+  ward: string;
+  lat: number;
+  lng: number;
+  severity: RiskCategory;
+  triggerReason: string;
+  evidenceClassification: EvidenceStatus;
+  dataFreshness: TelemetryStatus;
+  linkedReportIds: string[];
+  linkedSensorIds: string[];
+  assignedTask: string;
+  assignedTeam: string;
+  operatorNotes: string;
+  status: IncidentStatus;
+  statusHistory: IncidentStatusHistoryEntry[];
+  isSimulated: boolean;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface FloodArchiveEvent {
+  id: string;
+  eventDate: string;
+  ward: string;
+  corridorName: string;
+  durationHours: number;
+  peakRainfallMm24h: number;
+  causeSummary: string;
+  recordType: 'historical_reference' | 'recorded_outcome';
+  sourceAttribution: string;
+  isSimulated: false;
+}
+
+export interface EvaluationMetricsResponse {
+  evaluationStatus: 'computed' | 'insufficient_data';
+  minimumRequiredOutcomes: number;
+  realOutcomesCount: number;
+  excludedSimulatedCount: number;
+  precision: number | null;
+  recall: number | null;
+  f1Score: number | null;
+  accuracy: number | null;
+  confusionMatrix: {
+    tp: number;
+    fp: number;
+    tn: number;
+    fn: number;
+  } | null;
+  explanation: string;
+}
+
+export interface ScenarioCompareResponse {
+  isSimulated: true;
+  variablesChanged: string[];
+  baselineSummary: {
+    avgRiskScore: number;
+    highRiskSegments: number;
+    severeSegments: number;
+    avgRecoveryMins: number;
+    dataFreshness: TelemetryStatus;
+  };
+  scenarioSummary: {
+    avgRiskScore: number;
+    highRiskSegments: number;
+    severeSegments: number;
+    avgRecoveryMins: number;
+    dataFreshness: 'simulated';
+  };
+  delta: {
+    avgRiskDelta: number;
+    highRiskSegmentsDelta: number;
+    severeSegmentsDelta: number;
+    avgRecoveryMinsDelta: number;
+  };
+  topWardDeltas: Array<{
+    ward: string;
+    baselineRisk: number;
+    scenarioRisk: number;
+    delta: number;
   }>;
 }
 

@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import emergency, reports, risk, routing, sensors
+from app.routers import emergency, incidents, memory, reports, risk, routing, sensors
 
 
 def _load_geojson_properties(path: Path) -> list[dict]:
@@ -63,6 +63,8 @@ app.include_router(routing.router)
 app.include_router(emergency.router)
 app.include_router(reports.router)
 app.include_router(sensors.router)
+app.include_router(incidents.router)
+app.include_router(memory.router)
 
 
 @app.get("/health")
