@@ -13,7 +13,9 @@ from app.services.hydrology import (
     haversine_m,
     match_citizen_override,
 )
+from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
+from app.services.verification import resolve_corridor_evidence
 from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["risk"])
@@ -58,7 +60,8 @@ async def get_risk_grid(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports)
+    sensors = sensor_store.list_active_sensors()
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
 
     features = []
     counts = {"safe": 0, "caution": 0, "deep": 0, "critical": 0}
@@ -66,6 +69,8 @@ async def get_risk_grid(
     recovery_sum = 0
     risk_sum = 0.0
     uncertain_drainage = 0
+    predicted_only = 0
+    observed_corroborated = 0
     seen_undirected: set[tuple[str, str]] = set()
 
     for u, v, data in g.edges(data=True):
@@ -81,6 +86,11 @@ async def get_risk_grid(
             tidal_lock_corridors += 1
         if not hydro["drainage_data_known"]:
             uncertain_drainage += 1
+        ev_status = str(hydro.get("evidence_status", "predicted_risk"))
+        if ev_status == "predicted_risk":
+            predicted_only += 1
+        else:
+            observed_corroborated += 1
         recovery_sum += int(hydro["drainage_recovery_mins"])
         risk_sum += float(hydro["risk_score"])
 
@@ -108,6 +118,8 @@ async def get_risk_grid(
                     "predictionTime": hydro["prediction_time"],
                     "forecastHorizon": hydro["forecast_horizon"],
                     "dataFreshness": hydro["data_freshness"],
+                    "evidenceStatus": ev_status,
+                    "isSimulatedEvidence": bool(hydro.get("is_simulated_evidence", False)),
                     "depthCm": float(hydro["depth_cm"]),
                     "severity": sev,
                     "drainageRecoveryMins": int(hydro["drainage_recovery_mins"]),
@@ -132,6 +144,8 @@ async def get_risk_grid(
             "tidalLockCorridors": tidal_lock_corridors,
             "avgRiskScore": round(risk_sum / max(1, total), 1),
             "uncertainDrainageSegments": uncertain_drainage,
+            "predictedOnlySegments": predicted_only,
+            "observedOrCorroboratedSegments": observed_corroborated,
             "avgRecoveryMins": int(round(recovery_sum / max(1, total))),
         },
         "features": features,
@@ -154,15 +168,15 @@ async def get_hotspots(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
+    sensors = sensor_store.list_active_sensors()
     prov = telemetry.get("provenance", {})
 
     out = []
     for spot in hotspots:
         s_lat, s_lng = float(spot["lat"]), float(spot["lng"])
-        override_cm = match_citizen_override(s_lat, s_lng, reports, radius_m=550.0)
-        nearby_reports = sum(
-            1 for r in reports if haversine_m(s_lat, s_lng, float(r["lat"]), float(r["lng"])) <= 650.0
-        )
+        ev = resolve_corridor_evidence(s_lat, s_lng, reports, sensors, radius_m=550.0)
+        override_cm = ev["observed_depth_cm"]
+        nearby_reports = ev["active_reports_count"]
         hydro = compute_segment_risk(
             elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=0.45,
@@ -201,6 +215,7 @@ async def get_hotspots(
                 "confidence": hydro["confidence"],
                 "missingInputs": hydro["missing_inputs"],
                 "modelVersion": hydro["model_version"],
+                "evidenceStatus": ev["evidence_status"],
                 "depthCm": float(hydro["depth_cm"]),
                 "severity": hydro["severity"],
                 "tidalLockActive": float(hydro["tidal_context_pts"]) >= 5.0,
@@ -232,6 +247,7 @@ async def explain_location(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
+    sensors = sensor_store.list_active_sensors()
     prov = telemetry.get("provenance", {})
 
     best_edge = None
@@ -260,7 +276,8 @@ async def explain_location(
     target_name = str(best_edge.get("name", "Mumbai Corridor")) if best_edge else "Mumbai Corridor"
     ward = str(best_edge.get("ward", "Mumbai")) if best_edge else "Mumbai"
 
-    override_cm = match_citizen_override(best_mid[0], best_mid[1], reports, radius_m=550.0)
+    ev = resolve_corridor_evidence(best_mid[0], best_mid[1], reports, sensors, radius_m=550.0)
+    override_cm = ev["observed_depth_cm"]
     hydro = compute_segment_risk(
         elevation_m=elev,
         ground_elevation_m=ground_elev,
@@ -321,6 +338,8 @@ async def explain_location(
         "predictionTime": hydro["prediction_time"],
         "forecastHorizon": FORECAST_HORIZON,
         "dataFreshness": hydro["data_freshness"],
+        "evidenceStatus": ev["evidence_status"],
+        "isSimulatedEvidence": ev["is_simulated_evidence"],
         "handM": hydro["hand_m"],
         "slopePct": hydro["slope_pct"],
         "imperviousPct": hydro["impervious_pct"],

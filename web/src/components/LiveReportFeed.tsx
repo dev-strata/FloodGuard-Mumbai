@@ -81,13 +81,15 @@ export default function LiveReportFeed({
                   <div className="flex items-center gap-1.5 font-mono">
                     <span>Ward {r.ward}</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded ${
-                        r.verified
+                      className={`px-1.5 py-0.5 rounded uppercase ${
+                        r.evidenceStatus === 'verified'
                           ? 'bg-emerald-500/20 text-emerald-300'
+                          : r.evidenceStatus === 'corroborated'
+                          ? 'bg-orange-500/20 text-orange-300'
                           : 'bg-amber-500/15 text-amber-300'
                       }`}
                     >
-                      {r.verified ? 'VERIFIED' : 'UNVERIFIED'}
+                      {r.evidenceStatus || (r.verified ? 'verified' : 'reported')}
                     </span>
                   </div>
                   <button

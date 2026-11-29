@@ -278,8 +278,11 @@ def evaluate_graph_hydrology(
     g: nx.DiGraph,
     telemetry: dict[str, Any],
     reports: list[dict[str, Any]],
+    sensors: list[dict[str, Any]] | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """Evaluate versioned FloodRiskEngine scores, uncertainty, and context for every graph edge."""
+    """Evaluate versioned FloodRiskEngine scores, uncertainty, and separated evidence status."""
+    from app.services.verification import resolve_corridor_evidence
+
     r1h = float(telemetry.get("rainfall1hMm", telemetry.get("rainfallMmHr", 0.0)))
     r6h = float(telemetry.get("rainfall6hMm", r1h * 2.0))
     r24h = float(telemetry.get("rainfall24hMm", r1h * 4.0))
@@ -289,14 +292,15 @@ def evaluate_graph_hydrology(
     prov = telemetry.get("provenance", {})
     freshness = str(prov.get("status", "live"))
     is_fallback = bool(prov.get("isFallback", False))
+    active_sensors = sensors or []
 
     results: dict[tuple[str, str], dict[str, Any]] = {}
     for u, v, data in g.edges(data=True):
         u_n, v_n = g.nodes[u], g.nodes[v]
         mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
         mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
-        report_cm = match_citizen_override(mid_lat, mid_lng, reports, radius_m=520.0)
-        results[(u, v)] = compute_segment_risk(
+        ev = resolve_corridor_evidence(mid_lat, mid_lng, reports, active_sensors, radius_m=520.0)
+        res = compute_segment_risk(
             elevation_m=float(data.get("elevation_m", 4.0)),
             ground_elevation_m=float(data.get("ground_elevation_m", data.get("elevation_m", 4.0))),
             slope_pct=float(data.get("slope_pct", 1.0)),
@@ -315,6 +319,9 @@ def evaluate_graph_hydrology(
             drainage_efficiency_pct=eff,
             data_freshness=freshness,
             is_weather_fallback=is_fallback,
-            citizen_report_depth_cm=report_cm,
+            citizen_report_depth_cm=ev["observed_depth_cm"],
         )
+        res["evidence_status"] = ev["evidence_status"]
+        res["is_simulated_evidence"] = ev["is_simulated_evidence"]
+        results[(u, v)] = res
     return results

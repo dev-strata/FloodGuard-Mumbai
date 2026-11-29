@@ -32,7 +32,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 8,
     averageSpeedKmh: 4.5,
     icon: 'footprints',
-    description: 'Avoids open manhole risk & ankle-deep fast currents (>15 cm)',
+    description: 'Conservative screening assumption: avoids high-risk corridors & manhole hazards',
   },
   two_wheeler: {
     id: 'two_wheeler',
@@ -42,7 +42,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 10,
     averageSpeedKmh: 24,
     icon: 'bike',
-    description: 'Exhaust & air-intake clearance limit: 15 cm',
+    description: 'Conservative screening assumption: low intake/stability threshold (~15 cm)',
   },
   sedan: {
     id: 'sedan',
@@ -52,7 +52,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 12,
     averageSpeedKmh: 28,
     icon: 'car',
-    description: 'Door-sill & ECU clearance limit: 20 cm',
+    description: 'Conservative screening assumption: door-sill & ECU exposure (~20 cm)',
   },
   suv: {
     id: 'suv',
@@ -62,7 +62,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 22,
     averageSpeedKmh: 30,
     icon: 'truck',
-    description: 'Higher intake clearance: safe up to 38 cm',
+    description: 'Conservative screening assumption: higher intake clearance (~38 cm)',
   },
   ambulance: {
     id: 'ambulance',
@@ -72,7 +72,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 20,
     averageSpeedKmh: 38,
     icon: 'ambulance',
-    description: 'Life-support transit clearance: 35 cm max wading depth',
+    description: 'Conservative ALS transit screening assumption (~35 cm)',
     isEmergency: true,
   },
   fire_truck: {
@@ -83,7 +83,7 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
     cautionDepthCm: 40,
     averageSpeedKmh: 26,
     icon: 'shield-alert',
-    description: 'High-axle rescue & evacuation unit: safe up to 65 cm',
+    description: 'Conservative high-axle rescue screening assumption (~65 cm)',
     isEmergency: true,
   },
 };

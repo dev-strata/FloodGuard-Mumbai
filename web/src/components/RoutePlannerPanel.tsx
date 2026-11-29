@@ -68,11 +68,11 @@ export default function RoutePlannerPanel({
         <div className="flex items-center gap-2">
           <Navigation className="w-4 h-4 text-cyan-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider">
-            Vehicle-Clearance Safe Router
+            Hazard-Aware Route Comparison
           </h2>
         </div>
-        <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-          Max {profile.maxSafeDepthCm} cm
+        <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+          Screening ~{profile.maxSafeDepthCm} cm
         </span>
       </div>
 
@@ -196,18 +196,18 @@ export default function RoutePlannerPanel({
         disabled={loading}
         className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 disabled:opacity-60 transition-all"
       >
-        <span>{loading ? 'Computing Flood-Safe Path...' : 'Calculate Vehicle-Safe Route'}</span>
+        <span>{loading ? 'Comparing Routes...' : 'Compare Shortest vs Lower-Exposure'}</span>
         <ArrowRight className="w-3.5 h-3.5" />
       </button>
 
-      {/* Safe vs Standard Comparison */}
+      {/* Lower-Hazard vs Shortest Comparison */}
       {routeResult && (
         <div className="mt-3 pt-3 border-t border-slate-800/70 space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl p-2.5 bg-cyan-500/12 border border-cyan-500/35">
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-cyan-300 font-semibold">
-                <span>FloodGuard Safe</span>
-                {routeResult.safeRoute.isSafeForVehicle ? (
+                <span>Lower Hazard</span>
+                {routeResult.safeRoute.meetsScreeningCriteria ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
@@ -217,7 +217,7 @@ export default function RoutePlannerPanel({
                 {routeResult.safeRoute.etaMinutes} min • {routeResult.safeRoute.distanceKm} km
               </div>
               <div className="font-mono text-[11px] text-emerald-400 mt-0.5">
-                Max depth: {routeResult.safeRoute.maxEncounteredDepthCm} cm
+                Peak exposure: {routeResult.safeRoute.maxRiskScore}/100
               </div>
             </div>
 
@@ -227,8 +227,8 @@ export default function RoutePlannerPanel({
               }`}
             >
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-70 font-semibold">
-                <span>Standard GPS</span>
-                {routeResult.standardRoute.impassableSegments > 0 && (
+                <span>Shortest Path</span>
+                {routeResult.standardRoute.highHazardSegments > 0 && (
                   <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
                 )}
               </div>
@@ -238,38 +238,62 @@ export default function RoutePlannerPanel({
               </div>
               <div
                 className={`font-mono text-[11px] mt-0.5 ${
-                  routeResult.standardRoute.impassableSegments > 0
+                  routeResult.standardRoute.highHazardSegments > 0
                     ? 'text-red-400'
                     : 'opacity-70'
                 }`}
               >
-                Max depth: {routeResult.standardRoute.maxEncounteredDepthCm} cm
+                Peak exposure: {routeResult.standardRoute.maxRiskScore}/100
               </div>
             </div>
           </div>
 
-          {routeResult.comparison.depthReductionCm > 0 && (
+          {routeResult.comparison.riskReductionScore > 0 && (
             <div className="px-2.5 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-[11px] text-emerald-300">
-              Detour saves{' '}
+              Detour reduces peak exposure by{' '}
               <span className="font-mono font-bold">
-                {routeResult.comparison.depthReductionCm} cm
+                {routeResult.comparison.riskReductionScore} pts
               </span>{' '}
-              peak water &amp; avoids{' '}
+              &amp; avoids{' '}
               <span className="font-mono font-bold">
-                {routeResult.comparison.avoidedCriticalSegments}
+                {routeResult.comparison.avoidedHighHazardSegments}
               </span>{' '}
-              impassable segments (+{routeResult.comparison.detourExtraKm} km).
+              high-hazard segments (+{routeResult.comparison.detourExtraKm} km).
+            </div>
+          )}
+
+          {(routeResult.originSnapMeters > 350 ||
+            routeResult.destSnapMeters > 350 ||
+            routeResult.safeRoute.uncertainDrainageSegments > 0) && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200 space-y-0.5">
+              {(routeResult.originSnapMeters > 350 || routeResult.destSnapMeters > 350) && (
+                <div>
+                  Graph snap: origin {routeResult.originSnapMeters.toFixed(0)}m, dest{' '}
+                  {routeResult.destSnapMeters.toFixed(0)}m
+                </div>
+              )}
+              {routeResult.safeRoute.uncertainDrainageSegments > 0 && (
+                <div>
+                  {routeResult.safeRoute.uncertainDrainageSegments} segment(s) have unmapped local
+                  drainage (uncertainty penalty applied).
+                </div>
+              )}
             </div>
           )}
 
           {/* Turn Hints */}
-          <div className="space-y-1 max-h-28 overflow-y-auto glass-scroll pr-1">
+          <div className="space-y-1 max-h-24 overflow-y-auto glass-scroll pr-1">
             {routeResult.safeRoute.turnHints.map((hint, i) => (
               <div key={i} className="text-[11px] opacity-80 flex items-start gap-1.5">
                 <span className="font-mono text-cyan-400 text-[10px] mt-0.5">0{i + 1}</span>
                 <span>{hint}</span>
               </div>
             ))}
+          </div>
+
+          <div className="text-[10px] opacity-60 leading-snug">
+            {routeResult.screeningAssumptions?.[2] ||
+              'Lower estimated hazard exposure — not an absolute guarantee of road passability.'}
           </div>
         </div>
       )}

@@ -18,9 +18,17 @@ const RISK_LABEL: Record<string, string> = {
   severe: 'Severe Risk',
 };
 
+const EVIDENCE_LABEL: Record<string, { label: string; cls: string }> = {
+  predicted_risk: { label: 'Predicted Risk', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  reported: { label: 'Reported (Unverified)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
+  corroborated: { label: 'Corroborated', cls: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
+  verified: { label: 'Verified Observed', cls: 'bg-red-500/20 text-red-300 border-red-500/40' },
+};
+
 export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps) {
   const isDark = theme === 'dark';
   const sevStyle = SEVERITY_COLORS[data.severity];
+  const evBadge = EVIDENCE_LABEL[data.evidenceStatus] || EVIDENCE_LABEL.predicted_risk;
 
   return (
     <div
@@ -47,6 +55,14 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-300">
               {data.modelVersion}
             </span>
+            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${evBadge.cls}`}>
+              {evBadge.label}
+            </span>
+            {data.isSimulatedEvidence && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
+                Simulated Sensor
+              </span>
+            )}
           </div>
           <h3 className="text-sm font-semibold mt-1.5 leading-snug">{data.targetName}</h3>
         </div>

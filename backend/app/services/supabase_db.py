@@ -12,6 +12,7 @@ from app.services.hydrology import classify_severity, haversine_m
 IST = timezone(timedelta(hours=5, minutes=30))
 
 ALLOWED_HAZARD_TYPES = {"waterlogging", "drain_overflow", "subway_flood", "road_closure"}
+ALLOWED_TRANSITIONS = {"corroborated", "verified", "resolved", "rejected"}
 
 
 class DuplicateReportError(Exception):
@@ -20,9 +21,8 @@ class DuplicateReportError(Exception):
 
 class CitizenReportStore:
     """
-    PostGIS-backed citizen flood report repository via Supabase (using backend service-role
-    or configured key), with local JSON spatial store fallback when Supabase is unset/offline.
-    Stores ZERO PII (no names, no contact numbers).
+    PostGIS-backed citizen flood report repository with 5-state evidence verification
+    (reported -> corroborated -> verified -> resolved / rejected) and zero PII.
     """
 
     def __init__(self) -> None:
@@ -56,12 +56,23 @@ class CitizenReportStore:
         return "P/N" if lat < 19.20 else "R/N"
 
     def _strip_pii(self, record: dict[str, Any]) -> dict[str, Any]:
-        """Defensively strip any legacy PII fields before returning or persisting."""
         clean = dict(record)
         clean.pop("reporterName", None)
         clean.pop("contactNumber", None)
         clean.pop("reporter_name", None)
         clean.pop("contact_number", None)
+        # Ensure Phase 3 verification fields exist on legacy records
+        status = clean.get("evidenceStatus") or ("verified" if clean.get("verified") else "reported")
+        clean["evidenceStatus"] = status
+        clean["verified"] = status == "verified"
+        clean.setdefault("corroborationReason", None)
+        clean.setdefault("operatorNotes", "")
+        clean.setdefault("verifiedAt", None)
+        clean.setdefault("resolvedAt", None)
+        clean.setdefault(
+            "statusHistory",
+            [{"status": status, "timestamp": clean.get("createdAt", ""), "actor": "system"}],
+        )
         return clean
 
     def _load_or_seed_local(self) -> None:
@@ -74,6 +85,9 @@ class CitizenReportStore:
                 pass
 
         now = datetime.now(IST)
+        t1 = (now - timedelta(minutes=18)).isoformat()
+        t2 = (now - timedelta(minutes=11)).isoformat()
+        t3 = (now - timedelta(minutes=26)).isoformat()
         self._memory_reports = [
             {
                 "id": "rep-seed-hindmata",
@@ -89,8 +103,14 @@ class CitizenReportStore:
                 "vehicleStuck": True,
                 "photoUrl": None,
                 "upvotes": 14,
+                "evidenceStatus": "reported",
+                "corroborationReason": None,
+                "operatorNotes": "",
+                "verifiedAt": None,
+                "resolvedAt": None,
+                "statusHistory": [{"status": "reported", "timestamp": t1, "actor": "citizen"}],
                 "verified": False,
-                "createdAt": (now - timedelta(minutes=18)).isoformat(),
+                "createdAt": t1,
                 "expiresAt": (now + timedelta(hours=3)).isoformat(),
             },
             {
@@ -107,8 +127,14 @@ class CitizenReportStore:
                 "vehicleStuck": True,
                 "photoUrl": None,
                 "upvotes": 22,
+                "evidenceStatus": "reported",
+                "corroborationReason": None,
+                "operatorNotes": "",
+                "verifiedAt": None,
+                "resolvedAt": None,
+                "statusHistory": [{"status": "reported", "timestamp": t2, "actor": "citizen"}],
                 "verified": False,
-                "createdAt": (now - timedelta(minutes=11)).isoformat(),
+                "createdAt": t2,
                 "expiresAt": (now + timedelta(hours=3)).isoformat(),
             },
             {
@@ -125,8 +151,14 @@ class CitizenReportStore:
                 "vehicleStuck": False,
                 "photoUrl": None,
                 "upvotes": 7,
+                "evidenceStatus": "reported",
+                "corroborationReason": None,
+                "operatorNotes": "",
+                "verifiedAt": None,
+                "resolvedAt": None,
+                "statusHistory": [{"status": "reported", "timestamp": t3, "actor": "citizen"}],
                 "verified": False,
-                "createdAt": (now - timedelta(minutes=26)).isoformat(),
+                "createdAt": t3,
                 "expiresAt": (now + timedelta(hours=3)).isoformat(),
             },
         ]
@@ -142,7 +174,7 @@ class CitizenReportStore:
         except Exception:
             pass
 
-    def list_active_reports(self) -> list[dict[str, Any]]:
+    def list_active_reports(self, include_closed: bool = False) -> list[dict[str, Any]]:
         if self._client is not None:
             try:
                 now_iso = datetime.now(IST).isoformat()
@@ -151,7 +183,8 @@ class CitizenReportStore:
                     .select(
                         "id, client_report_id, lat, lng, location_name, ward, hazard_type, "
                         "reported_depth_cm, severity, description, vehicle_stuck, photo_url, "
-                        "upvotes, verified, created_at, expires_at"
+                        "upvotes, evidence_status, corroboration_reason, operator_notes, "
+                        "verified_at, resolved_at, status_history, verified, created_at, expires_at"
                     )
                     .gt("expires_at", now_iso)
                     .order("created_at", desc=True)
@@ -160,46 +193,56 @@ class CitizenReportStore:
                 )
                 rows = res.data or []
                 if rows:
-                    return [
-                        {
-                            "id": str(row["id"]),
-                            "clientReportId": row.get("client_report_id"),
-                            "lat": float(row["lat"]),
-                            "lng": float(row["lng"]),
-                            "locationName": row["location_name"],
-                            "ward": row.get("ward", "Mumbai"),
-                            "hazardType": row.get("hazard_type", "waterlogging"),
-                            "reportedDepthCm": float(row["reported_depth_cm"]),
-                            "severity": row.get("severity") or classify_severity(float(row["reported_depth_cm"])),
-                            "description": row.get("description", ""),
-                            "vehicleStuck": bool(row.get("vehicle_stuck", False)),
-                            "photoUrl": row.get("photo_url"),
-                            "upvotes": int(row.get("upvotes", 1)),
-                            "verified": bool(row.get("verified", False)),
-                            "createdAt": row["created_at"],
-                            "expiresAt": row["expires_at"],
-                        }
-                        for row in rows
-                    ]
+                    out = []
+                    for row in rows:
+                        ev_status = row.get("evidence_status") or ("verified" if row.get("verified") else "reported")
+                        if not include_closed and ev_status in ("resolved", "rejected"):
+                            continue
+                        out.append(
+                            {
+                                "id": str(row["id"]),
+                                "clientReportId": row.get("client_report_id"),
+                                "lat": float(row["lat"]),
+                                "lng": float(row["lng"]),
+                                "locationName": row["location_name"],
+                                "ward": row.get("ward", "Mumbai"),
+                                "hazardType": row.get("hazard_type", "waterlogging"),
+                                "reportedDepthCm": float(row["reported_depth_cm"]),
+                                "severity": row.get("severity") or classify_severity(float(row["reported_depth_cm"])),
+                                "description": row.get("description", ""),
+                                "vehicleStuck": bool(row.get("vehicle_stuck", False)),
+                                "photoUrl": row.get("photo_url"),
+                                "upvotes": int(row.get("upvotes", 1)),
+                                "evidenceStatus": ev_status,
+                                "corroborationReason": row.get("corroboration_reason"),
+                                "operatorNotes": row.get("operator_notes", ""),
+                                "verifiedAt": row.get("verified_at"),
+                                "resolvedAt": row.get("resolved_at"),
+                                "statusHistory": row.get("status_history") or [],
+                                "verified": ev_status == "verified",
+                                "createdAt": row["created_at"],
+                                "expiresAt": row["expires_at"],
+                            }
+                        )
+                    return out
             except Exception:
                 pass
 
         now = datetime.now(IST)
         active = []
         for r in self._memory_reports:
+            clean = self._strip_pii(r)
+            if not include_closed and clean.get("evidenceStatus") in ("resolved", "rejected"):
+                continue
             try:
-                exp = datetime.fromisoformat(r["expiresAt"])
+                exp = datetime.fromisoformat(clean["expiresAt"])
                 if exp > now:
-                    active.append(self._strip_pii(r))
+                    active.append(clean)
             except Exception:
-                active.append(self._strip_pii(r))
+                active.append(clean)
         return sorted(active, key=lambda x: x["createdAt"], reverse=True)
 
     def create_report(self, payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-        """
-        Validate, deduplicate by clientReportId (idempotent), prevent near-duplicate spam,
-        and persist non-PII citizen flood reports. Returns (record, deduplicated).
-        """
         now = datetime.now(IST)
         client_report_id = (str(payload.get("clientReportId") or "").strip()) or None
         lat = float(payload["lat"])
@@ -209,13 +252,11 @@ class CitizenReportStore:
         if hazard_type not in ALLOWED_HAZARD_TYPES:
             hazard_type = "waterlogging"
 
-        # 1. Idempotent deduplication by clientReportId
         if client_report_id:
             for existing in self._memory_reports:
                 if existing.get("clientReportId") == client_report_id:
                     return self._strip_pii(existing), True
 
-        # 2. Spatial/temporal near-duplicate suppression (within 75m and 5 min with similar depth)
         for existing in self.list_active_reports():
             try:
                 created = datetime.fromisoformat(existing["createdAt"])
@@ -243,6 +284,7 @@ class CitizenReportStore:
             else:
                 photo_url = f"data:image/jpeg;base64,{raw_b64[:300000]}"
 
+        now_iso = now.isoformat()
         record = {
             "id": report_id,
             "clientReportId": client_report_id,
@@ -257,8 +299,14 @@ class CitizenReportStore:
             "vehicleStuck": bool(payload.get("vehicleStuck", False)),
             "photoUrl": photo_url,
             "upvotes": 1,
-            "verified": False,  # Citizen submissions stay unverified until corroborated/reviewed
-            "createdAt": now.isoformat(),
+            "evidenceStatus": "reported",
+            "corroborationReason": None,
+            "operatorNotes": "",
+            "verifiedAt": None,
+            "resolvedAt": None,
+            "statusHistory": [{"status": "reported", "timestamp": now_iso, "actor": "citizen"}],
+            "verified": False,
+            "createdAt": now_iso,
             "expiresAt": (now + timedelta(hours=3)).isoformat(),
         }
 
@@ -279,18 +327,72 @@ class CitizenReportStore:
                         "vehicle_stuck": record["vehicleStuck"],
                         "photo_url": photo_url,
                         "upvotes": 1,
+                        "evidence_status": "reported",
+                        "status_history": record["statusHistory"],
                         "verified": False,
                         "created_at": record["createdAt"],
                         "expires_at": record["expiresAt"],
                     }
                 ).execute()
             except Exception:
-                # Local spatial store preserves continuity if Supabase RLS blocks anon write or DB is offline
                 pass
 
         self._memory_reports.insert(0, record)
         self._persist_local()
         return record, False
+
+    def transition_status(
+        self,
+        report_id: str,
+        target_status: str,
+        *,
+        actor: str = "civic_operator",
+        operator_notes: str = "",
+        corroboration_reason: str | None = None,
+    ) -> dict[str, Any] | None:
+        if target_status not in ALLOWED_TRANSITIONS:
+            raise ValueError(f"Unsupported evidence status: {target_status}")
+
+        now_iso = datetime.now(IST).isoformat()
+        for r in self._memory_reports:
+            if r["id"] == report_id:
+                r["evidenceStatus"] = target_status
+                r["verified"] = target_status == "verified"
+                if corroboration_reason:
+                    r["corroborationReason"] = corroboration_reason
+                if operator_notes:
+                    r["operatorNotes"] = operator_notes.strip()[:400]
+                if target_status == "verified":
+                    r["verifiedAt"] = now_iso
+                if target_status in ("resolved", "rejected"):
+                    r["resolvedAt"] = now_iso
+                hist = list(r.get("statusHistory") or [])
+                hist.append(
+                    {
+                        "status": target_status,
+                        "timestamp": now_iso,
+                        "actor": actor,
+                        "notes": operator_notes or corroboration_reason or "",
+                    }
+                )
+                r["statusHistory"] = hist
+                self._persist_local()
+
+                if self._client is not None:
+                    try:
+                        self._client.table("operator_audit_log").insert(
+                            {
+                                "action": f"report_{target_status}",
+                                "target_id": report_id,
+                                "operator_role": actor,
+                                "notes": operator_notes or corroboration_reason or "",
+                            }
+                        ).execute()
+                    except Exception:
+                        pass
+
+                return self._strip_pii(r)
+        return None
 
     def upvote_report(self, report_id: str) -> dict[str, Any] | None:
         for r in self._memory_reports:

@@ -43,10 +43,52 @@ class Settings(BaseSettings):
 settings = Settings()
 
 VEHICLE_THRESHOLDS: dict[str, dict] = {
-    "pedestrian": {"label": "On Foot / Pedestrian", "max_safe_cm": 15.0, "caution_cm": 8.0, "speed_kmh": 4.5},
-    "two_wheeler": {"label": "2-Wheeler / Scooter", "max_safe_cm": 15.0, "caution_cm": 10.0, "speed_kmh": 24.0},
-    "sedan": {"label": "Hatchback / Sedan", "max_safe_cm": 20.0, "caution_cm": 12.0, "speed_kmh": 28.0},
-    "suv": {"label": "SUV / High-Clearance", "max_safe_cm": 38.0, "caution_cm": 22.0, "speed_kmh": 30.0},
-    "ambulance": {"label": "Emergency Ambulance", "max_safe_cm": 35.0, "caution_cm": 20.0, "speed_kmh": 38.0},
-    "fire_truck": {"label": "Heavy Rescue / BEST", "max_safe_cm": 65.0, "caution_cm": 40.0, "speed_kmh": 26.0},
+    "pedestrian": {
+        "label": "On Foot / Pedestrian",
+        "max_safe_cm": 15.0,
+        "caution_cm": 8.0,
+        "max_screening_risk": 38.0,
+        "caution_risk": 22.0,
+        "speed_kmh": 4.5,
+    },
+    "two_wheeler": {
+        "label": "2-Wheeler / Scooter",
+        "max_safe_cm": 15.0,
+        "caution_cm": 10.0,
+        "max_screening_risk": 42.0,
+        "caution_risk": 24.0,
+        "speed_kmh": 24.0,
+    },
+    "sedan": {
+        "label": "Hatchback / Sedan",
+        "max_safe_cm": 20.0,
+        "caution_cm": 12.0,
+        "max_screening_risk": 48.0,
+        "caution_risk": 28.0,
+        "speed_kmh": 28.0,
+    },
+    "suv": {
+        "label": "SUV / High-Clearance",
+        "max_safe_cm": 38.0,
+        "caution_cm": 22.0,
+        "max_screening_risk": 68.0,
+        "caution_risk": 40.0,
+        "speed_kmh": 30.0,
+    },
+    "ambulance": {
+        "label": "Emergency Ambulance",
+        "max_safe_cm": 35.0,
+        "caution_cm": 20.0,
+        "max_screening_risk": 64.0,
+        "caution_risk": 38.0,
+        "speed_kmh": 38.0,
+    },
+    "fire_truck": {
+        "label": "Heavy Rescue / BEST",
+        "max_safe_cm": 65.0,
+        "caution_cm": 40.0,
+        "max_screening_risk": 84.0,
+        "caution_risk": 55.0,
+        "speed_kmh": 26.0,
+    },
 }

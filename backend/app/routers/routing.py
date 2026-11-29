@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from app.services.hydrology import evaluate_graph_hydrology
 from app.services.routing import compute_vehicle_safe_and_standard_routes
+from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
@@ -33,7 +34,8 @@ async def calculate_safe_route(request: Request, body: RouteRequestBody):
         offline_mode=body.offlineMode,
     )
     reports = report_store.list_active_reports()
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports)
+    sensors = sensor_store.list_active_sensors()
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
 
     result = compute_vehicle_safe_and_standard_routes(
         g,

@@ -23,11 +23,11 @@ export default function RouteSummaryCard({ route, isDark }: RouteSummaryCardProp
     >
       <View style={styles.topRow}>
         <View style={styles.metricCol}>
-          <Text style={styles.badgeSafe}>FLOODGUARD SAFE</Text>
+          <Text style={styles.badgeSafe}>LOWER HAZARD EXPOSURE</Text>
           <Text style={[styles.etaText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
             {safe.etaMinutes} min • {safe.distanceKm} km
           </Text>
-          <Text style={styles.depthSafe}>Peak depth: {safe.maxEncounteredDepthCm} cm</Text>
+          <Text style={styles.depthSafe}>Peak exposure: {safe.maxRiskScore}/100</Text>
         </View>
 
         <View
@@ -38,27 +38,26 @@ export default function RouteSummaryCard({ route, isDark }: RouteSummaryCardProp
         />
 
         <View style={styles.metricCol}>
-          <Text style={styles.badgeStd}>STANDARD GPS</Text>
+          <Text style={styles.badgeStd}>SHORTEST PATH</Text>
           <Text style={[styles.etaText, { color: isDark ? '#CBD5E1' : '#334155' }]}>
             {std.etaMinutes} min • {std.distanceKm} km
           </Text>
           <Text
             style={[
               styles.depthStd,
-              { color: std.impassableSegments > 0 ? '#F87171' : '#94A3B8' },
+              { color: std.highHazardSegments > 0 ? '#F87171' : '#94A3B8' },
             ]}
           >
-            Peak depth: {std.maxEncounteredDepthCm} cm
+            Peak exposure: {std.maxRiskScore}/100
           </Text>
         </View>
       </View>
 
-      {route.comparison.depthReductionCm > 0 && (
+      {route.comparison.riskReductionScore > 0 && (
         <View style={styles.savingPill}>
           <Text style={styles.savingText}>
-            Avoids {route.comparison.avoidedCriticalSegments} flooded segments • Saves{' '}
-            {route.comparison.depthReductionCm} cm peak water (+
-            {route.comparison.detourExtraKm} km)
+            Avoids {route.comparison.avoidedHighHazardSegments} high-hazard segments • Reduces peak
+            risk by {route.comparison.riskReductionScore} pts (+{route.comparison.detourExtraKm} km)
           </Text>
         </View>
       )}
@@ -72,6 +71,10 @@ export default function RouteSummaryCard({ route, isDark }: RouteSummaryCardProp
           0{idx + 1}. {hint}
         </Text>
       ))}
+
+      <Text style={[styles.disclaimer, { color: isDark ? '#64748B' : '#64748B' }]}>
+        Conservative screening estimate only — not an absolute passability guarantee.
+      </Text>
     </View>
   );
 }
@@ -86,7 +89,7 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', alignItems: 'center' },
   metricCol: { flex: 1 },
   divider: { width: 1, height: 46, marginHorizontal: 10 },
-  badgeSafe: { fontSize: 10, fontWeight: '800', color: '#22D3EE', letterSpacing: 0.7 },
+  badgeSafe: { fontSize: 10, fontWeight: '800', color: '#22D3EE', letterSpacing: 0.5 },
   badgeStd: { fontSize: 10, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.7 },
   etaText: { fontSize: 15, fontWeight: '700', marginTop: 3 },
   depthSafe: { fontSize: 11, fontWeight: '600', color: '#34D399', marginTop: 2 },
@@ -100,4 +103,5 @@ const styles = StyleSheet.create({
   },
   savingText: { color: '#34D399', fontSize: 11, fontWeight: '600' },
   hintText: { fontSize: 11, marginTop: 5 },
+  disclaimer: { fontSize: 10, marginTop: 8, fontStyle: 'italic' },
 });

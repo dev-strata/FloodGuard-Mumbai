@@ -4,6 +4,14 @@ export type UserRole = 'citizen' | 'emergency' | 'civic';
 
 export type TelemetryStatus = 'live' | 'cached' | 'stale' | 'simulated' | 'offline';
 
+export type EvidenceStatus =
+  | 'predicted_risk'
+  | 'reported'
+  | 'corroborated'
+  | 'verified'
+  | 'resolved'
+  | 'rejected';
+
 export interface DataProvenance {
   status: TelemetryStatus;
   source: string;
@@ -29,7 +37,12 @@ export interface TelemetryCondition {
   nextHighTideHeightM: number;
   tidalLockActive: boolean;
   drainageEfficiencyPct: number;
-  source: 'open-meteo-live' | 'open-meteo-cached' | 'open-meteo-stale' | 'cached-monsoon-fallback' | 'simulated';
+  source:
+    | 'open-meteo-live'
+    | 'open-meteo-cached'
+    | 'open-meteo-stale'
+    | 'cached-monsoon-fallback'
+    | 'simulated';
   provenance: DataProvenance;
   updatedAt: string;
   windSpeedKmh: number;
@@ -64,6 +77,8 @@ export interface RiskSegmentFeature {
     predictionTime: string;
     forecastHorizon: string;
     dataFreshness: TelemetryStatus;
+    evidenceStatus: EvidenceStatus;
+    isSimulatedEvidence: boolean;
     depthCm: number;
     severity: SeverityLevel;
     drainageRecoveryMins: number;
@@ -86,6 +101,8 @@ export interface RiskGridResponse {
     tidalLockCorridors: number;
     avgRiskScore: number;
     uncertainDrainageSegments: number;
+    predictedOnlySegments: number;
+    observedOrCorroboratedSegments: number;
     avgRecoveryMins: number;
   };
   features: RiskSegmentFeature[];
@@ -108,6 +125,7 @@ export interface HotspotStatus {
   confidence: ConfidenceLevel;
   missingInputs: string[];
   modelVersion: string;
+  evidenceStatus: EvidenceStatus;
   depthCm: number;
   severity: SeverityLevel;
   tidalLockActive: boolean;
@@ -141,6 +159,8 @@ export interface ExplainResponse {
   predictionTime: string;
   forecastHorizon: string;
   dataFreshness: TelemetryStatus;
+  evidenceStatus: EvidenceStatus;
+  isSimulatedEvidence: boolean;
   handM: number;
   slopePct: number;
   imperviousPct: number;
@@ -169,6 +189,8 @@ export interface RouteRequest {
 
 export interface RouteWarning {
   segmentName: string;
+  riskScore: number;
+  evidenceStatus: EvidenceStatus;
   depthCm: number;
   severity: SeverityLevel;
   lat: number;
@@ -178,13 +200,18 @@ export interface RouteWarning {
 
 export interface ComputedRoute {
   found: boolean;
-  strategy: 'safe_clearance' | 'shortest_standard' | 'passable_fallback';
+  strategy: 'lower_hazard_exposure' | 'shortest_standard' | 'conservative_fallback';
   distanceKm: number;
   etaMinutes: number;
+  maxRiskScore: number;
+  avgRiskScore: number;
+  highHazardSegments: number;
+  uncertainDrainageSegments: number;
+  corroboratedSegments: number;
+  meetsScreeningCriteria: boolean;
   maxEncounteredDepthCm: number;
   avgDepthCm: number;
   impassableSegments: number;
-  isSafeForVehicle: boolean;
   geometry: {
     type: 'LineString';
     coordinates: [number, number][];
@@ -195,14 +222,19 @@ export interface ComputedRoute {
 
 export interface RouteResponse {
   vehicleType: VehicleType;
+  vehicleScreeningMaxRisk: number;
   vehicleMaxSafeDepthCm: number;
+  originSnapMeters: number;
+  destSnapMeters: number;
+  screeningAssumptions: string[];
   telemetry: TelemetryCondition;
   safeRoute: ComputedRoute;
   standardRoute: ComputedRoute;
   comparison: {
     detourExtraKm: number;
     detourExtraMins: number;
-    avoidedCriticalSegments: number;
+    avoidedHighHazardSegments: number;
+    riskReductionScore: number;
     depthReductionCm: number;
   };
 }
@@ -273,7 +305,12 @@ export interface CivicPlaybookAction {
   lat: number;
   lng: number;
   triggerMetric: string;
-  actionType: 'dewatering_pump' | 'traffic_diversion' | 'subway_closure' | 'floodgate_ops' | 'ndr_standby';
+  actionType:
+    | 'dewatering_pump'
+    | 'traffic_diversion'
+    | 'subway_closure'
+    | 'floodgate_ops'
+    | 'ndr_standby';
   etaToCriticalMins: number;
   recommendedUnits: string;
 }
@@ -297,6 +334,13 @@ export type HazardType =
   | 'subway_flood'
   | 'road_closure';
 
+export interface StatusHistoryEntry {
+  status: EvidenceStatus;
+  timestamp: string;
+  actor: string;
+  notes?: string;
+}
+
 export interface CitizenFloodReport {
   id: string;
   clientReportId?: string;
@@ -311,6 +355,12 @@ export interface CitizenFloodReport {
   vehicleStuck: boolean;
   photoUrl?: string | null;
   upvotes: number;
+  evidenceStatus: EvidenceStatus;
+  corroborationReason?: string | null;
+  operatorNotes?: string;
+  verifiedAt?: string | null;
+  resolvedAt?: string | null;
+  statusHistory?: StatusHistoryEntry[];
   verified: boolean;
   createdAt: string;
   expiresAt: string;
@@ -326,4 +376,21 @@ export interface CreateReportPayload {
   description: string;
   vehicleStuck: boolean;
   photoBase64?: string | null;
+}
+
+export interface SimulatedSensorReading {
+  id: string;
+  deviceId: string;
+  locationName: string;
+  ward: string;
+  lat: number;
+  lng: number;
+  depthCm: number;
+  thresholdCm: number;
+  thresholdExceeded: boolean;
+  isSimulated: true;
+  source: 'simulated_virtual_sensor';
+  label: string;
+  createdAt: string;
+  expiresAt: string;
 }
