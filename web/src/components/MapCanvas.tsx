@@ -10,6 +10,7 @@ import type {
   MedicalIsolationResponse,
   RiskGridResponse,
   RouteResponse,
+  SimulatedSensorReading,
   UserRole,
 } from '@shared/types';
 
@@ -28,6 +29,7 @@ interface MapCanvasProps {
   routeResult: RouteResponse | null;
   isolation: MedicalIsolationResponse | null;
   reports: CitizenFloodReport[];
+  sensors?: SimulatedSensorReading[];
   pickMode: 'origin' | 'dest' | 'report' | null;
   originCoord: { lat: number; lng: number } | null;
   destCoord: { lat: number; lng: number } | null;
@@ -56,6 +58,7 @@ export default function MapCanvas({
   routeResult,
   isolation,
   reports,
+  sensors = [],
   pickMode,
   originCoord,
   destCoord,
@@ -69,13 +72,13 @@ export default function MapCanvas({
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
 
-  // Store latest data so style-switches can re-apply layers cleanly
   const latestDataRef = useRef({
     riskGrid,
     hotspots,
     routeResult,
     isolation,
     reports,
+    sensors,
     role,
     originCoord,
     destCoord,
@@ -86,6 +89,7 @@ export default function MapCanvas({
     routeResult,
     isolation,
     reports,
+    sensors,
     role,
     originCoord,
     destCoord,
@@ -94,7 +98,7 @@ export default function MapCanvas({
   const syncMapSourcesAndLayers = (map: maplibregl.Map) => {
     const d = latestDataRef.current;
 
-    // 1. Risk Grid Road Network
+    // 1. Risk Grid Road Network: Visually separate Predicted Risk (dashed translucent) vs Observed/Corroborated/Verified (solid crisp)
     const riskGeoJson: GeoJSON.FeatureCollection = d.riskGrid
       ? {
           type: 'FeatureCollection',
@@ -102,57 +106,78 @@ export default function MapCanvas({
         }
       : { type: 'FeatureCollection', features: [] };
 
+    const lineColorExpr: maplibregl.ExpressionSpecification = [
+      'match',
+      ['get', 'severity'],
+      'critical',
+      SEVERITY_COLORS.critical.hex,
+      'deep',
+      SEVERITY_COLORS.deep.hex,
+      'caution',
+      SEVERITY_COLORS.caution.hex,
+      SEVERITY_COLORS.safe.hex,
+    ];
+
     if (!map.getSource('risk-grid')) {
       map.addSource('risk-grid', { type: 'geojson', data: riskGeoJson });
+      // Subtle ambient highlight only on corroborated/verified severe roads (no noisy pulsing)
       map.addLayer({
-        id: 'risk-grid-glow',
+        id: 'risk-grid-observed-glow',
         type: 'line',
         source: 'risk-grid',
-        filter: ['in', ['get', 'severity'], ['literal', ['deep', 'critical']]],
+        filter: ['!=', ['get', 'evidenceStatus'], 'predicted_risk'],
         paint: {
-          'line-color': [
-            'match',
-            ['get', 'severity'],
-            'critical',
-            '#EF4444',
-            'deep',
-            '#F97316',
-            '#F59E0B',
-          ],
-          'line-width': 11,
-          'line-opacity': 0.22,
-          'line-blur': 4,
+          'line-color': lineColorExpr,
+          'line-width': 10,
+          'line-opacity': 0.24,
+          'line-blur': 3,
         },
       });
+      // Forecast / Predicted Risk corridors: dashed & softer opacity
       map.addLayer({
-        id: 'risk-grid-lines',
+        id: 'risk-grid-predicted-lines',
         type: 'line',
         source: 'risk-grid',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        filter: ['==', ['get', 'evidenceStatus'], 'predicted_risk'],
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': [
-            'match',
-            ['get', 'severity'],
-            'critical',
-            SEVERITY_COLORS.critical.hex,
-            'deep',
-            SEVERITY_COLORS.deep.hex,
-            'caution',
-            SEVERITY_COLORS.caution.hex,
-            SEVERITY_COLORS.safe.hex,
-          ],
+          'line-color': lineColorExpr,
           'line-width': [
             'match',
             ['get', 'severity'],
             'critical',
-            5.2,
+            4.2,
             'deep',
-            4.5,
+            3.6,
             'caution',
-            3.8,
             3.0,
+            2.4,
           ],
-          'line-opacity': 0.88,
+          'line-dasharray': [2.2, 1.4],
+          'line-opacity': 0.72,
+        },
+      });
+      // Observed / Corroborated / Verified corridors: solid high-contrast lines
+      map.addLayer({
+        id: 'risk-grid-observed-lines',
+        type: 'line',
+        source: 'risk-grid',
+        filter: ['!=', ['get', 'evidenceStatus'], 'predicted_risk'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': lineColorExpr,
+          'line-width': [
+            'match',
+            ['get', 'severity'],
+            'critical',
+            5.8,
+            'deep',
+            5.0,
+            'caution',
+            4.2,
+            3.4,
+          ],
+          'line-opacity': 0.96,
         },
       });
     } else {
@@ -182,14 +207,8 @@ export default function MapCanvas({
         type: 'fill',
         source: 'isolation-zones',
         paint: {
-          'fill-color': [
-            'match',
-            ['get', 'status'],
-            'isolated',
-            '#EF4444',
-            '#F97316',
-          ],
-          'fill-opacity': 0.18,
+          'fill-color': ['match', ['get', 'status'], 'isolated', '#EF4444', '#F97316'],
+          'fill-opacity': 0.16,
         },
       });
       map.addLayer({
@@ -233,14 +252,14 @@ export default function MapCanvas({
           'line-color': '#94A3B8',
           'line-width': 4,
           'line-dasharray': [2, 2],
-          'line-opacity': 0.75,
+          'line-opacity': 0.78,
         },
       });
     } else {
       (map.getSource('standard-route') as maplibregl.GeoJSONSource).setData(stdGeoJson);
     }
 
-    // 4. Vehicle-Clearance Safe Route (glowing cyan/emerald path)
+    // 4. Lower-Exposure Safe Route
     const safeGeoJson: GeoJSON.FeatureCollection =
       d.routeResult?.safeRoute?.found
         ? {
@@ -264,8 +283,8 @@ export default function MapCanvas({
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#38BDF8',
-          'line-width': 13,
-          'line-opacity': 0.28,
+          'line-width': 12,
+          'line-opacity': 0.25,
           'line-blur': 4,
         },
       });
@@ -284,42 +303,37 @@ export default function MapCanvas({
       (map.getSource('safe-route') as maplibregl.GeoJSONSource).setData(safeGeoJson);
     }
 
-    // 5. DOM Markers for Hotspots, Hospitals, Standby Ambulances, Reports, Origin/Dest
+    // 5. DOM Markers: Hotspots (clean non-flashing), Hospitals, Simulated Staging, Reports, Simulated Sensors
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
-    // Hotspot pins
+    // Hotspot pins — steady, high-contrast pins without distracting flashing animations
     d.hotspots.forEach((spot) => {
-      if (spot.depthCm < 8) return;
+      if (spot.riskScore < 35 && spot.depthCm < 12) return;
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `${spot.name} (Risk ${spot.riskScore.toFixed(0)}/100 • ${spot.confidence} confidence)`;
+      el.title = `Forecast Hotspot: ${spot.name} • Risk ${spot.riskScore.toFixed(0)}/100 (${spot.confidence} confidence)`;
       const col = SEVERITY_COLORS[spot.severity].hex;
+      const isObserved = spot.evidenceStatus !== 'predicted_risk';
       el.className = 'group relative flex items-center justify-center cursor-pointer';
-      el.innerHTML = `
-        <span style="background:${col};" class="w-3.5 h-3.5 rounded-full border-2 border-slate-950 shadow-lg block"></span>
-        ${
-          spot.severity === 'critical'
-            ? `<span style="background:${col};" class="animate-ping absolute w-5 h-5 rounded-full opacity-45"></span>`
-            : ''
-        }
-      `;
+      el.innerHTML = isObserved
+        ? `<span style="background:${col};border-color:#FFFFFF;" class="w-4 h-4 rounded-full border-2 shadow-lg block"></span>`
+        : `<span style="background:${col};border-color:#0F172A;" class="w-3.5 h-3.5 rounded-full border-2 shadow-md opacity-90 block"></span>`;
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
         onMapClickRef.current(spot.lat, spot.lng);
       });
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([spot.lng, spot.lat])
-        .addTo(map);
-      markersRef.current.push(marker);
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([spot.lng, spot.lat]).addTo(map)
+      );
     });
 
-    // Hospitals & Ambulance Standby Pins in Emergency Mode
+    // Hospitals & Candidate Staging Locations (Simulated) in Emergency/Civic Mode
     if (d.isolation && (d.role === 'emergency' || d.role === 'civic')) {
       d.isolation.hospitals.forEach((h) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = `${h.name} — ${h.isolationSeverity.toUpperCase()}`;
+        el.title = `${h.name} — Approach ${h.isolationSeverity.toUpperCase()}`;
         const ringColor =
           h.isolationSeverity === 'isolated'
             ? '#EF4444'
@@ -327,7 +341,7 @@ export default function MapCanvas({
             ? '#F59E0B'
             : '#10B981';
         el.innerHTML = `
-          <div style="border-color:${ringColor};" class="px-1.5 py-0.5 rounded-md bg-slate-950/90 border-2 text-[10px] font-bold text-white shadow-lg flex items-center gap-1 cursor-pointer">
+          <div style="border-color:${ringColor};" class="px-1.5 py-0.5 rounded-md bg-slate-950/92 border-2 text-[10px] font-bold text-white shadow-lg flex items-center gap-1 cursor-pointer">
             <span style="color:${ringColor};">+</span>
             <span class="hidden sm:inline max-w-[90px] truncate">${h.name.replace(' Hospital', '')}</span>
           </div>
@@ -343,10 +357,10 @@ export default function MapCanvas({
 
       d.isolation.standbyPins.forEach((pin) => {
         const el = document.createElement('div');
-        el.title = `${pin.callsign}: ${pin.reason}`;
+        el.title = `${pin.label} (${pin.callsign}): ${pin.reason}`;
         el.innerHTML = `
-          <div class="px-1.5 py-0.5 rounded-full bg-sky-500 text-slate-950 text-[9px] font-mono font-bold shadow-lg border border-white/70">
-            108
+          <div class="px-1.5 py-0.5 rounded-full bg-sky-500 text-slate-950 text-[9px] font-mono font-bold shadow-lg border border-white/80">
+            SIM STG
           </div>
         `;
         markersRef.current.push(
@@ -355,22 +369,56 @@ export default function MapCanvas({
       });
     }
 
-    // Citizen Report Pins
+    // Citizen Report Pins — distinguish Reported vs Corroborated vs Verified
     d.reports.forEach((r) => {
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `Citizen Report: ${r.locationName} (${r.reportedDepthCm} cm)`;
-      el.innerHTML = `
-        <div class="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center border-2 border-slate-950 shadow-md cursor-pointer">
-          !
-        </div>
-      `;
+      const evState = r.evidenceStatus || (r.verified ? 'verified' : 'reported');
+      el.title = `Citizen Report (${evState.toUpperCase()}): ${r.locationName} (${r.reportedDepthCm} cm)`;
+      if (evState === 'verified') {
+        el.innerHTML = `
+          <div class="w-5 h-5 rounded-md bg-red-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-md cursor-pointer">
+            ✓
+          </div>
+        `;
+      } else if (evState === 'corroborated') {
+        el.innerHTML = `
+          <div class="w-5 h-5 rounded-md bg-orange-500 text-slate-950 text-[10px] font-extrabold flex items-center justify-center border-2 border-slate-950 shadow-md cursor-pointer">
+            2+
+          </div>
+        `;
+      } else {
+        el.innerHTML = `
+          <div class="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center border-2 border-slate-950 shadow-md cursor-pointer">
+            !
+          </div>
+        `;
+      }
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
         onMapClickRef.current(r.lat, r.lng);
       });
       markersRef.current.push(
         new maplibregl.Marker({ element: el }).setLngLat([r.lng, r.lat]).addTo(map)
+      );
+    });
+
+    // Simulated Virtual Sensor Markers — clearly tagged violet SIM badge
+    d.sensors.forEach((s) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `Simulated Sensor (${s.deviceId}): ${s.locationName} • ${s.depthCm.toFixed(0)} cm (Virtual Demo)`;
+      el.innerHTML = `
+        <div class="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono font-bold border border-white/90 shadow-md cursor-pointer">
+          SIM ${s.depthCm.toFixed(0)}cm
+        </div>
+      `;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onMapClickRef.current(s.lat, s.lng);
+      });
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map)
       );
     });
 
@@ -395,7 +443,6 @@ export default function MapCanvas({
     }
   };
 
-  // Initialize MapLibre once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -429,7 +476,6 @@ export default function MapCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch Vector Tiles on Dark/Light toggle
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -441,14 +487,12 @@ export default function MapCanvas({
     });
   }, [theme]);
 
-  // Re-sync GeoJSON & Markers whenever data changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoadedRef.current) return;
     syncMapSourcesAndLayers(map);
-  }, [riskGrid, hotspots, routeResult, isolation, reports, role, originCoord, destCoord]);
+  }, [riskGrid, hotspots, routeResult, isolation, reports, sensors, role, originCoord, destCoord]);
 
-  // Fly to focus target when user selects a hotspot/hospital/action
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusTarget) return;

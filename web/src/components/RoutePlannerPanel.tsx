@@ -262,24 +262,27 @@ export default function RoutePlannerPanel({
             </div>
           )}
 
-          {(routeResult.originSnapMeters > 350 ||
-            routeResult.destSnapMeters > 350 ||
-            routeResult.safeRoute.uncertainDrainageSegments > 0) && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200 space-y-0.5">
+          <div className="px-2.5 py-1.5 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[10px] space-y-0.5">
+            <div className="opacity-75 font-mono">
+              Road-graph snap: origin {routeResult.originSnapMeters.toFixed(0)}m • dest{' '}
+              {routeResult.destSnapMeters.toFixed(0)}m
               {(routeResult.originSnapMeters > 350 || routeResult.destSnapMeters > 350) && (
-                <div>
-                  Graph snap: origin {routeResult.originSnapMeters.toFixed(0)}m, dest{' '}
-                  {routeResult.destSnapMeters.toFixed(0)}m
-                </div>
-              )}
-              {routeResult.safeRoute.uncertainDrainageSegments > 0 && (
-                <div>
-                  {routeResult.safeRoute.uncertainDrainageSegments} segment(s) have unmapped local
-                  drainage (uncertainty penalty applied).
-                </div>
+                <span className="text-amber-300 font-semibold"> (coarse arterial snap)</span>
               )}
             </div>
-          )}
+            {routeResult.safeRoute.uncertainDrainageSegments > 0 && (
+              <div className="text-amber-300">
+                {routeResult.safeRoute.uncertainDrainageSegments} segment(s) have unmapped local
+                drainage (uncertainty penalty applied).
+              </div>
+            )}
+            {routeResult.safeRoute.corroboratedSegments > 0 && (
+              <div className="text-orange-300">
+                Route encounters {routeResult.safeRoute.corroboratedSegments} corroborated/verified
+                hazard segment(s).
+              </div>
+            )}
+          </div>
 
           {/* Turn Hints */}
           <div className="space-y-1 max-h-24 overflow-y-auto glass-scroll pr-1">

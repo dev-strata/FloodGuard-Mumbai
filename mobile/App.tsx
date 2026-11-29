@@ -1,13 +1,54 @@
-import React, { useState } from 'react';
-import { SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import MapNavigateScreen from './src/screens/MapNavigateScreen';
 import ReportHazardScreen from './src/screens/ReportHazardScreen';
+import { submitMobileFloodReport } from './src/lib/api';
+import {
+  loadOfflineReportQueue,
+  syncOfflineReportQueue,
+  type QueuedFloodReport,
+} from './src/lib/offlineCache';
 
 export default function App() {
   const [tab, setTab] = useState<'map' | 'report'>('map');
   const [isDark, setIsDark] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [queuedReports, setQueuedReports] = useState<QueuedFloodReport[]>([]);
+
+  const refreshQueue = useCallback(async () => {
+    const items = await loadOfflineReportQueue();
+    setQueuedReports(items);
+  }, []);
+
+  const attemptSync = useCallback(
+    async (silent = true) => {
+      if (offlineMode) return;
+      const res = await syncOfflineReportQueue(submitMobileFloodReport);
+      await refreshQueue();
+      if (!silent) {
+        if (res.syncedCount > 0 && res.remainingCount === 0) {
+          Alert.alert('Queue Synced', `${res.syncedCount} offline report(s) uploaded.`);
+        } else if (res.remainingCount > 0) {
+          Alert.alert(
+            'Sync Incomplete',
+            `Synced ${res.syncedCount}, ${res.remainingCount} still pending (${res.lastError || 'offline'}).`
+          );
+        }
+      }
+    },
+    [offlineMode, refreshQueue]
+  );
+
+  useEffect(() => {
+    refreshQueue();
+  }, [refreshQueue]);
+
+  useEffect(() => {
+    if (!offlineMode) {
+      attemptSync(true);
+    }
+  }, [offlineMode, attemptSync]);
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
@@ -63,11 +104,20 @@ export default function App() {
             isDark={isDark}
             offlineMode={offlineMode}
             onToggleOffline={() => setOfflineMode((o) => !o)}
+            queuedCount={queuedReports.length}
+            onRetrySync={() => attemptSync(false)}
           />
         ) : (
           <ReportHazardScreen
             isDark={isDark}
-            onReportSubmitted={() => setTab('map')}
+            offlineMode={offlineMode}
+            queuedReports={queuedReports}
+            onQueueChanged={refreshQueue}
+            onRetrySync={() => attemptSync(false)}
+            onReportSubmitted={() => {
+              refreshQueue();
+              setTab('map');
+            }}
           />
         )}
       </View>
@@ -95,7 +145,7 @@ export default function App() {
           style={[styles.tabBtn, tab === 'report' && styles.tabBtnReport]}
         >
           <Text style={[styles.tabText, tab === 'report' && styles.tabTextReport]}>
-            Report Hazard
+            Report Hazard{queuedReports.length > 0 ? ` (${queuedReports.length})` : ''}
           </Text>
         </TouchableOpacity>
       </View>

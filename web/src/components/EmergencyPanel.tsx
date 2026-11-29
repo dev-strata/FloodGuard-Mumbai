@@ -83,9 +83,17 @@ export default function EmergencyPanel({
           </span>
         </div>
       )}
-      {isolation.disclaimer && (
-        <p className="text-[10px] opacity-65 leading-snug">{isolation.disclaimer}</p>
-      )}
+      <div
+        className={`p-2 rounded-xl border text-[10px] space-y-0.5 leading-snug ${
+          isDark ? 'bg-slate-900/60 border-slate-800/80' : 'bg-slate-50 border-slate-200'
+        }`}
+      >
+        <div className="font-semibold text-sky-300">
+          Population Source: {isolation.populationSource}
+        </div>
+        <div className="opacity-70">{isolation.populationMethodology}</div>
+        {isolation.disclaimer && <div className="text-amber-200/85 pt-0.5">{isolation.disclaimer}</div>}
+      </div>
 
       {/* Isolation Zones */}
       {isolationZones.length > 0 && (
@@ -139,10 +147,15 @@ export default function EmergencyPanel({
                 }`}
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-sky-300">
-                  <span>{p.callsign}</span>
-                  <span className="font-mono text-[10px]">Ward {p.targetWard}</span>
+                  <span>{p.label || 'Candidate Staging Location (Simulated)'}</span>
+                  <span className="font-mono text-[10px]">{p.callsign} • Ward {p.targetWard}</span>
                 </div>
-                <div className="text-[11px] opacity-75 mt-0.5 leading-snug">{p.reason}</div>
+                <div className="text-[11px] opacity-80 mt-0.5 leading-snug">{p.reason}</div>
+                {p.screeningCriteria && (
+                  <div className="text-[9px] font-mono text-sky-200/70 mt-0.5">
+                    {p.screeningCriteria}
+                  </div>
+                )}
               </button>
             ))}
           </div>

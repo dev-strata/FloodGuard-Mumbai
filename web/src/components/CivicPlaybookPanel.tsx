@@ -52,7 +52,7 @@ export default function CivicPlaybookPanel({
         <div className="flex items-center gap-2">
           <Building2 className="w-4 h-4 text-amber-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider">
-            BMC Civic Action Playbook
+            Recommended Playbooks
           </h2>
         </div>
         <span
@@ -68,13 +68,19 @@ export default function CivicPlaybookPanel({
         </span>
       </div>
 
+      {playbook.disclaimer && (
+        <div className="px-2.5 py-2 rounded-xl bg-amber-500/12 border border-amber-500/35 text-[10px] text-amber-200 leading-snug">
+          {playbook.disclaimer}
+        </div>
+      )}
+
       {/* Priority Dispatch Actions */}
       <div className="space-y-1.5">
         <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60 flex items-center gap-1">
           <Siren className="w-3 h-3 text-amber-400" />
-          Automated Ward Directives ({playbook.actions.length})
+          Rule-Backed Directives ({playbook.actions.length})
         </div>
-        <div className="max-h-56 overflow-y-auto glass-scroll space-y-2 pr-1">
+        <div className="max-h-60 overflow-y-auto glass-scroll space-y-2 pr-1">
           {playbook.actions.length === 0 ? (
             <div className="text-xs opacity-70 p-2">
               All monitored basins are within normal stormwater capacity.
@@ -103,12 +109,24 @@ export default function CivicPlaybookPanel({
                   >
                     {act.priority} • Ward {act.ward}
                   </span>
-                  <span className="font-mono text-[10px] opacity-75">{act.triggerMetric}</span>
+                  <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/35">
+                    SIMULATED
+                  </span>
                 </div>
                 <div className="text-xs font-semibold mt-1">{act.title}</div>
-                <div className="text-[11px] opacity-75">{act.targetLocation}</div>
+                <div className="text-[11px] opacity-80">{act.targetLocation}</div>
                 <div className="text-[10px] text-amber-300/90 mt-1 font-medium">
-                  Deploy: {act.recommendedUnits}
+                  Suggested: {act.recommendedUnits}
+                </div>
+                <div className="mt-1.5 pt-1.5 border-t border-slate-800/70 space-y-0.5 text-[10px]">
+                  <div className="text-sky-300">
+                    <span className="opacity-65">Rule: </span>
+                    {act.triggerRule}
+                  </div>
+                  <div className="opacity-75">
+                    <span className="opacity-65">Evidence: </span>
+                    {act.supportingEvidence}
+                  </div>
                 </div>
               </button>
             ))

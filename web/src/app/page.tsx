@@ -43,7 +43,7 @@ const PERSONA_CARDS: PersonaCard[] = [
     highlights: [
       'Vehicle-clearance safe routing (2W, Sedan, SUV)',
       'Real-time flooded subway & underpass avoidance',
-      'Attributed citizen flood reporting with GPS pin',
+      'Anonymous citizen flood reporting with GPS pin',
     ],
   },
   {
@@ -57,9 +57,9 @@ const PERSONA_CARDS: PersonaCard[] = [
     btnClass: 'bg-red-500 hover:bg-red-400 text-white shadow-red-500/25',
     icon: <Ambulance className="w-6 h-6 text-red-400" />,
     highlights: [
-      'Medical isolation heatmaps across Mumbai wards',
+      'Medical access screening across Mumbai wards',
       'Live hospital approach reachability & ETA status',
-      '108 ambulance pre-staging pins on dry decks',
+      'Candidate ambulance staging pins (Simulated)',
     ],
   },
   {
@@ -73,9 +73,9 @@ const PERSONA_CARDS: PersonaCard[] = [
     btnClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/25',
     icon: <Building2 className="w-6 h-6 text-amber-400" />,
     highlights: [
-      'Automated P0/P1/P2 ward response directives',
-      'Dewatering pump utilization & allocation matrix',
-      'Arabian Sea tidal-lock outfall gate statuses',
+      'Incident triage workflow & evidence verification',
+      'Rule-backed recommended ward directives (Simulated)',
+      'What-if scenario compare & flood memory evaluation',
     ],
   },
 ];

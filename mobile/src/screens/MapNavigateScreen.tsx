@@ -31,12 +31,16 @@ interface MapNavigateScreenProps {
   isDark: boolean;
   offlineMode: boolean;
   onToggleOffline: () => void;
+  queuedCount: number;
+  onRetrySync: () => Promise<void>;
 }
 
 export default function MapNavigateScreen({
   isDark,
   offlineMode,
   onToggleOffline,
+  queuedCount,
+  onRetrySync,
 }: MapNavigateScreenProps) {
   const [vehicle, setVehicle] = useState<VehicleType>('sedan');
   const [origin, setOrigin] = useState({
@@ -44,24 +48,31 @@ export default function MapNavigateScreen({
     lat: MUMBAI_QUICK_ORIGINS[0].lat,
     lng: MUMBAI_QUICK_ORIGINS[0].lng,
   });
-  const [destIdx, setDestIdx] = useState(6); // RN Cooper Hospital
+  const [destIdx, setDestIdx] = useState(6);
   const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
   const [hotspots, setHotspots] = useState<HotspotStatus[]>([]);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [route, setRoute] = useState<RouteResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [mapLoadError, setMapLoadError] = useState(false);
 
   const dest = MUMBAI_HOSPITALS_META[destIdx] || MUMBAI_HOSPITALS_META[0];
 
   const loadHotspots = useCallback(async () => {
     try {
-      const res = await fetchMobileHotspots(offlineMode);
+      if (offlineMode) {
+        throw new Error('Offline mode active');
+      }
+      const res = await fetchMobileHotspots(false);
       setTelemetry(res.telemetry);
       setHotspots(res.hotspots);
-      await saveCachedHotspots(res);
+      const savedTs = await saveCachedHotspots(res);
+      setCachedAt(savedTs);
     } catch {
-      const cached = await loadCachedHotspots();
-      setTelemetry(cached.telemetry);
-      setHotspots(cached.hotspots);
+      const snap = await loadCachedHotspots();
+      setTelemetry(snap.data.telemetry);
+      setHotspots(snap.data.hotspots);
+      setCachedAt(snap.cachedAt);
     }
   }, [offlineMode]);
 
@@ -107,12 +118,65 @@ export default function MapNavigateScreen({
 
   const mapUri = `${WEB_MAP_URL}?theme=${isDark ? 'dark' : 'light'}&offline=${offlineMode}&vehicle=${vehicle}&oLat=${origin.lat}&oLng=${origin.lng}&dLat=${dest.lat}&dLng=${dest.lng}`;
   const criticalSpots = hotspots.filter((h) => h.severity === 'critical' || h.severity === 'deep');
+  const showOfflineMapFallback = mapLoadError;
 
   return (
     <View style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
-      {/* Live MapLibre View synced with Web Command Centre */}
+      {/* Live MapLibre View OR Clean Offline Risk Summary Fallback Card */}
       <View style={styles.mapFrame}>
-        <WebView source={{ uri: mapUri }} style={styles.webview} javaScriptEnabled />
+        {showOfflineMapFallback ? (
+          <ScrollView
+            style={[
+              styles.fallbackCard,
+              { backgroundColor: isDark ? '#0F172A' : '#E2E8F0' },
+            ]}
+            contentContainerStyle={styles.fallbackContent}
+          >
+            <View style={styles.fallbackHeader}>
+              <Text style={styles.fallbackTitle}>Offline Hotspot &amp; Risk Summary</Text>
+              <TouchableOpacity
+                onPress={() => setMapLoadError(false)}
+                style={styles.retryMapBtn}
+              >
+                <Text style={styles.retryMapText}>Retry Map</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.fallbackMeta}>
+              Map tiles unavailable offline. Showing cached Mumbai basin risk snapshot
+              {cachedAt
+                ? ` (${new Date(cachedAt).toLocaleString('en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    day: '2-digit',
+                    month: 'short',
+                  })})`
+                : ''}
+              .
+            </Text>
+            {hotspots.slice(0, 4).map((h) => (
+              <View key={h.id} style={styles.fallbackRow}>
+                <View style={styles.alertTop}>
+                  <Text style={styles.fallbackSpot}>
+                    {h.name} ({h.ward})
+                  </Text>
+                  <Text style={{ color: SEVERITY_COLORS[h.severity].text, fontSize: 11, fontWeight: '800' }}>
+                    Risk {h.riskScore.toFixed(0)}/100
+                  </Text>
+                </View>
+                <Text style={styles.fallbackAction}>{h.recommendedAction}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        ) : (
+          <WebView
+            source={{ uri: mapUri }}
+            style={styles.webview}
+            javaScriptEnabled
+            onError={() => setMapLoadError(true)}
+            onHttpError={() => setMapLoadError(true)}
+            onLoad={() => setMapLoadError(false)}
+          />
+        )}
       </View>
 
       {/* Bottom Interactive Navigation Sheet */}
@@ -130,9 +194,11 @@ export default function MapNavigateScreen({
           offlineMode={offlineMode}
           onToggleOffline={onToggleOffline}
           sourceLabel={telemetry?.source}
+          cachedAt={cachedAt}
+          queuedCount={queuedCount}
+          onRetrySync={onRetrySync}
         />
 
-        {/* Live Telemetry & Proactive Tidal-Lock Alert */}
         {telemetry && (
           <View style={styles.telemetryStrip}>
             <Text style={styles.metricText}>
@@ -151,7 +217,6 @@ export default function MapNavigateScreen({
 
         <VehicleSelector selected={vehicle} onSelect={setVehicle} isDark={isDark} />
 
-        {/* Origin / Destination Quick Controls */}
         <View style={styles.routeControls}>
           <TouchableOpacity
             onPress={useCurrentGps}
@@ -201,7 +266,6 @@ export default function MapNavigateScreen({
 
         {route && <RouteSummaryCard route={route} isDark={isDark} />}
 
-        {/* Proactive Hotspot Alerts */}
         {criticalSpots.length > 0 && (
           <View style={styles.alertsWrap}>
             <Text style={[styles.alertsHeader, { color: isDark ? '#94A3B8' : '#475569' }]}>
@@ -244,6 +308,22 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   mapFrame: { flex: 1.05, minHeight: 240 },
   webview: { flex: 1, backgroundColor: '#020617' },
+  fallbackCard: { flex: 1, padding: 14 },
+  fallbackContent: { paddingBottom: 24, gap: 8 },
+  fallbackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  fallbackTitle: { color: '#38BDF8', fontSize: 13, fontWeight: '800' },
+  retryMapBtn: { backgroundColor: '#1E293B', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  retryMapText: { color: '#F8FAFC', fontSize: 10, fontWeight: '700' },
+  fallbackMeta: { color: '#94A3B8', fontSize: 11 },
+  fallbackRow: {
+    backgroundColor: 'rgba(2, 6, 23, 0.6)',
+    borderRadius: 10,
+    padding: 9,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+  },
+  fallbackSpot: { color: '#F8FAFC', fontSize: 12, fontWeight: '700', flex: 1 },
+  fallbackAction: { color: '#CBD5E1', fontSize: 11, marginTop: 2 },
   sheet: {
     flex: 1,
     borderTopLeftRadius: 24,

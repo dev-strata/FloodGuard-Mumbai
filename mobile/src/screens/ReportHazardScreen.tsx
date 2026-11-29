@@ -14,9 +14,18 @@ import {
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import { submitMobileFloodReport } from '../lib/api';
+import {
+  enqueueOfflineReport,
+  generateClientReportId,
+  type QueuedFloodReport,
+} from '../lib/offlineCache';
 
 interface ReportHazardScreenProps {
   isDark: boolean;
+  offlineMode: boolean;
+  queuedReports: QueuedFloodReport[];
+  onQueueChanged: () => Promise<void>;
+  onRetrySync: () => Promise<void>;
   onReportSubmitted: () => void;
 }
 
@@ -28,6 +37,10 @@ const DEPTH_PRESETS = [
 
 export default function ReportHazardScreen({
   isDark,
+  offlineMode,
+  queuedReports,
+  onQueueChanged,
+  onRetrySync,
   onReportSubmitted,
 }: ReportHazardScreenProps) {
   const [lat, setLat] = useState(19.0076);
@@ -40,6 +53,7 @@ export default function ReportHazardScreen({
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const lockGps = async () => {
     try {
@@ -81,19 +95,26 @@ export default function ReportHazardScreen({
 
   const handleSubmit = async () => {
     setSubmitting(true);
+    const clientReportId = generateClientReportId();
+    const payload = {
+      clientReportId,
+      lat,
+      lng,
+      locationName: locationName.trim() || 'Mumbai Citizen Street Report',
+      reportedDepthCm: depthCm,
+      description: description.trim() || 'Crowdsourced street waterlogging hazard.',
+      vehicleStuck,
+      photoBase64,
+    };
+
     try {
-      await submitMobileFloodReport({
-        lat,
-        lng,
-        locationName: locationName.trim() || 'Mumbai Citizen Street Report',
-        reportedDepthCm: depthCm,
-        description: description.trim() || 'Crowdsourced street waterlogging hazard.',
-        vehicleStuck,
-        photoBase64,
-      });
+      if (offlineMode) {
+        throw new Error('Offline mode active');
+      }
+      await submitMobileFloodReport(payload);
       Alert.alert(
-        'Broadcast Sent',
-        'Live road risk & vehicle-clearance detours updated across FloodGuard Mumbai.'
+        'Report Submitted',
+        'Recorded anonymously as Reported (unverified until corroborated).'
       );
       setLocationName('');
       setDescription('');
@@ -101,9 +122,27 @@ export default function ReportHazardScreen({
       setPhotoBase64(null);
       onReportSubmitted();
     } catch {
-      Alert.alert('Offline Queue', 'Unable to reach server right now. Check connection.');
+      await enqueueOfflineReport(payload);
+      await onQueueChanged();
+      Alert.alert(
+        'Saved to Offline Queue',
+        `Queued locally with deduplication ID ${clientReportId.slice(0, 8)}... It will sync automatically when connectivity returns.`
+      );
+      setLocationName('');
+      setDescription('');
+      setPhotoUri(null);
+      setPhotoBase64(null);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleManualSync = async () => {
+    setSyncing(true);
+    try {
+      await onRetrySync();
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -113,12 +152,36 @@ export default function ReportHazardScreen({
       contentContainerStyle={styles.content}
     >
       <Text style={[styles.title, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-        1-Tap Flood Hazard Report
+        Anonymous Flood Hazard Report
       </Text>
       <Text style={[styles.subtitle, { color: isDark ? '#94A3B8' : '#475569' }]}>
-        Verified reports immediately re-route sedans, 2-wheelers, and 108 ambulances away from
-        flooded subways.
+        Zero personal data collected. New submissions enter as Reported until corroborated. If
+        offline, reports are queued safely with deduplication IDs.
       </Text>
+
+      {/* Pending Offline Queue Banner */}
+      {queuedReports.length > 0 && (
+        <View style={styles.queueBox}>
+          <View style={styles.queueHeader}>
+            <Text style={styles.queueTitle}>
+              Pending Offline Queue ({queuedReports.length})
+            </Text>
+            <TouchableOpacity
+              onPress={handleManualSync}
+              disabled={syncing}
+              style={styles.syncBtn}
+            >
+              <Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Retry Sync'}</Text>
+            </TouchableOpacity>
+          </View>
+          {queuedReports.slice(0, 4).map((q) => (
+            <Text key={q.clientReportId} style={styles.queueItem}>
+              • {q.payload.locationName} ({q.payload.reportedDepthCm} cm) • ID{' '}
+              {q.clientReportId.slice(0, 8)}
+            </Text>
+          ))}
+        </View>
+      )}
 
       {/* 1-Tap GPS + Camera */}
       <View style={styles.actionRow}>
@@ -218,7 +281,7 @@ export default function ReportHazardScreen({
         {submitting ? (
           <ActivityIndicator color="#020617" />
         ) : (
-          <Text style={styles.submitText}>Broadcast Live Flood Override</Text>
+          <Text style={styles.submitText}>Submit Anonymous Flood Report</Text>
         )}
       </TouchableOpacity>
     </ScrollView>
@@ -229,7 +292,25 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { padding: 18, paddingBottom: 40 },
   title: { fontSize: 20, fontWeight: '800' },
-  subtitle: { fontSize: 12, marginTop: 4, lineHeight: 18, marginBottom: 16 },
+  subtitle: { fontSize: 12, marginTop: 4, lineHeight: 18, marginBottom: 14 },
+  queueBox: {
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 14,
+  },
+  queueHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  queueTitle: { color: '#FDE68A', fontSize: 12, fontWeight: '700' },
+  syncBtn: { backgroundColor: '#38BDF8', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  syncBtnText: { color: '#020617', fontSize: 11, fontWeight: '800' },
+  queueItem: { color: '#FEF3C7', fontSize: 11, marginTop: 2 },
   actionRow: { flexDirection: 'row', gap: 10 },
   gpsBtn: {
     flex: 1,

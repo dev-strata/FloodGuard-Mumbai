@@ -98,7 +98,23 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
           <div className="font-mono text-xs font-bold mt-1 uppercase text-sky-400">
             {data.confidence}
           </div>
-          <div className="text-[9px] font-mono opacity-60 uppercase">{data.dataFreshness}</div>
+          <div className="text-[9px] font-mono opacity-65 uppercase leading-tight">
+            {data.dataFreshness}
+            {(data.telemetry?.provenance?.dataTimestamp || data.predictionTime) && (
+              <>
+                {' '}
+                •{' '}
+                {new Date(
+                  data.telemetry?.provenance?.dataTimestamp || data.predictionTime
+                ).toLocaleTimeString('en-IN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })}{' '}
+                IST
+              </>
+            )}
+          </div>
         </div>
         <div
           className={`rounded-xl p-2 border ${

@@ -12,12 +12,19 @@ import type {
   CitizenFloodReport,
   CivicPlaybookResponse,
   CreateReportPayload,
+  EvaluationMetricsResponse,
   ExplainResponse,
+  FloodArchiveEvent,
+  FloodIncident,
   HotspotStatus,
+  IncidentStatus,
   MedicalIsolationResponse,
+  RiskCategory,
   RiskGridResponse,
   RouteResponse,
+  SimulatedSensorReading,
   TelemetryCondition,
+  TelemetryStatus,
   UserRole,
 } from '@shared/types';
 import MapCanvas from '@/components/MapCanvas';
@@ -29,18 +36,32 @@ import CivicPlaybookPanel from '@/components/CivicPlaybookPanel';
 import ExplainPopup from '@/components/ExplainPopup';
 import LiveReportFeed from '@/components/LiveReportFeed';
 import ReportFloodModal from '@/components/ReportFloodModal';
+import AdminIncidentTriagePanel from '@/components/AdminIncidentTriagePanel';
+import AdminVerifySensorsPanel from '@/components/AdminVerifySensorsPanel';
+import AdminWhatIfComparePanel from '@/components/AdminWhatIfComparePanel';
+import AdminMemoryEvaluationPanel from '@/components/AdminMemoryEvaluationPanel';
+import DispatchTimelinePanel from '@/components/DispatchTimelinePanel';
 import {
   ApiError,
   DEMO_OPERATOR_PASSCODE,
   calculateSafeRoute,
+  clearSimulatedSensors,
+  createIncident,
   fetchCivicPlaybook,
+  fetchEvaluationMetrics,
   fetchExplain,
+  fetchFloodArchive,
   fetchHotspots,
+  fetchIncidents,
   fetchMedicalIsolation,
   fetchReports,
   fetchRiskGrid,
+  fetchSimulatedSensors,
   getOperatorToken,
+  ingestSimulatedSensor,
   submitCitizenReport,
+  transitionCitizenReport,
+  transitionIncident,
   upvoteCitizenReport,
   verifyOperatorPasscode,
 } from '@/lib/api';
@@ -49,6 +70,16 @@ import { subscribeToLiveReports } from '@/lib/supabase';
 interface CommandWorkspaceProps {
   persona: WorkspacePersona;
 }
+
+type AdminTab = 'triage' | 'verify' | 'playbook' | 'whatif' | 'memory';
+
+const ADMIN_TABS: Array<{ id: AdminTab; label: string }> = [
+  { id: 'triage', label: 'Triage' },
+  { id: 'verify', label: 'Verify' },
+  { id: 'playbook', label: 'Playbooks' },
+  { id: 'whatif', label: 'What-If' },
+  { id: 'memory', label: 'Memory' },
+];
 
 const PERSONA_TO_MAP_ROLE: Record<WorkspacePersona, UserRole> = {
   citizen: 'citizen',
@@ -62,8 +93,9 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [offlineMode, setOfflineMode] = useState(false);
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [adminTab, setAdminTab] = useState<AdminTab>('triage');
 
-  // Operator Auth state (for /admin)
+  // Operator Auth state (for protected /admin mutations & playbooks)
   const [operatorAuthRequired, setOperatorAuthRequired] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -81,6 +113,14 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [isolation, setIsolation] = useState<MedicalIsolationResponse | null>(null);
   const [playbook, setPlaybook] = useState<CivicPlaybookResponse | null>(null);
   const [reports, setReports] = useState<CitizenFloodReport[]>([]);
+  const [sensors, setSensors] = useState<SimulatedSensorReading[]>([]);
+  const [incidents, setIncidents] = useState<FloodIncident[]>([]);
+  const [archiveEvents, setArchiveEvents] = useState<FloodArchiveEvent[]>([]);
+  const [topRecurringWards, setTopRecurringWards] = useState<
+    Array<{ ward: string; eventsCount: number }>
+  >([]);
+  const [evaluation, setEvaluation] = useState<EvaluationMetricsResponse | null>(null);
+
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
 
@@ -132,15 +172,17 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const refreshWorld = useCallback(async () => {
     try {
       setBackendError(null);
-      const [gridRes, spotsRes, repRes] = await Promise.all([
+      const [gridRes, spotsRes, repRes, senRes] = await Promise.all([
         fetchRiskGrid(queryParams),
         fetchHotspots(queryParams),
         fetchReports(),
+        fetchSimulatedSensors().catch(() => [] as SimulatedSensorReading[]),
       ]);
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
       setReports(repRes);
+      setSensors(senRes);
 
       if (!sim.enabled) {
         setSim((prev) => ({
@@ -152,9 +194,27 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
       }
 
       if (persona === 'dispatch') {
-        const isoRes = await fetchMedicalIsolation(queryParams);
+        const [isoRes, incRes] = await Promise.all([
+          fetchMedicalIsolation(queryParams),
+          fetchIncidents().catch(() => [] as FloodIncident[]),
+        ]);
         setIsolation(isoRes);
+        setIncidents(incRes);
       } else if (persona === 'admin') {
+        const [incRes, archRes, evalRes] = await Promise.all([
+          fetchIncidents().catch(() => [] as FloodIncident[]),
+          fetchFloodArchive().catch(() => ({
+            events: [] as FloodArchiveEvent[],
+            snapshotsCount: 0,
+            topRecurringWards: [] as Array<{ ward: string; eventsCount: number }>,
+          })),
+          fetchEvaluationMetrics().catch(() => null),
+        ]);
+        setIncidents(incRes);
+        setArchiveEvents(archRes.events);
+        setTopRecurringWards(archRes.topRecurringWards);
+        setEvaluation(evalRes);
+
         if (!getOperatorToken()) {
           setOperatorAuthRequired(true);
           return;
@@ -273,7 +333,112 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
     await refreshWorld();
   };
 
+  const handleTransitionReport = async (
+    reportId: string,
+    targetStatus: 'corroborated' | 'verified' | 'resolved' | 'rejected',
+    notes: string
+  ) => {
+    await transitionCitizenReport(reportId, targetStatus, notes);
+    await refreshWorld();
+  };
+
+  const handleIngestDemoSensor = async () => {
+    await ingestSimulatedSensor({
+      deviceId: 'SIM-HMT-01',
+      locationName: 'Hindmata Junction (Virtual Sensor)',
+      lat: 19.0076,
+      lng: 72.8424,
+      depthCm: 48,
+      thresholdCm: 25,
+      ward: 'F/S',
+    });
+    await refreshWorld();
+  };
+
+  const handleClearSensors = async () => {
+    await clearSimulatedSensors();
+    await refreshWorld();
+  };
+
+  const handleCreateIncident = async (payload: {
+    title: string;
+    locationName: string;
+    ward: string;
+    lat: number;
+    lng: number;
+    severity: RiskCategory;
+    triggerReason: string;
+    evidenceClassification: 'predicted_risk' | 'reported' | 'corroborated' | 'verified';
+    dataFreshness: TelemetryStatus;
+    linkedReportIds?: string[];
+  }) => {
+    await createIncident(payload);
+    await refreshWorld();
+  };
+
+  const handleTransitionIncident = async (
+    incidentId: string,
+    payload: {
+      targetStatus: Exclude<IncidentStatus, 'new'>;
+      assignedTask?: string;
+      assignedTeam?: string;
+      operatorNotes?: string;
+      observedFloodOutcome?: boolean | null;
+    }
+  ) => {
+    await transitionIncident(incidentId, payload);
+    await refreshWorld();
+  };
+
   const isDark = theme === 'dark';
+
+  const renderOperatorGate = () => (
+    <div
+      className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl space-y-3 ${
+        isDark
+          ? 'bg-slate-950/88 border-amber-500/40 text-slate-100'
+          : 'bg-white/92 border-amber-400 text-slate-900'
+      }`}
+    >
+      <div className="flex items-center gap-2 text-amber-400">
+        <Lock className="w-4 h-4" />
+        <h2 className="text-xs font-semibold uppercase tracking-wider">
+          Operator Verification Required
+        </h2>
+      </div>
+      <p className="text-xs opacity-75 leading-relaxed">
+        BMC Civic Command write &amp; playbook endpoints require an operator passcode header. Use
+        your passcode or 1-click demo access below.
+      </p>
+      <div className="flex gap-2">
+        <input
+          type="password"
+          value={passcodeInput}
+          onChange={(e) => setPasscodeInput(e.target.value)}
+          placeholder="Enter operator passcode"
+          className={`flex-1 px-3 py-2 rounded-xl text-xs border outline-none ${
+            isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+          }`}
+        />
+        <button
+          type="button"
+          onClick={() => handleOperatorUnlock(passcodeInput)}
+          className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold"
+        >
+          Unlock
+        </button>
+      </div>
+      {authError && <div className="text-xs text-red-400">{authError}</div>}
+      <button
+        type="button"
+        onClick={() => handleOperatorUnlock(DEMO_OPERATOR_PASSCODE)}
+        className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+      >
+        <KeyRound className="w-3.5 h-3.5" />
+        <span>Enter Demo Operator Session</span>
+      </button>
+    </div>
+  );
 
   return (
     <main className="relative w-screen h-screen overflow-hidden select-none">
@@ -286,6 +451,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           routeResult={persona === 'admin' ? null : routeResult}
           isolation={persona === 'dispatch' ? isolation : null}
           reports={reports}
+          sensors={sensors}
           pickMode={pickMode}
           originCoord={persona === 'citizen' ? origin : null}
           destCoord={persona === 'citizen' ? dest : null}
@@ -329,7 +495,11 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           drawerCollapsed ? '-translate-x-[calc(100%-2.25rem)]' : 'translate-x-0'
         }`}
       >
-        <div className="w-[340px] sm:w-[375px] max-h-full overflow-y-auto glass-scroll space-y-3 pr-1 pb-2">
+        <div
+          className={`${
+            persona === 'admin' ? 'w-[375px] sm:w-[415px]' : 'w-[340px] sm:w-[375px]'
+          } max-h-full overflow-y-auto glass-scroll space-y-3 pr-1 pb-2`}
+        >
           {persona === 'citizen' && (
             <RoutePlannerPanel
               theme={theme}
@@ -364,67 +534,96 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
 
           {persona === 'admin' && (
             <>
-              {operatorAuthRequired ? (
-                <div
-                  className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl space-y-3 ${
-                    isDark
-                      ? 'bg-slate-950/88 border-amber-500/40 text-slate-100'
-                      : 'bg-white/92 border-amber-400 text-slate-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-amber-400">
-                    <Lock className="w-4 h-4" />
-                    <h2 className="text-xs font-semibold uppercase tracking-wider">
-                      Operator Verification Required
-                    </h2>
-                  </div>
-                  <p className="text-xs opacity-75 leading-relaxed">
-                    BMC Civic Command endpoints require an operator passcode header. Use your
-                    operator passcode or 1-click demo access below.
-                  </p>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={passcodeInput}
-                      onChange={(e) => setPasscodeInput(e.target.value)}
-                      placeholder="Enter operator passcode"
-                      className={`flex-1 px-3 py-2 rounded-xl text-xs border outline-none ${
-                        isDark
-                          ? 'bg-slate-900 border-slate-800 text-white'
-                          : 'bg-slate-50 border-slate-200 text-slate-900'
-                      }`}
-                    />
+              {/* Clean Tab Bar for Civic & Planner Workspace */}
+              <div
+                className={`pointer-events-auto grid grid-cols-5 gap-1 p-1 rounded-2xl border backdrop-blur-xl shadow-lg ${
+                  isDark
+                    ? 'bg-slate-950/85 border-slate-800/90'
+                    : 'bg-white/90 border-slate-200'
+                }`}
+              >
+                {ADMIN_TABS.map((t) => {
+                  const active = adminTab === t.id;
+                  return (
                     <button
+                      key={t.id}
                       type="button"
-                      onClick={() => handleOperatorUnlock(passcodeInput)}
-                      className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold"
+                      onClick={() => setAdminTab(t.id)}
+                      className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-all ${
+                        active
+                          ? 'bg-amber-500 text-slate-950 shadow-sm'
+                          : isDark
+                          ? 'text-slate-300 hover:bg-slate-900'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
-                      Unlock
+                      {t.label}
                     </button>
-                  </div>
-                  {authError && <div className="text-xs text-red-400">{authError}</div>}
-                  <button
-                    type="button"
-                    onClick={() => handleOperatorUnlock(DEMO_OPERATOR_PASSCODE)}
-                    className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>Enter Demo Operator Session</span>
-                  </button>
-                </div>
-              ) : (
-                <CivicPlaybookPanel
+                  );
+                })}
+              </div>
+
+              {adminTab === 'triage' &&
+                (operatorAuthRequired ? (
+                  renderOperatorGate()
+                ) : (
+                  <AdminIncidentTriagePanel
+                    theme={theme}
+                    incidents={incidents}
+                    hotspots={hotspots}
+                    reports={reports}
+                    dataFreshness={telemetry?.provenance?.status || 'live'}
+                    onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14.2 })}
+                    onCreateIncident={handleCreateIncident}
+                    onTransitionIncident={handleTransitionIncident}
+                  />
+                ))}
+
+              {adminTab === 'verify' &&
+                (operatorAuthRequired ? (
+                  renderOperatorGate()
+                ) : (
+                  <AdminVerifySensorsPanel
+                    theme={theme}
+                    reports={reports}
+                    sensors={sensors}
+                    onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14.5 })}
+                    onUpvote={handleUpvote}
+                    onTransitionReport={handleTransitionReport}
+                    onIngestDemoSensor={handleIngestDemoSensor}
+                    onClearSensors={handleClearSensors}
+                  />
+                ))}
+
+              {adminTab === 'playbook' &&
+                (operatorAuthRequired ? (
+                  renderOperatorGate()
+                ) : (
+                  <CivicPlaybookPanel
+                    theme={theme}
+                    playbook={playbook}
+                    onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14 })}
+                  />
+                ))}
+
+              {adminTab === 'whatif' && (
+                <AdminWhatIfComparePanel
                   theme={theme}
-                  playbook={playbook}
-                  onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14 })}
+                  sim={sim}
+                  offlineMode={offlineMode}
+                  onChangeSim={setSim}
+                  onResetLive={() => setSim((s) => ({ ...s, enabled: false }))}
                 />
               )}
-              <StormSimulator
-                sim={sim}
-                onChange={setSim}
-                onResetLive={() => setSim((s) => ({ ...s, enabled: false }))}
-                theme={theme}
-              />
+
+              {adminTab === 'memory' && (
+                <AdminMemoryEvaluationPanel
+                  theme={theme}
+                  archiveEvents={archiveEvents}
+                  topRecurringWards={topRecurringWards}
+                  evaluation={evaluation}
+                />
+              )}
             </>
           )}
         </div>
@@ -447,7 +646,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         </button>
       </aside>
 
-      {/* Right Floating Inspector + Citizen Reports (Dispatch/Admin) */}
+      {/* Right Floating Inspector + Dispatch Incident Timeline */}
       <div className="pointer-events-none hidden lg:flex flex-col items-end gap-3 absolute top-20 right-3 bottom-14 z-20 max-w-sm">
         {explainData && (
           <ExplainPopup
@@ -457,8 +656,13 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           />
         )}
 
-        {(persona === 'dispatch' || persona === 'admin') && (
-          <div className="w-80">
+        {persona === 'dispatch' && (
+          <div className="w-80 space-y-3 overflow-y-auto glass-scroll pr-1">
+            <DispatchTimelinePanel
+              theme={theme}
+              incidents={incidents}
+              onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14.2 })}
+            />
             <LiveReportFeed
               theme={theme}
               reports={reports}
@@ -490,30 +694,38 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         onSubmitReport={handleSubmitReport}
       />
 
-      {/* Bottom Floating Legend Strip */}
+      {/* High-Contrast Bottom Floating Legend Strip (Projector-Friendly at 1366x768) */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 hidden md:flex">
         <div
-          className={`pointer-events-auto flex items-center gap-4 px-4 py-2 rounded-full border backdrop-blur-xl text-[11px] shadow-xl ${
+          className={`pointer-events-auto flex items-center gap-3 px-4 py-1.5 rounded-full border backdrop-blur-xl text-[11px] shadow-xl ${
             isDark
-              ? 'bg-slate-950/78 border-slate-800/80 text-slate-200'
-              : 'bg-white/85 border-slate-200 text-slate-800'
+              ? 'bg-slate-950/86 border-slate-800/90 text-slate-200'
+              : 'bg-white/92 border-slate-200 text-slate-800'
           }`}
         >
-          <span className="flex items-center gap-1.5 font-medium opacity-75">
+          <span className="flex items-center gap-1.5 font-medium opacity-85">
             <Layers className="w-3.5 h-3.5 text-sky-400" />
-            Click any road or pin to inspect
+            Dashed: Forecast • Solid: Observed
           </span>
           <div className="h-3 w-px bg-slate-700/50" />
           {(['safe', 'caution', 'deep', 'critical'] as const).map((lvl) => (
-            <span key={lvl} className="flex items-center gap-1.5">
+            <span key={lvl} className="flex items-center gap-1">
               <span
                 className="w-2.5 h-2.5 rounded-full"
                 style={{ backgroundColor: SEVERITY_COLORS[lvl].hex }}
               />
               <span className="font-medium">{SEVERITY_COLORS[lvl].label}</span>
-              <span className="font-mono opacity-60">{SEVERITY_COLORS[lvl].range}</span>
             </span>
           ))}
+          <div className="h-3 w-px bg-slate-700/50" />
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+            <span>Reported</span>
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded bg-violet-500 inline-block" />
+            <span>Sim.Sensor</span>
+          </span>
           {riskGrid && (
             <>
               <div className="h-3 w-px bg-slate-700/50" />
