@@ -1,13 +1,29 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 
 from app.services.emergency import compute_civic_playbook, compute_medical_isolation
 from app.services.hydrology import evaluate_graph_hydrology
+from app.services.security import require_operator, verify_operator_token
 from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["emergency"])
+
+
+class OperatorLoginBody(BaseModel):
+    passcode: str
+
+
+@router.post("/auth/operator-verify")
+async def verify_operator(body: OperatorLoginBody):
+    if not verify_operator_token(body.passcode.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid operator passcode.",
+        )
+    return {"authenticated": True, "role": "civic_operator"}
 
 
 @router.get("/medical-isolation")
@@ -34,7 +50,7 @@ async def get_medical_isolation(
     return compute_medical_isolation(g, hydro_map, hospitals, hotspots, telemetry, reports)
 
 
-@router.get("/civic-playbook")
+@router.get("/civic-playbook", dependencies=[Depends(require_operator)])
 async def get_civic_playbook(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None),

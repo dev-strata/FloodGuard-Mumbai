@@ -12,9 +12,25 @@ class Settings(BaseSettings):
     data_dir: str = str(Path(__file__).resolve().parent.parent / "data")
     cache_ttl_seconds: int = 900  # 15 minutes
 
+    # Backend-only Supabase credentials (SUPABASE_SERVICE_ROLE_KEY must NEVER go in web/ or mobile/)
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
+
+    # Tightened CORS origins (comma-separated)
+    cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    # Operator/Civic Admin passcode guard (override via OPERATOR_PASSCODE in backend/.env)
+    operator_passcode: str = "floodguard-ops-demo"
+
+    # Citizen report abuse protection
+    report_rate_limit_per_min: int = 12
+
+    # Greater Mumbai bounding box validation
+    mumbai_min_lat: float = 18.85
+    mumbai_max_lat: float = 19.35
+    mumbai_min_lng: float = 72.70
+    mumbai_max_lng: float = 73.05
 
     # Greater Mumbai reference coordinate (Colaba / Sion central coastal gauge)
     mumbai_lat: float = 19.0760

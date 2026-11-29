@@ -14,7 +14,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { TelemetryCondition } from '@shared/types';
-import { fetchTelemetry } from '@/lib/api';
+import { DEMO_OPERATOR_PASSCODE, fetchTelemetry, setOperatorToken } from '@/lib/api';
 
 interface PersonaCard {
   id: 'citizen' | 'dispatch' | 'admin';
@@ -141,6 +141,9 @@ export default function RoleGatewayPage() {
                   : 'bg-white border-slate-200 shadow-sm'
               }`}
             >
+              <span className="text-[10px] font-mono uppercase opacity-70">
+                {telemetry.provenance?.status || 'offline'}
+              </span>
               <span className="flex items-center gap-1.5 text-sky-400 font-semibold">
                 <CloudRain className="w-3.5 h-3.5" />
                 {telemetry.rainfallMmHr.toFixed(1)} mm/hr
@@ -227,6 +230,11 @@ export default function RoleGatewayPage() {
 
               <Link
                 href={card.href}
+                onClick={() => {
+                  if (card.id === 'admin') {
+                    setOperatorToken(DEMO_OPERATOR_PASSCODE);
+                  }
+                }}
                 className={`mt-7 w-full py-3 px-4 rounded-2xl font-semibold text-xs flex items-center justify-center gap-2 shadow-lg transition-all ${card.btnClass}`}
               >
                 <span>Quick Demo Login</span>

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Layers, Activity } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Layers, Activity, Lock, KeyRound, AlertTriangle } from 'lucide-react';
 import {
   MUMBAI_HOSPITALS_META,
   MUMBAI_QUICK_ORIGINS,
@@ -30,6 +30,8 @@ import ExplainPopup from '@/components/ExplainPopup';
 import LiveReportFeed from '@/components/LiveReportFeed';
 import ReportFloodModal from '@/components/ReportFloodModal';
 import {
+  ApiError,
+  DEMO_OPERATOR_PASSCODE,
   calculateSafeRoute,
   fetchCivicPlaybook,
   fetchExplain,
@@ -37,8 +39,10 @@ import {
   fetchMedicalIsolation,
   fetchReports,
   fetchRiskGrid,
+  getOperatorToken,
   submitCitizenReport,
   upvoteCitizenReport,
+  verifyOperatorPasscode,
 } from '@/lib/api';
 import { subscribeToLiveReports } from '@/lib/supabase';
 
@@ -59,6 +63,11 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
+  // Operator Auth state (for /admin)
+  const [operatorAuthRequired, setOperatorAuthRequired] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [sim, setSim] = useState<SimSettings>({
     enabled: false,
     rainfallMmHr: 65,
@@ -75,7 +84,6 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
 
-  // Routing State (Citizen & Dispatch)
   const [vehicleType, setVehicleType] = useState<VehicleType>(
     persona === 'dispatch' ? 'ambulance' : 'sedan'
   );
@@ -92,7 +100,6 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [routeResult, setRouteResult] = useState<RouteResponse | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
 
-  // Map interaction state
   const [pickMode, setPickMode] = useState<'origin' | 'dest' | 'report' | null>(null);
   const [pickedReportCoord, setPickedReportCoord] = useState<{ lat: number; lng: number } | null>(
     null
@@ -148,8 +155,21 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         const isoRes = await fetchMedicalIsolation(queryParams);
         setIsolation(isoRes);
       } else if (persona === 'admin') {
-        const playRes = await fetchCivicPlaybook(queryParams);
-        setPlaybook(playRes);
+        if (!getOperatorToken()) {
+          setOperatorAuthRequired(true);
+          return;
+        }
+        try {
+          const playRes = await fetchCivicPlaybook(queryParams);
+          setPlaybook(playRes);
+          setOperatorAuthRequired(false);
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            setOperatorAuthRequired(true);
+          } else {
+            throw err;
+          }
+        }
       }
     } catch (err) {
       setBackendError(
@@ -175,6 +195,17 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
     });
     return unsub;
   }, [refreshWorld]);
+
+  const handleOperatorUnlock = async (passcode: string) => {
+    setAuthError(null);
+    try {
+      await verifyOperatorPasscode(passcode);
+      setOperatorAuthRequired(false);
+      await refreshWorld();
+    } catch {
+      setAuthError('Invalid operator passcode.');
+    }
+  };
 
   const handleComputeRoute = useCallback(async () => {
     setRouteLoading(true);
@@ -246,7 +277,6 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
 
   return (
     <main className="relative w-screen h-screen overflow-hidden select-none">
-      {/* Full-Bleed MapLibre Canvas */}
       <div className="absolute inset-0 z-0">
         <MapCanvas
           theme={theme}
@@ -277,7 +307,16 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         />
       </div>
 
-      {/* Backend Connection Warning Pill */}
+      {/* Explicit Fallback / Stale Provenance Banner */}
+      {telemetry?.provenance?.isFallback && !backendError && (
+        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-30">
+          <div className="px-3.5 py-1.5 rounded-full bg-amber-500/90 text-slate-950 text-[11px] font-semibold shadow-xl flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{telemetry.provenance.note || 'Serving fallback weather snapshot (NOT live).'}</span>
+          </div>
+        </div>
+      )}
+
       {backendError && (
         <div className="pointer-events-auto absolute top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-red-500/90 text-white text-xs font-medium shadow-xl">
           Hydrology Backend Disconnected ({backendError}) — Start FastAPI on port 8000
@@ -325,11 +364,61 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
 
           {persona === 'admin' && (
             <>
-              <CivicPlaybookPanel
-                theme={theme}
-                playbook={playbook}
-                onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14 })}
-              />
+              {operatorAuthRequired ? (
+                <div
+                  className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl space-y-3 ${
+                    isDark
+                      ? 'bg-slate-950/88 border-amber-500/40 text-slate-100'
+                      : 'bg-white/92 border-amber-400 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-amber-400">
+                    <Lock className="w-4 h-4" />
+                    <h2 className="text-xs font-semibold uppercase tracking-wider">
+                      Operator Verification Required
+                    </h2>
+                  </div>
+                  <p className="text-xs opacity-75 leading-relaxed">
+                    BMC Civic Command endpoints require an operator passcode header. Use your
+                    operator passcode or 1-click demo access below.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={passcodeInput}
+                      onChange={(e) => setPasscodeInput(e.target.value)}
+                      placeholder="Enter operator passcode"
+                      className={`flex-1 px-3 py-2 rounded-xl text-xs border outline-none ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-800 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleOperatorUnlock(passcodeInput)}
+                      className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold"
+                    >
+                      Unlock
+                    </button>
+                  </div>
+                  {authError && <div className="text-xs text-red-400">{authError}</div>}
+                  <button
+                    type="button"
+                    onClick={() => handleOperatorUnlock(DEMO_OPERATOR_PASSCODE)}
+                    className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Enter Demo Operator Session</span>
+                  </button>
+                </div>
+              ) : (
+                <CivicPlaybookPanel
+                  theme={theme}
+                  playbook={playbook}
+                  onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14 })}
+                />
+              )}
               <StormSimulator
                 sim={sim}
                 onChange={setSim}
@@ -358,7 +447,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         </button>
       </aside>
 
-      {/* Right Floating Inspector + Verified Reports (Dispatch/Admin) */}
+      {/* Right Floating Inspector + Citizen Reports (Dispatch/Admin) */}
       <div className="pointer-events-none hidden lg:flex flex-col items-end gap-3 absolute top-20 right-3 bottom-14 z-20 max-w-sm">
         {explainData && (
           <ExplainPopup
@@ -391,7 +480,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         </div>
       )}
 
-      {/* Report Flood Modal with Attribution */}
+      {/* Non-PII Report Flood Modal */}
       <ReportFloodModal
         open={reportModalOpen}
         theme={theme}

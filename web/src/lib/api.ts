@@ -12,7 +12,27 @@ import type {
 } from '@shared/types';
 
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:8000';
+
+const OPERATOR_TOKEN_STORAGE_KEY = 'floodguard:operator_token';
+export const DEMO_OPERATOR_PASSCODE = 'floodguard-ops-demo';
+
+export function getOperatorToken(): string {
+  if (typeof window === 'undefined') return '';
+  return window.sessionStorage.getItem(OPERATOR_TOKEN_STORAGE_KEY) || '';
+}
+
+export function setOperatorToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  window.sessionStorage.setItem(OPERATOR_TOKEN_STORAGE_KEY, token);
+}
+
+export function clearOperatorToken(): void {
+  if (typeof window === 'undefined') return;
+  window.sessionStorage.removeItem(OPERATOR_TOKEN_STORAGE_KEY);
+}
 
 export interface SimQueryParams {
   rainfallMmHr?: number;
@@ -32,6 +52,14 @@ function buildSimQuery(params: SimQueryParams): string {
   return s ? `?${s}` : '';
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -43,9 +71,18 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
-    throw new Error(`API ${res.status}: ${txt || res.statusText}`);
+    throw new ApiError(res.status, `API ${res.status}: ${txt || res.statusText}`);
   }
   return res.json() as Promise<T>;
+}
+
+export async function verifyOperatorPasscode(passcode: string): Promise<boolean> {
+  await fetchJson<{ authenticated: boolean }>(`${API_BASE_URL}/api/auth/operator-verify`, {
+    method: 'POST',
+    body: JSON.stringify({ passcode }),
+  });
+  setOperatorToken(passcode);
+  return true;
 }
 
 export async function fetchTelemetry(params: SimQueryParams): Promise<TelemetryCondition> {
@@ -90,8 +127,12 @@ export async function fetchMedicalIsolation(
 export async function fetchCivicPlaybook(
   params: SimQueryParams
 ): Promise<CivicPlaybookResponse> {
+  const token = getOperatorToken();
   return fetchJson<CivicPlaybookResponse>(
-    `${API_BASE_URL}/api/civic-playbook${buildSimQuery(params)}`
+    `${API_BASE_URL}/api/civic-playbook${buildSimQuery(params)}`,
+    {
+      headers: token ? { 'X-Operator-Token': token } : {},
+    }
   );
 }
 

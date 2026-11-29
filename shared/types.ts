@@ -2,16 +2,35 @@ import type { SeverityLevel, VehicleType } from './constants';
 
 export type UserRole = 'citizen' | 'emergency' | 'civic';
 
+export type TelemetryStatus = 'live' | 'cached' | 'stale' | 'simulated' | 'offline';
+
+export interface DataProvenance {
+  status: TelemetryStatus;
+  source: string;
+  licence: string;
+  fetchedAt: string;
+  dataTimestamp: string;
+  ageMinutes: number;
+  isFallback: boolean;
+  isSimulated: boolean;
+  note?: string;
+}
+
 export interface TelemetryCondition {
   rainfallMmHr: number;
+  rainfall1hMm: number;
+  rainfall6hMm: number;
   rainfall24hMm: number;
+  forecastNext1hMm: number;
+  forecastNext6hMm: number;
   tideHeightM: number;
   tideTrend: 'rising' | 'falling' | 'peak' | 'low';
   nextHighTideTime: string;
   nextHighTideHeightM: number;
   tidalLockActive: boolean;
   drainageEfficiencyPct: number;
-  source: 'open-meteo-live' | 'cached-monsoon-fallback' | 'simulated';
+  source: 'open-meteo-live' | 'open-meteo-cached' | 'open-meteo-stale' | 'cached-monsoon-fallback' | 'simulated';
+  provenance: DataProvenance;
   updatedAt: string;
   windSpeedKmh: number;
   humidityPct: number;
@@ -234,18 +253,24 @@ export interface CivicPlaybookResponse {
   }>;
 }
 
+export type HazardType =
+  | 'waterlogging'
+  | 'drain_overflow'
+  | 'subway_flood'
+  | 'road_closure';
+
 export interface CitizenFloodReport {
   id: string;
+  clientReportId?: string;
   lat: number;
   lng: number;
   locationName: string;
   ward: string;
+  hazardType: HazardType;
   reportedDepthCm: number;
   severity: SeverityLevel;
   description: string;
   vehicleStuck: boolean;
-  reporterName?: string;
-  contactNumber?: string;
   photoUrl?: string | null;
   upvotes: number;
   verified: boolean;
@@ -254,13 +279,13 @@ export interface CitizenFloodReport {
 }
 
 export interface CreateReportPayload {
+  clientReportId?: string;
   lat: number;
   lng: number;
   locationName: string;
+  hazardType?: HazardType;
   reportedDepthCm: number;
   description: string;
   vehicleStuck: boolean;
-  reporterName?: string;
-  contactNumber?: string;
   photoBase64?: string | null;
 }
