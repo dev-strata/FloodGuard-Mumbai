@@ -1,0 +1,194 @@
+[
+  {
+    "ward": "A",
+    "region": "Island City",
+    "lat": 18.928,
+    "lng": 72.832,
+    "is_coastal": true,
+    "impervious_pct": 86
+  },
+  {
+    "ward": "B",
+    "region": "Island City",
+    "lat": 18.957,
+    "lng": 72.8365,
+    "is_coastal": true,
+    "impervious_pct": 91
+  },
+  {
+    "ward": "C",
+    "region": "Island City",
+    "lat": 18.949,
+    "lng": 72.8255,
+    "is_coastal": true,
+    "impervious_pct": 92
+  },
+  {
+    "ward": "D",
+    "region": "Island City",
+    "lat": 18.9635,
+    "lng": 72.8085,
+    "is_coastal": true,
+    "impervious_pct": 78
+  },
+  {
+    "ward": "E",
+    "region": "Island City",
+    "lat": 18.9765,
+    "lng": 72.833,
+    "is_coastal": true,
+    "impervious_pct": 89
+  },
+  {
+    "ward": "F/S",
+    "region": "Island City",
+    "lat": 19.0055,
+    "lng": 72.8455,
+    "is_coastal": true,
+    "impervious_pct": 87
+  },
+  {
+    "ward": "F/N",
+    "region": "Island City",
+    "lat": 19.0355,
+    "lng": 72.859,
+    "is_coastal": true,
+    "impervious_pct": 85
+  },
+  {
+    "ward": "G/S",
+    "region": "Island City",
+    "lat": 18.999,
+    "lng": 72.822,
+    "is_coastal": true,
+    "impervious_pct": 86
+  },
+  {
+    "ward": "G/N",
+    "region": "Island City",
+    "lat": 19.027,
+    "lng": 72.84,
+    "is_coastal": true,
+    "impervious_pct": 88
+  },
+  {
+    "ward": "H/E",
+    "region": "Western Suburbs",
+    "lat": 19.0715,
+    "lng": 72.858,
+    "is_coastal": true,
+    "impervious_pct": 85
+  },
+  {
+    "ward": "H/W",
+    "region": "Western Suburbs",
+    "lat": 19.0675,
+    "lng": 72.832,
+    "is_coastal": true,
+    "impervious_pct": 82
+  },
+  {
+    "ward": "K/E",
+    "region": "Western Suburbs",
+    "lat": 19.118,
+    "lng": 72.866,
+    "is_coastal": false,
+    "impervious_pct": 86
+  },
+  {
+    "ward": "K/W",
+    "region": "Western Suburbs",
+    "lat": 19.12,
+    "lng": 72.834,
+    "is_coastal": true,
+    "impervious_pct": 84
+  },
+  {
+    "ward": "P/S",
+    "region": "Western Suburbs",
+    "lat": 19.16,
+    "lng": 72.848,
+    "is_coastal": true,
+    "impervious_pct": 79
+  },
+  {
+    "ward": "P/N",
+    "region": "Western Suburbs",
+    "lat": 19.188,
+    "lng": 72.845,
+    "is_coastal": true,
+    "impervious_pct": 80
+  },
+  {
+    "ward": "R/S",
+    "region": "Western Suburbs",
+    "lat": 19.206,
+    "lng": 72.852,
+    "is_coastal": true,
+    "impervious_pct": 78
+  },
+  {
+    "ward": "R/C",
+    "region": "Western Suburbs",
+    "lat": 19.231,
+    "lng": 72.854,
+    "is_coastal": true,
+    "impervious_pct": 74
+  },
+  {
+    "ward": "R/N",
+    "region": "Western Suburbs",
+    "lat": 19.253,
+    "lng": 72.859,
+    "is_coastal": true,
+    "impervious_pct": 75
+  },
+  {
+    "ward": "L",
+    "region": "Eastern Suburbs",
+    "lat": 19.081,
+    "lng": 72.885,
+    "is_coastal": false,
+    "impervious_pct": 89
+  },
+  {
+    "ward": "M/E",
+    "region": "Eastern Suburbs",
+    "lat": 19.052,
+    "lng": 72.927,
+    "is_coastal": true,
+    "impervious_pct": 83
+  },
+  {
+    "ward": "M/W",
+    "region": "Eastern Suburbs",
+    "lat": 19.059,
+    "lng": 72.898,
+    "is_coastal": false,
+    "impervious_pct": 84
+  },
+  {
+    "ward": "N",
+    "region": "Eastern Suburbs",
+    "lat": 19.085,
+    "lng": 72.912,
+    "is_coastal": true,
+    "impervious_pct": 83
+  },
+  {
+    "ward": "S",
+    "region": "Eastern Suburbs",
+    "lat": 19.128,
+    "lng": 72.926,
+    "is_coastal": true,
+    "impervious_pct": 70
+  },
+  {
+    "ward": "T",
+    "region": "Eastern Suburbs",
+    "lat": 19.171,
+    "lng": 72.948,
+    "is_coastal": true,
+    "impervious_pct": 73
+  }
+]

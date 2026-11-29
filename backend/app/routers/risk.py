@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from fastapi import APIRouter, Query, Request
 
-from app.config import VEHICLE_THRESHOLDS
+from app.config import VEHICLE_THRESHOLDS, settings
 from app.services.hydrology import (
-    compute_segment_hydrology,
+    FORECAST_HORIZON,
+    MODEL_VERSION,
+    compute_segment_risk,
     evaluate_graph_hydrology,
     haversine_m,
     match_citizen_override,
@@ -31,6 +34,14 @@ async def get_telemetry(
     )
 
 
+@router.get("/geospatial-manifest")
+async def get_geospatial_manifest():
+    manifest_path = Path(settings.data_dir) / "geospatial_manifest.json"
+    if manifest_path.exists():
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {"datasets": [], "note": "Run scripts/enrich_mumbai_features.py to generate manifest."}
+
+
 @router.get("/risk-grid")
 async def get_risk_grid(
     request: Request,
@@ -53,6 +64,8 @@ async def get_risk_grid(
     counts = {"safe": 0, "caution": 0, "deep": 0, "critical": 0}
     tidal_lock_corridors = 0
     recovery_sum = 0
+    risk_sum = 0.0
+    uncertain_drainage = 0
     seen_undirected: set[tuple[str, str]] = set()
 
     for u, v, data in g.edges(data=True):
@@ -64,9 +77,12 @@ async def get_risk_grid(
         hydro = hydro_map[(u, v)]
         sev = hydro["severity"]
         counts[sev] += 1
-        if hydro["tidal_lock_penalty"] >= 10.0:
+        if hydro["tidal_context_pts"] >= 5.0:
             tidal_lock_corridors += 1
+        if not hydro["drainage_data_known"]:
+            uncertain_drainage += 1
         recovery_sum += int(hydro["drainage_recovery_mins"])
+        risk_sum += float(hydro["risk_score"])
 
         coords = json.loads(data.get("coords_json", "[]"))
         features.append(
@@ -79,7 +95,19 @@ async def get_risk_grid(
                     "highway": data.get("highway", "primary"),
                     "ward": data.get("ward", "Mumbai"),
                     "elevationM": float(data.get("elevation_m", 4.0)),
+                    "handM": float(hydro["hand_m"]),
+                    "slopePct": float(hydro["slope_pct"]),
+                    "imperviousPct": float(hydro["impervious_pct"]),
+                    "drainageDataKnown": bool(hydro["drainage_data_known"]),
                     "twi": float(data.get("twi", 7.0)),
+                    "riskScore": float(hydro["risk_score"]),
+                    "riskCategory": hydro["risk_category"],
+                    "confidence": hydro["confidence"],
+                    "missingInputs": hydro["missing_inputs"],
+                    "modelVersion": hydro["model_version"],
+                    "predictionTime": hydro["prediction_time"],
+                    "forecastHorizon": hydro["forecast_horizon"],
+                    "dataFreshness": hydro["data_freshness"],
                     "depthCm": float(hydro["depth_cm"]),
                     "severity": sev,
                     "drainageRecoveryMins": int(hydro["drainage_recovery_mins"]),
@@ -93,6 +121,7 @@ async def get_risk_grid(
     total = len(features)
     return {
         "type": "FeatureCollection",
+        "modelVersion": MODEL_VERSION,
         "telemetry": telemetry,
         "summary": {
             "totalSegments": total,
@@ -101,6 +130,8 @@ async def get_risk_grid(
             "deepCount": counts["deep"],
             "criticalCount": counts["critical"],
             "tidalLockCorridors": tidal_lock_corridors,
+            "avgRiskScore": round(risk_sum / max(1, total), 1),
+            "uncertainDrainageSegments": uncertain_drainage,
             "avgRecoveryMins": int(round(recovery_sum / max(1, total))),
         },
         "features": features,
@@ -123,6 +154,7 @@ async def get_hotspots(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
+    prov = telemetry.get("provenance", {})
 
     out = []
     for spot in hotspots:
@@ -131,15 +163,25 @@ async def get_hotspots(
         nearby_reports = sum(
             1 for r in reports if haversine_m(s_lat, s_lng, float(r["lat"]), float(r["lng"])) <= 650.0
         )
-        hydro = compute_segment_hydrology(
-            elevation_m=float(spot["elevation_m"]),
-            twi=float(spot["twi"]),
+        hydro = compute_segment_risk(
+            elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
+            slope_pct=0.45,
+            hand_m=float(spot.get("hand_m", 1.2)),
+            dist_to_drainage_m=float(spot.get("dist_to_drainage_m", 800.0)),
+            impervious_pct=float(spot.get("impervious_pct", 86.0)),
+            is_coastal_ward=bool(spot.get("is_coastal_ward", True)),
+            drainage_data_known=bool(spot.get("drainage_data_known", True)),
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
             is_elevated=False,
-            rainfall_mm_hr=float(telemetry["rainfallMmHr"]),
+            rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
+            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", telemetry["rainfallMmHr"] * 2.0)),
+            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", telemetry["rainfallMmHr"] * 4.0)),
+            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", telemetry["rainfallMmHr"] * 1.5)),
             tide_height_m=float(telemetry["tideHeightM"]),
             drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
-            citizen_override_cm=override_cm,
+            data_freshness=str(prov.get("status", "live")),
+            is_weather_fallback=bool(prov.get("isFallback", False)),
+            citizen_report_depth_cm=override_cm,
         )
         out.append(
             {
@@ -148,19 +190,27 @@ async def get_hotspots(
                 "ward": spot["ward"],
                 "lat": s_lat,
                 "lng": s_lng,
-                "elevationM": float(spot["elevation_m"]),
+                "elevationM": float(spot.get("dem_elevation_m", spot["elevation_m"])),
+                "handM": float(hydro["hand_m"]),
+                "imperviousPct": float(hydro["impervious_pct"]),
+                "drainageDataKnown": bool(hydro["drainage_data_known"]),
                 "twi": float(spot["twi"]),
                 "pumpingStation": spot["pumping_station"],
+                "riskScore": float(hydro["risk_score"]),
+                "riskCategory": hydro["risk_category"],
+                "confidence": hydro["confidence"],
+                "missingInputs": hydro["missing_inputs"],
+                "modelVersion": hydro["model_version"],
                 "depthCm": float(hydro["depth_cm"]),
                 "severity": hydro["severity"],
-                "tidalLockActive": float(hydro["tidal_lock_penalty"]) >= 10.0,
+                "tidalLockActive": float(hydro["tidal_context_pts"]) >= 5.0,
                 "drainageRecoveryMins": int(hydro["drainage_recovery_mins"]),
                 "citizenReportsCount": nearby_reports,
                 "recommendedAction": spot["recommended_action"],
             }
         )
 
-    out.sort(key=lambda x: x["depthCm"], reverse=True)
+    out.sort(key=lambda x: x["riskScore"], reverse=True)
     return {"telemetry": telemetry, "hotspots": out}
 
 
@@ -182,8 +232,8 @@ async def explain_location(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports()
+    prov = telemetry.get("provenance", {})
 
-    # Find nearest edge to clicked map coordinate
     best_edge = None
     best_dist = float("inf")
     best_mid = (lat, lng)
@@ -198,79 +248,64 @@ async def explain_location(
             best_mid = (mlat, mlng)
 
     elev = float(best_edge.get("elevation_m", 4.0)) if best_edge else 4.0
-    twi = float(best_edge.get("twi", 7.5)) if best_edge else 7.5
+    ground_elev = float(best_edge.get("ground_elevation_m", elev)) if best_edge else elev
+    slope_pct = float(best_edge.get("slope_pct", 1.0)) if best_edge else 1.0
+    hand_m = float(best_edge.get("hand_m", 2.5)) if best_edge else 2.5
+    dist_drain = float(best_edge.get("dist_to_drainage_m", 1200.0)) if best_edge else 1200.0
+    imp_pct = float(best_edge.get("impervious_pct", 82.0)) if best_edge else 82.0
+    is_coastal = bool(int(best_edge.get("is_coastal_ward", 1))) if best_edge else True
+    drain_known = bool(int(best_edge.get("drainage_data_known", 0))) if best_edge else False
     basin = float(best_edge.get("basin_factor", 1.0)) if best_edge else 1.0
     is_elev = bool(int(best_edge.get("is_elevated", 0))) if best_edge else False
     target_name = str(best_edge.get("name", "Mumbai Corridor")) if best_edge else "Mumbai Corridor"
     ward = str(best_edge.get("ward", "Mumbai")) if best_edge else "Mumbai"
 
     override_cm = match_citizen_override(best_mid[0], best_mid[1], reports, radius_m=550.0)
-    hydro = compute_segment_hydrology(
+    hydro = compute_segment_risk(
         elevation_m=elev,
-        twi=twi,
+        ground_elevation_m=ground_elev,
+        slope_pct=slope_pct,
+        hand_m=hand_m,
+        dist_to_drainage_m=dist_drain,
+        impervious_pct=imp_pct,
+        is_coastal_ward=is_coastal,
+        drainage_data_known=drain_known,
         basin_factor=basin,
         is_elevated=is_elev,
-        rainfall_mm_hr=float(telemetry["rainfallMmHr"]),
+        rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
+        rainfall_6h_mm=float(telemetry.get("rainfall6hMm", telemetry["rainfallMmHr"] * 2.0)),
+        rainfall_24h_mm=float(telemetry.get("rainfall24hMm", telemetry["rainfallMmHr"] * 4.0)),
+        forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", telemetry["rainfallMmHr"] * 1.5)),
         tide_height_m=float(telemetry["tideHeightM"]),
         drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
-        citizen_override_cm=override_cm,
+        data_freshness=str(prov.get("status", "live")),
+        is_weather_fallback=bool(prov.get("isFallback", False)),
+        citizen_report_depth_cm=override_cm,
     )
 
     depth = float(hydro["depth_cm"])
-    max_vehicle = "Heavy Rescue Only"
+    max_vehicle = "Heavy Screening Only"
     for v_key in ["pedestrian", "two_wheeler", "sedan", "ambulance", "suv", "fire_truck"]:
         if depth <= VEHICLE_THRESHOLDS[v_key]["max_safe_cm"]:
             max_vehicle = VEHICLE_THRESHOLDS[v_key]["label"]
             break
 
-    total_contrib = max(
-        1.0,
-        float(hydro["rainfall_contribution_cm"])
-        + float(hydro["twi_contribution_cm"])
-        + float(hydro["tidal_lock_penalty"]),
-    )
-
-    factors = [
-        {
-            "label": "Rainfall Intensity",
-            "value": f"{telemetry['rainfallMmHr']} mm/hr",
-            "impactPct": int(round((float(hydro["rainfall_contribution_cm"]) / total_contrib) * 100)),
-            "description": "Cloudburst runoff rate vs local stormwater carrying capacity.",
-        },
-        {
-            "label": "Basin Topography (TWI)",
-            "value": f"TWI {twi:.1f} • {elev:.1f}m MSL",
-            "impactPct": int(round((float(hydro["twi_contribution_cm"]) / total_contrib) * 100)),
-            "description": "Low-lying depression funneling surrounding surface runoff." if not is_elev else "Elevated flyover/bridge deck sheds surface water.",
-        },
-        {
-            "label": "Arabian Sea Tidal Lock",
-            "value": f"{telemetry['tideHeightM']:.2f}m Tide (+{hydro['tidal_lock_penalty']} cm)",
-            "impactPct": int(round((float(hydro["tidal_lock_penalty"]) / total_contrib) * 100)),
-            "description": (
-                "High tide ≥4.2m back-pressures coastal outfalls, slowing gravity drainage."
-                if hydro["tidal_lock_penalty"] > 0
-                else "Outfalls discharging freely below 4.2m tidal threshold."
-            ),
-        },
-    ]
+    factors = list(hydro["factors"])
     if hydro["citizen_override_active"] and override_cm is not None:
         factors.append(
             {
-                "label": "Live Citizen Verification",
-                "value": f"{override_cm:.0f} cm field report",
-                "impactPct": 35,
-                "description": "Verified crowd report within 550m actively overrides baseline hydrology.",
+                "label": "Nearby Citizen Report (Unverified)",
+                "value": f"~{override_cm:.0f} cm reported",
+                "impactPct": 25,
+                "description": "Recent crowd report within 550m flagged separately from heuristic model.",
             }
         )
 
     summary_text = (
-        f"{target_name} shows {depth:.0f} cm water accumulation ({hydro['severity'].upper()}). "
-        + (
-            f"Tidal lock at {telemetry['tideHeightM']:.2f}m extends drainage recovery to ~{hydro['drainage_recovery_mins']} mins."
-            if hydro["tidal_lock_penalty"] > 0
-            else f"Estimated drainage clearance in ~{hydro['drainage_recovery_mins']} mins."
-        )
+        f"{target_name} (Ward {ward}) scores {hydro['risk_score']:.0f}/100 "
+        f"({hydro['risk_category'].upper()} heuristic risk, {hydro['confidence']} confidence). "
+        f"{'Drainage unmapped locally — uncertainty buffer applied. ' if not drain_known else ''}"
+        f"Model {MODEL_VERSION} • Freshness: {hydro['data_freshness'].upper()}."
     )
 
     return {
@@ -278,9 +313,21 @@ async def explain_location(
         "ward": ward,
         "lat": round(best_mid[0], 6),
         "lng": round(best_mid[1], 6),
+        "riskScore": hydro["risk_score"],
+        "riskCategory": hydro["risk_category"],
+        "confidence": hydro["confidence"],
+        "missingInputs": hydro["missing_inputs"],
+        "modelVersion": MODEL_VERSION,
+        "predictionTime": hydro["prediction_time"],
+        "forecastHorizon": FORECAST_HORIZON,
+        "dataFreshness": hydro["data_freshness"],
+        "handM": hydro["hand_m"],
+        "slopePct": hydro["slope_pct"],
+        "imperviousPct": hydro["impervious_pct"],
+        "drainageDataKnown": hydro["drainage_data_known"],
         "depthCm": depth,
         "severity": hydro["severity"],
-        "tidalLockActive": hydro["tidal_lock_penalty"] >= 10.0,
+        "tidalLockActive": hydro["tidal_context_pts"] >= 5.0,
         "drainageRecoveryMins": hydro["drainage_recovery_mins"],
         "maxSafeVehicle": max_vehicle,
         "summaryText": summary_text,

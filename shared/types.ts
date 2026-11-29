@@ -36,6 +36,9 @@ export interface TelemetryCondition {
   humidityPct: number;
 }
 
+export type RiskCategory = 'low' | 'moderate' | 'high' | 'severe';
+export type ConfidenceLevel = 'low' | 'medium' | 'high';
+
 export interface RiskSegmentFeature {
   type: 'Feature';
   geometry: {
@@ -48,7 +51,19 @@ export interface RiskSegmentFeature {
     highway: string;
     ward: string;
     elevationM: number;
+    handM: number;
+    slopePct: number;
+    imperviousPct: number;
+    drainageDataKnown: boolean;
     twi: number;
+    riskScore: number;
+    riskCategory: RiskCategory;
+    confidence: ConfidenceLevel;
+    missingInputs: string[];
+    modelVersion: string;
+    predictionTime: string;
+    forecastHorizon: string;
+    dataFreshness: TelemetryStatus;
     depthCm: number;
     severity: SeverityLevel;
     drainageRecoveryMins: number;
@@ -60,6 +75,7 @@ export interface RiskSegmentFeature {
 
 export interface RiskGridResponse {
   type: 'FeatureCollection';
+  modelVersion: string;
   telemetry: TelemetryCondition;
   summary: {
     totalSegments: number;
@@ -68,6 +84,8 @@ export interface RiskGridResponse {
     deepCount: number;
     criticalCount: number;
     tidalLockCorridors: number;
+    avgRiskScore: number;
+    uncertainDrainageSegments: number;
     avgRecoveryMins: number;
   };
   features: RiskSegmentFeature[];
@@ -80,8 +98,16 @@ export interface HotspotStatus {
   lat: number;
   lng: number;
   elevationM: number;
+  handM: number;
+  imperviousPct: number;
+  drainageDataKnown: boolean;
   twi: number;
   pumpingStation: string;
+  riskScore: number;
+  riskCategory: RiskCategory;
+  confidence: ConfidenceLevel;
+  missingInputs: string[];
+  modelVersion: string;
   depthCm: number;
   severity: SeverityLevel;
   tidalLockActive: boolean;
@@ -107,6 +133,18 @@ export interface ExplainResponse {
   ward: string;
   lat: number;
   lng: number;
+  riskScore: number;
+  riskCategory: RiskCategory;
+  confidence: ConfidenceLevel;
+  missingInputs: string[];
+  modelVersion: string;
+  predictionTime: string;
+  forecastHorizon: string;
+  dataFreshness: TelemetryStatus;
+  handM: number;
+  slopePct: number;
+  imperviousPct: number;
+  drainageDataKnown: boolean;
   depthCm: number;
   severity: SeverityLevel;
   tidalLockActive: boolean;

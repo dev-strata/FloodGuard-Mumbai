@@ -225,7 +225,7 @@ export default function MapNavigateScreen({
                   <Text
                     style={[styles.alertDepth, { color: SEVERITY_COLORS[spot.severity].text }]}
                   >
-                    {spot.depthCm.toFixed(0)} cm
+                    Risk {spot.riskScore.toFixed(0)}/100
                   </Text>
                 </View>
                 <Text style={[styles.alertHint, { color: isDark ? '#CBD5E1' : '#475569' }]}>

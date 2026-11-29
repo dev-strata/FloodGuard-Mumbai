@@ -293,7 +293,7 @@ export default function MapCanvas({
       if (spot.depthCm < 8) return;
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `${spot.name} (${spot.depthCm.toFixed(0)} cm)`;
+      el.title = `${spot.name} (Risk ${spot.riskScore.toFixed(0)}/100 • ${spot.confidence} confidence)`;
       const col = SEVERITY_COLORS[spot.severity].hex;
       el.className = 'group relative flex items-center justify-center cursor-pointer';
       el.innerHTML = `

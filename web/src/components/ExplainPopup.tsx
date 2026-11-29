@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { X, Waves, Clock, ShieldCheck, Info } from 'lucide-react';
+import { X, Waves, ShieldCheck, Info, AlertCircle } from 'lucide-react';
 import { SEVERITY_COLORS } from '@shared/constants';
 import type { ExplainResponse } from '@shared/types';
 
@@ -10,6 +10,13 @@ interface ExplainPopupProps {
   onClose: () => void;
   theme: 'dark' | 'light';
 }
+
+const RISK_LABEL: Record<string, string> = {
+  low: 'Low Risk',
+  moderate: 'Moderate Risk',
+  high: 'High Risk',
+  severe: 'Severe Risk',
+};
 
 export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps) {
   const isDark = theme === 'dark';
@@ -25,7 +32,7 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span
               className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider"
               style={{
@@ -34,9 +41,12 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
                 border: `1px solid ${sevStyle.border}`,
               }}
             >
-              {sevStyle.label}
+              {RISK_LABEL[data.riskCategory] || sevStyle.label}
             </span>
             <span className="text-[11px] font-mono opacity-65">Ward {data.ward}</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-300">
+              {data.modelVersion}
+            </span>
           </div>
           <h3 className="text-sm font-semibold mt-1.5 leading-snug">{data.targetName}</h3>
         </div>
@@ -49,16 +59,16 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
         </button>
       </div>
 
-      {/* Key Metrics */}
+      {/* Key Metrics (Heuristic Risk Index + Confidence + HAND) */}
       <div className="grid grid-cols-3 gap-2 mt-3">
         <div
           className={`rounded-xl p-2 border ${
             isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div className="text-[10px] opacity-60 uppercase">Est. Depth</div>
+          <div className="text-[10px] opacity-60 uppercase">Risk Index</div>
           <div className="font-mono text-base font-bold mt-0.5" style={{ color: sevStyle.text }}>
-            {data.depthCm.toFixed(0)} cm
+            {data.riskScore.toFixed(0)}/100
           </div>
         </div>
         <div
@@ -67,22 +77,21 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
           }`}
         >
           <div className="text-[10px] opacity-60 uppercase flex items-center gap-1">
-            <Clock className="w-3 h-3" /> Drain ETA
+            <ShieldCheck className="w-3 h-3" /> Confidence
           </div>
-          <div className="font-mono text-base font-bold mt-0.5 text-sky-400">
-            {data.drainageRecoveryMins}m
+          <div className="font-mono text-xs font-bold mt-1 uppercase text-sky-400">
+            {data.confidence}
           </div>
+          <div className="text-[9px] font-mono opacity-60 uppercase">{data.dataFreshness}</div>
         </div>
         <div
           className={`rounded-xl p-2 border ${
             isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div className="text-[10px] opacity-60 uppercase flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3" /> Safe Min
-          </div>
-          <div className="text-[11px] font-semibold mt-1 leading-tight">
-            {data.maxSafeVehicle}
+          <div className="text-[10px] opacity-60 uppercase">HAND / Imp.</div>
+          <div className="font-mono text-xs font-bold mt-1">
+            {data.handM.toFixed(1)}m / {data.imperviousPct.toFixed(0)}%
           </div>
         </div>
       </div>
@@ -95,18 +104,18 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
       {/* Factor Breakdown */}
       <div className="mt-3 space-y-2">
         <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60">
-          Hydrological Attribution
+          Contributing Factors ({data.forecastHorizon} Horizon)
         </div>
         {data.factors.map((f) => (
           <div key={f.label} className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <span className="font-medium">{f.label}</span>
-              <span className="font-mono text-[11px] text-sky-400">{f.value}</span>
+              <span className="font-mono text-[10px] text-sky-400 text-right">{f.value}</span>
             </div>
             <div className="h-1.5 rounded-full bg-slate-800/60 overflow-hidden">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-sky-500 to-amber-400"
-                style={{ width: `${Math.min(100, Math.max(8, f.impactPct))}%` }}
+                style={{ width: `${Math.min(100, Math.max(6, f.impactPct))}%` }}
               />
             </div>
             <div className="text-[10px] opacity-60">{f.description}</div>
@@ -114,10 +123,19 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
         ))}
       </div>
 
+      {data.missingInputs && data.missingInputs.length > 0 && (
+        <div className="mt-3 px-2.5 py-2 rounded-xl bg-amber-500/12 border border-amber-500/30 text-amber-200 text-[10px] flex items-start gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Missing/Uncertain inputs: {data.missingInputs.join(', ').replaceAll('_', ' ')}
+          </span>
+        </div>
+      )}
+
       {data.tidalLockActive && (
-        <div className="mt-3 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-red-500/15 border border-red-500/35 text-red-300 text-[11px]">
+        <div className="mt-2 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-red-500/15 border border-red-500/35 text-red-300 text-[11px]">
           <Waves className="w-4 h-4 shrink-0" />
-          <span>Arabian Sea Tidal Lock active — gravity outfalls back-pressured.</span>
+          <span>Coastal tidal context active — outfall discharge may be slowed.</span>
         </div>
       )}
     </div>
