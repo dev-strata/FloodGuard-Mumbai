@@ -7,7 +7,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/lib/__tests__/offlineCache.test.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.1.0",

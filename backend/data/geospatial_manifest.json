@@ -1,58 +1,96 @@
 {
-  "generatedAt": "2026-11-29T12:35:38.925535+05:30",
-  "demFetchStatus": "open-meteo-dem-live",
+  "generatedAt": "2026-11-29T23:16:08.226034+05:30",
+  "crs": "EPSG:4326",
+  "metricCrs": "EPSG:32643",
+  "demFetchStatus": "cached",
+  "demSourceType": "point_sampled_open_meteo_api_no_local_geotiff",
+  "handStatus": "proxy_elevation_minus_channel_polyline",
+  "imperviousnessStatus": "proxy_ward_centroid_baseline",
   "graphStats": {
     "nodes": 1183,
-    "edges": 1968,
-    "knownDrainageEdges": 315,
-    "uncertainDrainageEdges": 1653
+    "directedEdges": 1968,
+    "undirectedEdges": 1724,
+    "isMultigraph": false,
+    "stronglyConnectedComponents": 1,
+    "weaklyConnectedComponents": 1,
+    "isolatedNodes": 0,
+    "latBounds": [
+      18.925383,
+      19.256096
+    ],
+    "lngBounds": [
+      72.800406,
+      72.972463
+    ],
+    "roadClassDistribution": {
+      "primary": 935,
+      "primary_link": 376,
+      "motorway_link": 76,
+      "trunk": 301,
+      "trunk_link": 211,
+      "motorway": 69
+    },
+    "structureClassDistribution": {
+      "surface": 1650,
+      "bridge_deck": 266,
+      "bridge_approach": 50,
+      "underpass": 2
+    },
+    "nearMappedPumpingStationEdges": 316,
+    "knownDrainageCapacityEdges": 0,
+    "uncertainDrainageCapacityEdges": 1968
   },
   "datasets": [
     {
       "name": "OpenStreetMap Road Backbone (Mumbai)",
-      "source": "OpenStreetMap via OSMnx (maps.mail.ru mirror)",
-      "licence": "ODbL 1.0",
-      "coverage": "Greater Mumbai motorway, trunk, primary road network",
-      "resolution": "Vector street segments (1,183 nodes, 1,968 directed edges)",
-      "dataType": "observed",
-      "limitations": "Excludes minor residential/tertiary lanes; route snapping distances apply."
+      "source": "OpenStreetMap via OSMnx / Overpass",
+      "licence": "ODbL 1.0 (OpenStreetMap Contributors)",
+      "crs": "EPSG:4326",
+      "retrievedAt": "2026-11-28T00:00:00+05:30",
+      "coverage": "Partial Greater Mumbai highway tiers (motorway, motorway_link, primary, primary_link, trunk, trunk_link); bounds 18.925\u201319.256N, 72.8\u201372.972E",
+      "resolution": "1183 nodes, 1968 directed edges (projected to EPSG:32643 for metric calculations)",
+      "dataType": "observed_partial",
+      "limitations": "Arterial backbone only unless extended; missing residential/minor streets means origin/dest snapping applies."
     },
     {
-      "name": "Copernicus 90m DEM (via Open-Meteo Elevation API)",
-      "source": "Copernicus DEM GLO-90 / Open-Meteo Elevation API",
+      "name": "Copernicus 90m DEM Point Samples (Open-Meteo Elevation API)",
+      "source": "Copernicus DEM GLO-90 sampled via Open-Meteo Elevation API",
       "licence": "Copernicus DEM Licence / CC BY 4.0",
-      "coverage": "Greater Mumbai bounding box",
-      "resolution": "~90m gridded DEM sampled per road node and hotspot",
-      "retrievedAt": "2026-11-29T12:35:38.925535+05:30",
-      "dataType": "observed",
-      "limitations": "90m spacing smooths narrow rail underpasses (e.g. Milan/Andheri subways) and bridge decks."
+      "crs": "EPSG:4326",
+      "retrievedAt": "2026-11-29T23:16:08.226034+05:30",
+      "coverage": "Graph nodes and hotspot centroids within Mumbai bounding box",
+      "resolution": "~90m gridded sample values (no local GeoTIFF raster ingested)",
+      "dataType": "point_sampled",
+      "limitations": "90m grid smooths narrow subways, rail underpasses, and bridge decks."
     },
     {
-      "name": "HAND Proxy (Height Above Nearest Drainage)",
-      "source": "Derived from Copernicus DEM + Mithi/Oshiwara/Poisar/Coastal channel polylines",
-      "licence": "Derived (FloodGuard Mumbai)",
+      "name": "HAND Proxy (`hand_proxy_m` \u2014 Elevation Relative to Channel Polylines)",
+      "source": "Derived in EPSG:32643 from DEM samples minus hardcoded Mithi/Oshiwara/Poisar/Coastal polylines",
+      "licence": "Derived proxy (FloodGuard Mumbai)",
+      "crs": "EPSG:32643 (metric) / EPSG:4326",
+      "retrievedAt": "2026-11-29T23:16:08.226034+05:30",
       "coverage": "Greater Mumbai",
-      "resolution": "Segment midpoint relative to primary rivers/creeks/coastline",
-      "dataType": "derived",
-      "limitations": "Approximate channel lines; does not replace full 2D hydraulic flow accumulation."
-    },
-    {
-      "name": "BMC 24-Ward Boundaries & Urban Imperviousness Proxy",
-      "source": "BMC 24-Ward Centroids + ESA WorldCover-informed urban density baseline",
-      "licence": "Open Civic Metadata / CC BY 4.0 informed proxy",
-      "coverage": "24 Greater Mumbai Wards",
-      "resolution": "Ward-level assignment + road-corridor impervious adjustment",
+      "resolution": "Segment midpoint relative to major receiving lines",
       "dataType": "proxy",
-      "limitations": "Ward-level proxy until local 10m ESA WorldCover GeoTIFF overlay is ingested."
+      "limitations": "NOT genuine hydrological D8/D-inf flow-direction HAND; micro-basins away from listed channels are approximated."
     },
     {
-      "name": "Stormwater Drainage & Pumping Coverage",
-      "source": "16 documented BMC chronic hotspot pumping stations",
+      "name": "BMC 24-Ward Imperviousness Proxy (`imperviousness_proxy_pct`)",
+      "source": "BMC 24-Ward Centroids + ESA WorldCover-informed density baseline",
+      "licence": "Open Civic Metadata / CC BY 4.0 informed baseline",
+      "coverage": "24 Greater Mumbai Wards",
+      "resolution": "Ward-centroid assignment + primary/trunk/motorway tier offset (no local 10m raster)",
+      "dataType": "proxy",
+      "limitations": "Ward-level proxy only; does not resolve parks, reclamation, or micro-blocks."
+    },
+    {
+      "name": "BMC Chronic Hotspot Pumping Reference (`near_mapped_pumping_station`)",
+      "source": "16 documented BMC chronic waterlogging basins & sump coordinates",
       "licence": "Public civic references",
-      "coverage": "Partial (hotspot basins only)",
-      "resolution": "700m radius around documented pumping sumps",
-      "dataType": "partial_observed",
-      "limitations": "Micro-drain capacity, siltation, and unmapped local SWD lines are missing and flagged as uncertain."
+      "coverage": "700m proximity buffer in EPSG:32643 around 16 sumps",
+      "resolution": "Proximity indicator ONLY; known pipe/SWD capacity = 0 segments",
+      "dataType": "partial_reference",
+      "limitations": "Proximity to a pumping station does NOT establish local stormwater drain capacity or siltation status."
     }
   ]
 }

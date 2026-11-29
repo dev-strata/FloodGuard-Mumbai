@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import base64
+import struct
 import uuid
+import zlib
 
 from app.config import settings
-from app.services.supabase_db import report_store
+from app.services.security import OPERATOR_COOKIE_NAME
+from app.services.supabase_db import report_store, sanitize_uploaded_image_base64
 
 
 def test_pii_fields_rejected_and_never_stored(isolated_client):
@@ -21,7 +25,7 @@ def test_pii_fields_rejected_and_never_stored(isolated_client):
     resp = isolated_client.post("/api/reports", json=payload)
     assert resp.status_code == 422
 
-    # Also verify legacy PII keys in stored records are stripped on read
+    # Also verify legacy PII keys or operator notes in stored records are stripped on public read
     report_store._memory_reports.append(
         {
             "id": "legacy-pii-row",
@@ -36,6 +40,7 @@ def test_pii_fields_rejected_and_never_stored(isolated_client):
             "vehicleStuck": False,
             "reporterName": "Should Strip",
             "contactNumber": "+91 99999 00000",
+            "operatorNotes": "Internal secret op note",
             "upvotes": 1,
             "verified": False,
             "createdAt": "2099-01-01T00:00:00+05:30",
@@ -49,10 +54,40 @@ def test_pii_fields_rejected_and_never_stored(isolated_client):
         assert "contactNumber" not in item
         assert "reporter_name" not in item
         assert "contact_number" not in item
+        assert "operatorNotes" not in item
+        assert "clientReportId" not in item
+
+
+def test_image_exif_and_png_metadata_stripped_on_upload(isolated_client):
+    # Minimal valid JPEG with APP1 EXIF segment containing fake GPS tag bytes
+    exif_segment = b"\xff\xe1\x00\x10Exif\x00\x00GPS_LAT=19.01"
+    raw_jpeg = b"\xff\xd8" + exif_segment + b"\xff\xda\x00\x08\x01\x01\x00\x00?\x00\xd2\xcf\x20\xff\xd9"
+    data_uri = "data:image/jpeg;base64," + base64.b64encode(raw_jpeg).decode("ascii")
+    cleaned = sanitize_uploaded_image_base64(data_uri)
+    assert cleaned is not None
+    cleaned_raw = base64.b64decode(cleaned.split(",", 1)[1])
+    assert b"Exif" not in cleaned_raw
+    assert b"GPS_LAT" not in cleaned_raw
+    assert cleaned_raw.startswith(b"\xff\xd8")
+
+    # Minimal valid PNG with tEXt metadata chunk
+    def _png_chunk(ctype: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    text = _png_chunk(b"tEXt", b"Camera\x00PrivateEXIFLocation")
+    idat = _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00"))
+    iend = _png_chunk(b"IEND", b"")
+    raw_png = b"\x89PNG\r\n\x1a\n" + ihdr + text + idat + iend
+    png_cleaned = sanitize_uploaded_image_base64("data:image/png;base64," + base64.b64encode(raw_png).decode("ascii"))
+    assert png_cleaned is not None
+    png_bytes = base64.b64decode(png_cleaned.split(",", 1)[1])
+    assert b"tEXt" not in png_bytes
+    assert b"PrivateEXIFLocation" not in png_bytes
+    assert b"IDAT" in png_bytes
 
 
 def test_mumbai_bbox_and_depth_validation(isolated_client):
-    # Outside Greater Mumbai (New Delhi)
     bad_bbox = isolated_client.post(
         "/api/reports",
         json={
@@ -64,7 +99,6 @@ def test_mumbai_bbox_and_depth_validation(isolated_client):
     )
     assert bad_bbox.status_code == 422
 
-    # Unphysical depth (> 250 cm)
     bad_depth = isolated_client.post(
         "/api/reports",
         json={
@@ -93,16 +127,14 @@ def test_client_report_id_deduplication_and_spatial_duplicate_guard(isolated_cli
     assert first.status_code == 200, first.text
     first_data = first.json()
     assert first_data["deduplicated"] is False
-    assert first_data["report"]["verified"] is False  # Never auto-verified on submit
+    assert first_data["report"]["verified"] is False
 
-    # Same clientReportId -> idempotent return, not a duplicate insert
     second = isolated_client.post("/api/reports", json=payload)
     assert second.status_code == 200
     second_data = second.json()
     assert second_data["deduplicated"] is True
     assert second_data["report"]["id"] == first_data["report"]["id"]
 
-    # Different/missing clientReportId at exact same spot & depth within 5 min -> 409 Conflict
     spam_payload = {
         "lat": 19.1198,
         "lng": 72.8465,
@@ -116,11 +148,12 @@ def test_client_report_id_deduplication_and_spatial_duplicate_guard(isolated_cli
     assert spam_resp.status_code == 409
 
 
-def test_report_rate_limiting(isolated_client):
+def test_report_rate_limiting_and_untrusted_xff_ignored(isolated_client):
     limit = settings.report_rate_limit_per_min
     for i in range(limit):
         resp = isolated_client.post(
             "/api/reports",
+            headers={"X-Forwarded-For": f"10.0.0.{i + 10}"},  # untrusted testclient peer -> XFF ignored
             json={
                 "clientReportId": f"rate-test-{i}",
                 "lat": 18.92 + (i * 0.015),
@@ -134,6 +167,7 @@ def test_report_rate_limiting(isolated_client):
 
     blocked = isolated_client.post(
         "/api/reports",
+        headers={"X-Forwarded-For": "10.0.0.250"},
         json={
             "clientReportId": "rate-test-overflow",
             "lat": 19.20,
@@ -145,36 +179,68 @@ def test_report_rate_limiting(isolated_client):
     assert blocked.status_code == 429
 
 
-def test_operator_auth_guard_and_cors(isolated_client):
-    # Unauthenticated civic playbook must return 401
+def test_operator_cookie_auth_csrf_cors_and_prod_fail_closed(isolated_client):
     no_auth = isolated_client.get("/api/civic-playbook?offline_mode=true")
     assert no_auth.status_code == 401
 
-    # Wrong token must return 403
     bad_auth = isolated_client.get(
         "/api/civic-playbook?offline_mode=true",
         headers={"X-Operator-Token": "wrong-passcode"},
     )
     assert bad_auth.status_code == 403
 
-    # Verify endpoint rejects wrong passcode and accepts configured passcode
-    bad_login = isolated_client.post("/api/auth/operator-verify", json={"passcode": "bad"})
+    # Login sets HttpOnly cookie, rejecting bad passcodes
+    bad_login = isolated_client.post("/api/auth/operator-login", json={"passcode": "bad"})
     assert bad_login.status_code == 401
+
     good_login = isolated_client.post(
-        "/api/auth/operator-verify", json={"passcode": settings.operator_passcode}
+        "/api/auth/operator-login", json={"passcode": settings.operator_passcode}
     )
     assert good_login.status_code == 200
     assert good_login.json()["authenticated"] is True
+    assert OPERATOR_COOKIE_NAME in good_login.cookies
+    assert "httponly" in good_login.headers.get("set-cookie", "").lower()
 
-    # Valid token accesses civic playbook
-    ok_auth = isolated_client.get(
-        "/api/civic-playbook?offline_mode=true",
-        headers={"X-Operator-Token": settings.operator_passcode},
+    # Cookie-authenticated GET works without bearer token header
+    sess = isolated_client.get("/api/auth/operator-session")
+    assert sess.status_code == 200
+    assert sess.json()["authenticated"] is True
+
+    ok_playbook = isolated_client.get("/api/civic-playbook?offline_mode=true")
+    assert ok_playbook.status_code == 200
+
+    # Cookie-authenticated mutation MUST block untrusted Origin CSRF even with valid cookie
+    csrf_bad = isolated_client.post(
+        "/api/incidents",
+        headers={"Origin": "https://evil.example.com"},
+        json={"title": "CSRF Test", "locationName": "Hindmata", "lat": 19.01, "lng": 72.84},
     )
-    assert ok_auth.status_code == 200
-    assert "actions" in ok_auth.json()
+    assert csrf_bad.status_code == 403
 
-    # CORS allows localhost:3000 and rejects untrusted origin
+    # Trusted Origin passes CSRF verification
+    csrf_ok = isolated_client.post(
+        "/api/incidents",
+        headers={"Origin": "http://localhost:3000"},
+        json={"title": "Trusted UI Incident", "locationName": "Hindmata", "lat": 19.01, "lng": 72.84},
+    )
+    assert csrf_ok.status_code == 200
+
+    # Logout clears cookie
+    logout = isolated_client.post("/api/auth/operator-logout", headers={"Origin": "http://localhost:3000"})
+    assert logout.status_code == 200
+    assert isolated_client.get("/api/civic-playbook?offline_mode=true").status_code == 401
+
+    # Production mode MUST fail closed (503) if operator secrets are unset
+    orig_env, orig_pw = settings.app_env, settings.operator_passcode
+    try:
+        settings.app_env = "production"
+        settings.operator_passcode = ""
+        fail_closed = isolated_client.post("/api/auth/operator-login", json={"passcode": ""})
+        assert fail_closed.status_code == 503
+    finally:
+        settings.app_env = orig_env
+        settings.operator_passcode = orig_pw
+
     ok_cors = isolated_client.options(
         "/health",
         headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"},

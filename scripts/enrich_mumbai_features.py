@@ -1,21 +1,26 @@
 """
-Offline Geospatial Feature Enrichment for Greater Mumbai (Phase 2)
-==================================================================
-Enriches the verified 1,183-node / 1,968-edge GraphML (backend/data/mumbai_roads.graphml)
-and hotspots WITHOUT re-running Overpass or requiring Earthdata logins:
-  1. Fetches real Copernicus 90m DEM elevations via no-key Open-Meteo Elevation API
-     (batched with retry + local cache in backend/data/dem_elevation_cache.json).
-  2. Computes real node/edge elevation_m, terrain slope_pct, and transparent HAND proxy
-     (Height Above Nearest Drainage) relative to Mithi River, Mumbai creeks & coastline.
-  3. Maps all 24 official BMC wards with coastal flags and documented ward-level
-     imperviousness proxy (ESA WorldCover-informed baseline).
-  4. Flags drainage coverage honestly (drainage_data_known: bool) based on proximity
-     to documented BMC pumping stations / major outfalls (unmapped local drains = uncertain).
-  5. Writes backend/data/geospatial_manifest.json with full source/licence/limitations.
+Geospatial Feature Enrichment & Provenance Manifest Generator (Phase 7)
+=======================================================================
+Processes backend/data/mumbai_roads.graphml cleanly without losing connectivity:
+  1. Sets explicit `crs = "EPSG:4326"` and `metric_crs = "EPSG:32643"` (UTM Zone 43N).
+  2. Computes all metric distances, polyline lengths, and drainage channel distances
+     in projected UTM Zone 43N coordinates via `pyproj` and `shapely`.
+  3. Uses cached Copernicus 90m DEM point samples from Open-Meteo Elevation API
+     (`dem_elevation_cache.json`) — never pretending a local GeoTIFF exists.
+  4. Names proxies honestly:
+       - `hand_proxy_m` (elevation above nearest channel polyline, NOT hydrological D8 HAND)
+       - `imperviousness_proxy_pct` (24-ward centroid baseline + road tier offset)
+       - `near_mapped_pumping_station` (700m proximity flag to 16 documented sumps)
+       - `drainage_capacity_known = 0` (proximity to sump != known local drain capacity)
+  5. Preserves/assigns structural classifications (`bridge_deck`, `bridge_approach`,
+     `tunnel`, `underpass`, `surface`, `unclassified`) and ensures tunnels/subways
+     are never misclassified as safe elevated bridges.
+  6. Writes dynamic graph validation statistics into `geospatial_manifest.json`.
 """
 
 from __future__ import annotations
 
+import collections
 import json
 import math
 import time
@@ -25,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
+from pyproj import Transformer
+from shapely.geometry import LineString, MultiLineString, Point
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "backend" / "data"
@@ -36,7 +43,9 @@ WARDS_PATH = DATA_DIR / "mumbai_wards.json"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Official 24 BMC Administrative Wards: (ward, region, lat, lng, is_coastal, impervious_pct)
+# WGS84 geographic (lon, lat) <-> Greater Mumbai UTM Zone 43N (meters)
+_TO_UTM43N = Transformer.from_crs("EPSG:4326", "EPSG:32643", always_xy=True)
+
 BMC_24_WARDS: list[dict[str, Any]] = [
     {"ward": "A", "region": "Island City", "lat": 18.9280, "lng": 72.8320, "is_coastal": True, "impervious_pct": 86},
     {"ward": "B", "region": "Island City", "lat": 18.9570, "lng": 72.8365, "is_coastal": True, "impervious_pct": 91},
@@ -64,16 +73,18 @@ BMC_24_WARDS: list[dict[str, Any]] = [
     {"ward": "T", "region": "Eastern Suburbs", "lat": 19.1710, "lng": 72.9480, "is_coastal": True, "impervious_pct": 73},
 ]
 
-# Major Mumbai receiving drainage lines (lat, lng, base_water_elev_m) for HAND calculation
+_WARDS_UTM = [(w, Point(_TO_UTM43N.transform(w["lng"], w["lat"]))) for w in BMC_24_WARDS]
+
+# Major Mumbai receiving drainage lines (lat, lng, base_water_elev_m) for proxy computation
 DRAINAGE_CHANNELS: list[tuple[str, list[tuple[float, float, float]]]] = [
     (
         "Mithi River",
         [
-            (19.138, 72.896, 12.0),  # Vihar/Powai downstream
-            (19.104, 72.886, 5.5),   # Saki Naka / Airport edge
-            (19.076, 72.878, 2.0),   # Kurla Bail Bazar
-            (19.062, 72.866, 1.2),   # BKC Mithi
-            (19.046, 72.848, 0.7),   # Mahim Creek
+            (19.138, 72.896, 12.0),
+            (19.104, 72.886, 5.5),
+            (19.076, 72.878, 2.0),
+            (19.062, 72.866, 1.2),
+            (19.046, 72.848, 0.7),
         ],
     ),
     (
@@ -116,50 +127,50 @@ DRAINAGE_CHANNELS: list[tuple[str, list[tuple[float, float, float]]]] = [
     ),
 ]
 
+_CHANNEL_SEGMENTS_UTM: list[tuple[LineString, float, float]] = []
+for _cname, _pts in DRAINAGE_CHANNELS:
+    for _idx in range(len(_pts) - 1):
+        a_lat, a_lng, a_el = _pts[_idx]
+        b_lat, b_lng, b_el = _pts[_idx + 1]
+        pa = _TO_UTM43N.transform(a_lng, a_lat)
+        pb = _TO_UTM43N.transform(b_lng, b_lat)
+        _CHANNEL_SEGMENTS_UTM.append((LineString([pa, pb]), a_el, b_el))
 
-def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    r = 6371000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+def utm_distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    x1, y1 = _TO_UTM43N.transform(lng1, lat1)
+    x2, y2 = _TO_UTM43N.transform(lng2, lat2)
+    return math.hypot(x2 - x1, y2 - y1)
 
 
 def match_bmc_ward(lat: float, lng: float) -> dict[str, Any]:
-    return min(BMC_24_WARDS, key=lambda w: haversine_m(lat, lng, w["lat"], w["lng"]))
+    pt = Point(_TO_UTM43N.transform(lng, lat))
+    return min(_WARDS_UTM, key=lambda item: pt.distance(item[1]))[0]
 
 
-def compute_hand_and_drainage_distance(lat: float, lng: float, ground_elev_m: float) -> tuple[float, float]:
+def compute_hand_proxy_and_distance_utm(lat: float, lng: float, ground_elev_m: float) -> tuple[float, float]:
     """
-    Compute transparent Height Above Nearest Drainage (HAND) proxy (m) and
-    distance (m) to nearest major river/creek/coastal outfall segment.
+    Compute elevation-above-nearest-channel polyline PROXY (`hand_proxy_m`) and
+    metric distance (`dist_to_drainage_m`) in projected UTM Zone 43N (`EPSG:32643`).
+    NOTE: This is an approximate channel-polyline elevation difference, NOT true DEM
+    flow-direction / flow-accumulation hydrological HAND.
     """
+    pt = Point(_TO_UTM43N.transform(lng, lat))
     best_dist = float("inf")
     nearest_drain_elev = 0.5
-    for _name, pts in DRAINAGE_CHANNELS:
-        for i in range(len(pts) - 1):
-            a_lat, a_lng, a_el = pts[i]
-            b_lat, b_lng, b_el = pts[i + 1]
-            # Project onto segment in local degree space
-            dx, dy = b_lng - a_lng, b_lat - a_lat
-            seg_len2 = dx * dx + dy * dy
-            t = 0.0 if seg_len2 <= 1e-12 else max(0.0, min(1.0, ((lng - a_lng) * dx + (lat - a_lat) * dy) / seg_len2))
-            proj_lat = a_lat + t * dy
-            proj_lng = a_lng + t * dx
-            d = haversine_m(lat, lng, proj_lat, proj_lng)
-            if d < best_dist:
-                best_dist = d
-                nearest_drain_elev = a_el + t * (b_el - a_el)
-    hand_m = max(0.0, round(ground_elev_m - nearest_drain_elev, 2))
-    return hand_m, round(best_dist, 1)
+
+    for seg_line, el_a, el_b in _CHANNEL_SEGMENTS_UTM:
+        d = float(pt.distance(seg_line))
+        if d < best_dist:
+            best_dist = d
+            frac = seg_line.project(pt, normalized=True)
+            nearest_drain_elev = el_a + frac * (el_b - el_a)
+
+    hand_proxy_m = max(0.0, round(ground_elev_m - nearest_drain_elev, 2))
+    return hand_proxy_m, round(best_dist, 1)
 
 
 def fetch_dem_elevations_cached(coords: list[tuple[float, float]]) -> tuple[dict[str, float], str]:
-    """
-    Fetch Copernicus 90m DEM elevations from Open-Meteo Elevation API with local caching
-    and retry/backoff. Keys are 'lat,lng' rounded to 5 decimals.
-    """
     cache: dict[str, float] = {}
     if DEM_CACHE_PATH.exists():
         try:
@@ -183,26 +194,47 @@ def fetch_dem_elevations_cached(coords: list[tuple[float, float]]) -> tuple[dict
             lngs = ",".join(f"{b[1]:.5f}" for b in batch)
             url = f"https://api.open-meteo.com/v1/elevation?latitude={lats}&longitude={lngs}"
             fetched = None
-            for attempt in range(4):
+            for attempt in range(3):
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "FloodGuard-Mumbai/2.0"})
-                    with urllib.request.urlopen(req, timeout=12) as resp:
+                    req = urllib.request.Request(url, headers={"User-Agent": "FloodGuard-Mumbai/2.1"})
+                    with urllib.request.urlopen(req, timeout=10) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                         elevs = data.get("elevation", [])
                         if len(elevs) == len(batch):
                             fetched = [float(v) for v in elevs]
                             break
                 except Exception:
-                    time.sleep(0.8 * (attempt + 1))
+                    time.sleep(0.5 * (attempt + 1))
             if fetched is None:
                 status = "partial-fallback"
                 break
             for (_, _, key), val in zip(batch, fetched):
                 cache[key] = round(max(0.5, val), 2)
             DEM_CACHE_PATH.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-            time.sleep(0.35)
+            time.sleep(0.25)
 
     return cache, status
+
+
+def _classify_structure(data: dict[str, Any]) -> tuple[str, int]:
+    name = str(data.get("name", "")).lower()
+    hw = str(data.get("highway", "primary")).lower()
+    bridge = str(data.get("bridge", "")).lower()
+    tunnel = str(data.get("tunnel", "")).lower()
+    layer = str(data.get("layer", "0")).strip()
+    is_elev_flag = int(data.get("is_elevated", 0)) == 1
+
+    if tunnel in ("yes", "building_passage", "true", "1") or "tunnel" in name:
+        return "tunnel", 0
+    if "subway" in name or "underpass" in name:
+        return "underpass", 0
+    if bridge in ("yes", "viaduct", "true", "1") or "flyover" in name or "bridge" in name or "sealink" in name or "rob" in name or (is_elev_flag and layer != "-1"):
+        if hw.endswith("_link"):
+            return "bridge_approach", 0
+        return "bridge_deck", 1
+    if layer.startswith("-"):
+        return "underpass", 0
+    return "surface", 0
 
 
 def enrich_graph() -> None:
@@ -210,40 +242,63 @@ def enrich_graph() -> None:
         raise FileNotFoundError(f"Missing {GRAPH_PATH}")
 
     g = nx.read_graphml(GRAPH_PATH)
+    g.graph["crs"] = "EPSG:4326"
+    g.graph["metric_crs"] = "EPSG:32643"
+
     hotspots_fc = json.loads(HOTSPOTS_PATH.read_text(encoding="utf-8")) if HOTSPOTS_PATH.exists() else {"features": []}
     hotspots = [f["properties"] for f in hotspots_fc.get("features", [])]
+    hotspot_pts_utm = [
+        (h, Point(_TO_UTM43N.transform(float(h["lng"]), float(h["lat"]))))
+        for h in hotspots
+    ]
 
-    # 1. Fetch/load Copernicus DEM for all graph nodes + hotspots
     node_ids = list(g.nodes())
     all_coords = [(float(g.nodes[n]["y"]), float(g.nodes[n]["x"])) for n in node_ids] + [
         (float(h["lat"]), float(h["lng"])) for h in hotspots
     ]
     dem_cache, dem_status = fetch_dem_elevations_cached(all_coords)
 
-    # 2. Enrich nodes
+    # Enrich nodes in EPSG:32643
     for nid in node_ids:
         nd = g.nodes[nid]
         lat, lng = float(nd["y"]), float(nd["x"])
         key = f"{lat:.5f},{lng:.5f}"
         dem_elev = dem_cache.get(key, float(nd.get("elevation_m", 4.0)))
         ward_info = match_bmc_ward(lat, lng)
-        hand_m, dist_drain_m = compute_hand_and_drainage_distance(lat, lng, dem_elev)
+        hand_proxy_m, dist_drain_m = compute_hand_proxy_and_distance_utm(lat, lng, dem_elev)
 
         nd["elevation_m"] = round(dem_elev, 2)
-        nd["hand_m"] = hand_m
+        nd["hand_proxy_m"] = hand_proxy_m
         nd["dist_to_drainage_m"] = dist_drain_m
         nd["ward"] = ward_info["ward"]
         nd["is_coastal_ward"] = 1 if ward_info["is_coastal"] else 0
-        nd["impervious_pct"] = int(ward_info["impervious_pct"])
+        nd["imperviousness_proxy_pct"] = int(ward_info["impervious_pct"])
+        # Drop legacy unprefixed names from GraphML if present so schemas stay honest
+        nd.pop("hand_m", None)
+        nd.pop("impervious_pct", None)
 
-    # 3. Enrich edges
-    known_drainage_edges = 0
-    for u, v, data in g.edges(data=True):
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    edge_iter = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
+
+    near_sump_edges = 0
+    hw_counts: collections.Counter[str] = collections.Counter()
+    struct_counts: collections.Counter[str] = collections.Counter()
+
+    for u, v, k, data in edge_iter:
         u_n, v_n = g.nodes[u], g.nodes[v]
         mlat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
         mlng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
-        length_m = max(25.0, float(data.get("length_m", haversine_m(float(u_n["y"]), float(u_n["x"]), float(v_n["y"]), float(v_n["x"])))))
-        is_elevated = int(data.get("is_elevated", 0)) == 1
+        edge_pt_utm = Point(_TO_UTM43N.transform(mlng, mlat))
+
+        raw_coords = json.loads(data.get("coords_json", "[]"))
+        if not raw_coords or len(raw_coords) < 2:
+            raw_coords = [[float(u_n["x"]), float(u_n["y"])], [float(v_n["x"]), float(v_n["y"])]]
+        utm_pts = [_TO_UTM43N.transform(float(px), float(py)) for px, py in raw_coords]
+        utm_len = float(LineString(utm_pts).length)
+        chord_m = utm_distance_m(float(u_n["y"]), float(u_n["x"]), float(v_n["y"]), float(v_n["x"]))
+        length_m = max(10.0, utm_len, chord_m)
+
+        s_class, is_elev_flag = _classify_structure(data)
 
         u_elev = float(u_n["elevation_m"])
         v_elev = float(v_n["elevation_m"])
@@ -252,118 +307,173 @@ def enrich_graph() -> None:
         slope_pct = round(min(25.0, max(0.05, slope_ratio * 100.0)), 2)
 
         ward_info = match_bmc_ward(mlat, mlng)
-        hand_m, dist_drain_m = compute_hand_and_drainage_distance(mlat, mlng, ground_elev)
+        hand_proxy_m, dist_drain_m = compute_hand_proxy_and_distance_utm(mlat, mlng, ground_elev)
 
-        # Drainage coverage is known ONLY near documented BMC pumping stations/outfalls (< 700m)
-        min_hotspot_dist = min((haversine_m(mlat, mlng, float(h["lat"]), float(h["lng"])) for h in hotspots), default=99999.0)
-        drainage_known = min_hotspot_dist <= 700.0
-        if drainage_known:
-            known_drainage_edges += 1
+        min_hotspot_dist = min((edge_pt_utm.distance(h_pt) for _h, h_pt in hotspot_pts_utm), default=99999.0)
+        near_pumping_station = min_hotspot_dist <= 700.0
+        if near_pumping_station:
+            near_sump_edges += 1
 
-        # Transparent TWI derived from HAND & slope (instead of synthetic estimate)
         slope_rad = max(0.004, slope_pct / 100.0)
-        raw_twi = math.log(max(50.0, 450.0 / max(hand_m + 0.5, 0.5)) / slope_rad)
+        raw_twi = math.log(max(50.0, 450.0 / max(hand_proxy_m + 0.5, 0.5)) / slope_rad)
         twi = round(min(13.5, max(3.0, raw_twi)), 2)
 
-        # Slight imperviousness adjustment on dense primary corridors vs vegetated fringes
         hw = str(data.get("highway", "primary"))
-        imp_pct = min(96, int(ward_info["impervious_pct"]) + (4 if hw in ("motorway", "trunk", "primary") else 0))
+        imp_proxy = min(96, int(ward_info["impervious_pct"]) + (4 if hw in ("motorway", "trunk", "primary") else 0))
 
-        data["elevation_m"] = round(ground_elev + (6.5 if is_elevated else 0.0), 2)
+        # Preserve/ensure raw OSM structure/metadata tags cleanly (empty string when unavailable upstream)
+        data.setdefault("osmid", "")
+        data.setdefault("bridge", "yes" if s_class in ("bridge_deck", "bridge_approach") else "")
+        data.setdefault("tunnel", "yes" if s_class == "tunnel" else "")
+        data.setdefault("oneway", "unknown")
+        data.setdefault("layer", "1" if s_class == "bridge_deck" else ("-1" if s_class in ("tunnel", "underpass") else "0"))
+        data.setdefault("access", "")
+        data.setdefault("maxspeed", "")
+        data.setdefault("surface", "")
+
+        data["structure_class"] = s_class
+        data["is_elevated"] = is_elev_flag
+        data["length_m"] = round(length_m, 1)
+        data["elevation_m"] = round(ground_elev + (6.5 if is_elev_flag else 0.0), 2)
         data["ground_elevation_m"] = ground_elev
         data["slope"] = round(slope_ratio, 5)
         data["slope_pct"] = slope_pct
-        data["hand_m"] = hand_m
+        data["hand_proxy_m"] = hand_proxy_m
+        data["hand_is_proxy"] = 1
         data["dist_to_drainage_m"] = dist_drain_m
         data["twi"] = twi
         data["ward"] = ward_info["ward"]
         data["is_coastal_ward"] = 1 if ward_info["is_coastal"] else 0
-        data["impervious_pct"] = imp_pct
-        data["drainage_data_known"] = 1 if drainage_known else 0
+        data["imperviousness_proxy_pct"] = imp_proxy
+        data["imperviousness_is_proxy"] = 1
+        data["near_mapped_pumping_station"] = 1 if near_pumping_station else 0
+        # Honest capacity semantics: proximity to pumping sump != known micro-drain pipe capacity
+        data["drainage_capacity_known"] = 0
+
+        # Remove ambiguous legacy attribute names from serialized graph
+        data.pop("hand_m", None)
+        data.pop("impervious_pct", None)
+        data.pop("drainage_data_known", None)
+
+        hw_counts[hw] += 1
+        struct_counts[s_class] += 1
 
     nx.write_graphml(g, GRAPH_PATH)
 
-    # 4. Enrich hotspots GeoJSON with DEM + HAND + ward imperviousness
     for feat in hotspots_fc.get("features", []):
         props = feat["properties"]
         hlat, hlng = float(props["lat"]), float(props["lng"])
         key = f"{hlat:.5f},{hlng:.5f}"
         dem_elev = dem_cache.get(key, float(props.get("elevation_m", 2.5)))
         ward_info = match_bmc_ward(hlat, hlng)
-        hand_m, dist_drain_m = compute_hand_and_drainage_distance(hlat, hlng, dem_elev)
+        hand_proxy_m, dist_drain_m = compute_hand_proxy_and_distance_utm(hlat, hlng, dem_elev)
         props["dem_elevation_m"] = round(dem_elev, 2)
-        props["hand_m"] = hand_m
+        props["hand_proxy_m"] = hand_proxy_m
         props["dist_to_drainage_m"] = dist_drain_m
         props["is_coastal_ward"] = bool(ward_info["is_coastal"])
-        props["impervious_pct"] = int(ward_info["impervious_pct"])
-        props["drainage_data_known"] = True
+        props["imperviousness_proxy_pct"] = int(ward_info["impervious_pct"])
+        props["near_mapped_pumping_station"] = True
+        props["drainage_capacity_known"] = False
+        props.pop("hand_m", None)
+        props.pop("impervious_pct", None)
+        props.pop("drainage_data_known", None)
 
     HOTSPOTS_PATH.write_text(json.dumps(hotspots_fc, indent=2), encoding="utf-8")
     WARDS_PATH.write_text(json.dumps(BMC_24_WARDS, indent=2), encoding="utf-8")
 
-    # 5. Write Geospatial Provenance Manifest
+    ys = [float(nd["y"]) for _, nd in g.nodes(data=True)]
+    xs = [float(nd["x"]) for _, nd in g.nodes(data=True)]
+    ug = g.to_undirected()
     now_iso = datetime.now(IST).isoformat()
+    osm_retrieved_at = g.graph.get("osm_retrieved_at", "2026-11-28T00:00:00+05:30")
+
     manifest = {
         "generatedAt": now_iso,
+        "crs": "EPSG:4326",
+        "metricCrs": "EPSG:32643",
         "demFetchStatus": dem_status,
+        "demSourceType": "point_sampled_open_meteo_api_no_local_geotiff",
+        "handStatus": "proxy_elevation_minus_channel_polyline",
+        "imperviousnessStatus": "proxy_ward_centroid_baseline",
         "graphStats": {
             "nodes": g.number_of_nodes(),
-            "edges": g.number_of_edges(),
-            "knownDrainageEdges": known_drainage_edges,
-            "uncertainDrainageEdges": g.number_of_edges() - known_drainage_edges,
+            "directedEdges": g.number_of_edges(),
+            "undirectedEdges": ug.number_of_edges(),
+            "isMultigraph": is_multi,
+            "stronglyConnectedComponents": nx.number_strongly_connected_components(g),
+            "weaklyConnectedComponents": nx.number_weakly_connected_components(g),
+            "isolatedNodes": len(list(nx.isolates(g))),
+            "latBounds": [round(min(ys), 6), round(max(ys), 6)],
+            "lngBounds": [round(min(xs), 6), round(max(xs), 6)],
+            "roadClassDistribution": dict(hw_counts),
+            "structureClassDistribution": dict(struct_counts),
+            "nearMappedPumpingStationEdges": near_sump_edges,
+            "knownDrainageCapacityEdges": 0,
+            "uncertainDrainageCapacityEdges": g.number_of_edges(),
         },
         "datasets": [
             {
                 "name": "OpenStreetMap Road Backbone (Mumbai)",
-                "source": "OpenStreetMap via OSMnx (maps.mail.ru mirror)",
-                "licence": "ODbL 1.0",
-                "coverage": "Greater Mumbai motorway, trunk, primary road network",
-                "resolution": "Vector street segments (1,183 nodes, 1,968 directed edges)",
-                "dataType": "observed",
-                "limitations": "Excludes minor residential/tertiary lanes; route snapping distances apply.",
+                "source": "OpenStreetMap via OSMnx / Overpass",
+                "licence": "ODbL 1.0 (OpenStreetMap Contributors)",
+                "crs": "EPSG:4326",
+                "retrievedAt": osm_retrieved_at,
+                "coverage": (
+                    f"Partial Greater Mumbai highway tiers ({', '.join(sorted(hw_counts.keys()))}); "
+                    f"bounds {round(min(ys), 3)}–{round(max(ys), 3)}N, {round(min(xs), 3)}–{round(max(xs), 3)}E"
+                ),
+                "resolution": f"{g.number_of_nodes()} nodes, {g.number_of_edges()} directed edges (projected to EPSG:32643 for metric calculations)",
+                "dataType": "observed_partial",
+                "limitations": "Arterial backbone only unless extended; missing residential/minor streets means origin/dest snapping applies.",
             },
             {
-                "name": "Copernicus 90m DEM (via Open-Meteo Elevation API)",
-                "source": "Copernicus DEM GLO-90 / Open-Meteo Elevation API",
+                "name": "Copernicus 90m DEM Point Samples (Open-Meteo Elevation API)",
+                "source": "Copernicus DEM GLO-90 sampled via Open-Meteo Elevation API",
                 "licence": "Copernicus DEM Licence / CC BY 4.0",
-                "coverage": "Greater Mumbai bounding box",
-                "resolution": "~90m gridded DEM sampled per road node and hotspot",
+                "crs": "EPSG:4326",
                 "retrievedAt": now_iso,
-                "dataType": "observed",
-                "limitations": "90m spacing smooths narrow rail underpasses (e.g. Milan/Andheri subways) and bridge decks.",
+                "coverage": "Graph nodes and hotspot centroids within Mumbai bounding box",
+                "resolution": "~90m gridded sample values (no local GeoTIFF raster ingested)",
+                "dataType": "point_sampled",
+                "limitations": "90m grid smooths narrow subways, rail underpasses, and bridge decks.",
             },
             {
-                "name": "HAND Proxy (Height Above Nearest Drainage)",
-                "source": "Derived from Copernicus DEM + Mithi/Oshiwara/Poisar/Coastal channel polylines",
-                "licence": "Derived (FloodGuard Mumbai)",
+                "name": "HAND Proxy (`hand_proxy_m` — Elevation Relative to Channel Polylines)",
+                "source": "Derived in EPSG:32643 from DEM samples minus hardcoded Mithi/Oshiwara/Poisar/Coastal polylines",
+                "licence": "Derived proxy (FloodGuard Mumbai)",
+                "crs": "EPSG:32643 (metric) / EPSG:4326",
+                "retrievedAt": now_iso,
                 "coverage": "Greater Mumbai",
-                "resolution": "Segment midpoint relative to primary rivers/creeks/coastline",
-                "dataType": "derived",
-                "limitations": "Approximate channel lines; does not replace full 2D hydraulic flow accumulation.",
-            },
-            {
-                "name": "BMC 24-Ward Boundaries & Urban Imperviousness Proxy",
-                "source": "BMC 24-Ward Centroids + ESA WorldCover-informed urban density baseline",
-                "licence": "Open Civic Metadata / CC BY 4.0 informed proxy",
-                "coverage": "24 Greater Mumbai Wards",
-                "resolution": "Ward-level assignment + road-corridor impervious adjustment",
+                "resolution": "Segment midpoint relative to major receiving lines",
                 "dataType": "proxy",
-                "limitations": "Ward-level proxy until local 10m ESA WorldCover GeoTIFF overlay is ingested.",
+                "limitations": "NOT genuine hydrological D8/D-inf flow-direction HAND; micro-basins away from listed channels are approximated.",
             },
             {
-                "name": "Stormwater Drainage & Pumping Coverage",
-                "source": "16 documented BMC chronic hotspot pumping stations",
+                "name": "BMC 24-Ward Imperviousness Proxy (`imperviousness_proxy_pct`)",
+                "source": "BMC 24-Ward Centroids + ESA WorldCover-informed density baseline",
+                "licence": "Open Civic Metadata / CC BY 4.0 informed baseline",
+                "coverage": "24 Greater Mumbai Wards",
+                "resolution": "Ward-centroid assignment + primary/trunk/motorway tier offset (no local 10m raster)",
+                "dataType": "proxy",
+                "limitations": "Ward-level proxy only; does not resolve parks, reclamation, or micro-blocks.",
+            },
+            {
+                "name": "BMC Chronic Hotspot Pumping Reference (`near_mapped_pumping_station`)",
+                "source": "16 documented BMC chronic waterlogging basins & sump coordinates",
                 "licence": "Public civic references",
-                "coverage": "Partial (hotspot basins only)",
-                "resolution": "700m radius around documented pumping sumps",
-                "dataType": "partial_observed",
-                "limitations": "Micro-drain capacity, siltation, and unmapped local SWD lines are missing and flagged as uncertain.",
+                "coverage": "700m proximity buffer in EPSG:32643 around 16 sumps",
+                "resolution": "Proximity indicator ONLY; known pipe/SWD capacity = 0 segments",
+                "dataType": "partial_reference",
+                "limitations": "Proximity to a pumping station does NOT establish local stormwater drain capacity or siltation status.",
             },
         ],
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"[Enrich] DEM status={dem_status}; enriched {g.number_of_nodes()} nodes, {g.number_of_edges()} edges.")
-    print(f"[Enrich] Known drainage edges: {known_drainage_edges}/{g.number_of_edges()} (rest flagged uncertain).")
+    print(
+        f"[Enrich] CRS=EPSG:4326 (metric=EPSG:32643) | DEM={dem_status} | "
+        f"{g.number_of_nodes()} nodes, {g.number_of_edges()} edges | "
+        f"structures={dict(struct_counts)} | near_sump={near_sump_edges}, known_capacity=0"
+    )
 
 
 if __name__ == "__main__":

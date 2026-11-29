@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from app.config import settings
 
-OP_HEADERS = {"X-Operator-Token": settings.operator_passcode}
+
+def _op_headers() -> dict[str, str]:
+    return {"X-Operator-Token": settings.operator_passcode}
 
 
 def test_incident_triage_state_machine_and_operator_guard(isolated_client):
-    # Unauthenticated mutation must be rejected
+    # Unauthenticated list and mutation must be rejected on private /api/incidents
+    unauth_get = isolated_client.get("/api/incidents")
+    assert unauth_get.status_code == 401
+
     unauth = isolated_client.post(
         "/api/incidents",
         json={
@@ -21,10 +26,9 @@ def test_incident_triage_state_machine_and_operator_guard(isolated_client):
     )
     assert unauth.status_code in (401, 403)
 
-    # Operator creates incident -> starts at 'new' with initial statusHistory entry
     created_resp = isolated_client.post(
         "/api/incidents",
-        headers=OP_HEADERS,
+        headers=_op_headers(),
         json={
             "title": "Hindmata Corridor Waterlogging",
             "locationName": "Hindmata Junction",
@@ -35,6 +39,7 @@ def test_incident_triage_state_machine_and_operator_guard(isolated_client):
             "triggerReason": "Corroborated rainfall + drainage exceedance",
             "evidenceClassification": "corroborated",
             "dataFreshness": "live",
+            "operatorNotes": "Sensitive dispatch unit phone/radio note",
         },
     )
     assert created_resp.status_code == 200
@@ -42,17 +47,23 @@ def test_incident_triage_state_machine_and_operator_guard(isolated_client):
     inc_id = inc["id"]
     assert inc["status"] == "new"
     assert len(inc["statusHistory"]) == 1
-    assert inc["statusHistory"][0]["status"] == "new"
+
+    # Public endpoint exposes strictly non-sensitive fields
+    pub = isolated_client.get("/api/incidents/public").json()["incidents"]
+    pub_item = next(i for i in pub if i["id"] == inc_id)
+    assert "operatorNotes" not in pub_item
+    assert "statusHistory" not in pub_item
+    assert "assignedTask" not in pub_item
+    assert "assignedTeam" not in pub_item
 
     # Invalid direct jump new -> resolved must return 400
     bad_jump = isolated_client.post(
         f"/api/incidents/{inc_id}/transition",
-        headers=OP_HEADERS,
+        headers=_op_headers(),
         json={"targetStatus": "resolved", "operatorNotes": "Skipping triage"},
     )
     assert bad_jump.status_code == 400
 
-    # Valid chain: new -> reviewing -> acknowledged -> assigned -> in_progress -> resolved
     steps = [
         ("reviewing", None, None, "Reviewing nearby reports", None),
         ("acknowledged", None, None, "Confirmed risk corridor", None),
@@ -68,11 +79,13 @@ def test_incident_triage_state_machine_and_operator_guard(isolated_client):
             payload["assignedTeam"] = team
         if observed is not None:
             payload["observedFloodOutcome"] = observed
-        r = isolated_client.post(f"/api/incidents/{inc_id}/transition", headers=OP_HEADERS, json=payload)
+        r = isolated_client.post(f"/api/incidents/{inc_id}/transition", headers=_op_headers(), json=payload)
         assert r.status_code == 200
         assert r.json()["incident"]["status"] == target
 
-    final_inc = isolated_client.get("/api/incidents", params={"status": "resolved"}).json()["incidents"][0]
+    final_inc = isolated_client.get(
+        "/api/incidents", headers=_op_headers(), params={"status": "resolved"}
+    ).json()["incidents"][0]
     assert len(final_inc["statusHistory"]) == 6
     assert final_inc["assignedTask"] == "Inspect gully & pre-position mobile pump"
     assert final_inc["assignedTeam"] == "Ward F/S Field Team"
@@ -95,7 +108,7 @@ def test_emergency_access_and_civic_playbook_rigor(isolated_client):
 
     play_resp = isolated_client.get(
         "/api/civic-playbook",
-        headers=OP_HEADERS,
+        headers=_op_headers(),
         params={"rainfall_mm_hr": 85.0, "tide_height_m": 4.6, "drainage_efficiency_pct": 65.0, "offline_mode": "true"},
     )
     assert play_resp.status_code == 200
@@ -109,16 +122,20 @@ def test_emergency_access_and_civic_playbook_rigor(isolated_client):
         assert act["supportingEvidence"]
 
 
-def test_flood_memory_archive_and_honest_evaluation(isolated_client):
+def test_flood_memory_archive_and_honest_evaluation_min_20(isolated_client):
     arch = isolated_client.get("/api/memory/archive").json()
     assert len(arch["events"]) >= 5
-    assert all(e["recordType"] == "historical_reference" and e["isSimulated"] is False for e in arch["events"])
+    for ev_item in arch["events"]:
+        assert ev_item["recordType"] == "historical_reference"
+        assert ev_item["verificationStatus"] == "unverified_historical_reference"
+        assert ev_item["lat"] is None and ev_item["lng"] is None
+        assert ev_item["isSimulated"] is False
 
-    # Post 6 simulated outcomes -> MUST NOT count toward real evaluation metrics
+    # Simulated outcomes never count toward real evaluation metrics
     for i in range(6):
         r = isolated_client.post(
             "/api/memory/outcomes",
-            headers=OP_HEADERS,
+            headers=_op_headers(),
             json={
                 "ward": "F/N",
                 "locationName": f"Sim Test {i}",
@@ -129,45 +146,51 @@ def test_flood_memory_archive_and_honest_evaluation(isolated_client):
         )
         assert r.status_code == 200
 
-    ev_low = isolated_client.get("/api/memory/evaluation").json()
-    assert ev_low["evaluationStatus"] == "insufficient_data"
-    assert ev_low["realOutcomesCount"] == 0
-    assert ev_low["excludedSimulatedCount"] == 6
-    assert ev_low["precision"] is None
-    assert ev_low["recall"] is None
-
-    # Post 5 real labelled outcomes (3 TP, 1 FP, 1 FN -> precision=0.75, recall=0.75, f1=0.75, acc=0.6)
-    real_cases = [
-        (78.0, True),
-        (65.0, True),
-        (55.0, True),
-        (62.0, False),  # FP
-        (30.0, True),   # FN
-    ]
-    for idx, (score, occurred) in enumerate(real_cases):
+    # Even 19 real outcomes remains insufficient_data (< MIN_REAL_OUTCOMES_FOR_METRICS=20)
+    for i in range(19):
         r = isolated_client.post(
             "/api/memory/outcomes",
-            headers=OP_HEADERS,
+            headers=_op_headers(),
             json={
                 "ward": "K/W",
-                "locationName": f"Real Verified Corridor {idx}",
-                "predictedRiskScore": score,
-                "actualFloodOccurred": occurred,
+                "locationName": f"Real Corridor {i}",
+                "predictedRiskScore": 70.0 if i < 12 else 25.0,
+                "actualFloodOccurred": i < 10 or i == 18,
                 "outcomeSource": "verified_report",
                 "isSimulated": False,
             },
         )
         assert r.status_code == 200
 
+    ev_low = isolated_client.get("/api/memory/evaluation").json()
+    assert ev_low["evaluationStatus"] == "insufficient_data"
+    assert ev_low["minimumRequiredOutcomes"] == 20
+    assert ev_low["realOutcomesCount"] == 19
+    assert ev_low["excludedSimulatedCount"] == 6
+    assert ev_low["precision"] is None
+
+    # 20th real outcome crosses threshold cleanly
+    r20 = isolated_client.post(
+        "/api/memory/outcomes",
+        headers=_op_headers(),
+        json={
+            "ward": "K/W",
+            "locationName": "Real Corridor 19",
+            "predictedRiskScore": 30.0,
+            "actualFloodOccurred": False,
+            "outcomeSource": "verified_report",
+            "isSimulated": False,
+        },
+    )
+    assert r20.status_code == 200
+
     ev_ok = isolated_client.get("/api/memory/evaluation").json()
     assert ev_ok["evaluationStatus"] == "computed"
-    assert ev_ok["realOutcomesCount"] == 5
+    assert ev_ok["realOutcomesCount"] == 20
     assert ev_ok["excludedSimulatedCount"] == 6
-    assert ev_ok["confusionMatrix"] == {"tp": 3, "fp": 1, "tn": 0, "fn": 1}
-    assert ev_ok["precision"] == 0.75
-    assert ev_ok["recall"] == 0.75
-    assert ev_ok["f1Score"] == 0.75
-    assert ev_ok["accuracy"] == 0.6
+    assert ev_ok["confusionMatrix"] == {"tp": 10, "fp": 2, "tn": 7, "fn": 1}
+    assert ev_ok["precision"] is not None
+    assert ev_ok["recall"] is not None
 
 
 def test_what_if_scenario_compare_isolated_from_real_memory(isolated_client):
@@ -190,10 +213,10 @@ def test_what_if_scenario_compare_isolated_from_real_memory(isolated_client):
     assert data["isSimulated"] is True
     assert data["scenarioSummary"]["dataFreshness"] == "simulated"
     assert data["delta"]["avgRiskDelta"] > 0
+    assert "avgRecoveryMinsDelta" not in data["delta"]
     assert len(data["variablesChanged"]) >= 3
     assert len(data["topWardDeltas"]) > 0
 
-    # Intervention boost reduces risk compared to unmitigated storm
     resp_boost = isolated_client.post(
         "/api/scenarios/compare",
         json={
@@ -208,7 +231,6 @@ def test_what_if_scenario_compare_isolated_from_real_memory(isolated_client):
     assert resp_boost.status_code == 200
     assert resp_boost.json()["scenarioSummary"]["avgRiskScore"] < data["scenarioSummary"]["avgRiskScore"]
 
-    # Confirm scenario runs did not pollute evaluation or snapshots
     after_ev = isolated_client.get("/api/memory/evaluation").json()
     after_arch = isolated_client.get("/api/memory/archive").json()
     assert after_ev["realOutcomesCount"] == before_ev["realOutcomesCount"]

@@ -5,10 +5,20 @@ import type {
   HotspotsResponse,
   RouteResponse,
 } from '../../../shared/types';
+import {
+  createOfflineReportQueueManager,
+  generateClientReportId,
+  type QueuedFloodReport,
+  type ReconciledReportEntry,
+  type SubmitReportSyncResult,
+  type SyncQueueOutcome,
+} from './offlineQueueCore';
 
 const HOTSPOTS_CACHE_KEY = 'floodguard:last_hotspots_v2';
 const ROUTE_CACHE_KEY = 'floodguard:last_route_v2';
-const REPORT_QUEUE_KEY = 'floodguard:offline_report_queue_v1';
+
+export { generateClientReportId };
+export type { QueuedFloodReport, ReconciledReportEntry, SubmitReportSyncResult, SyncQueueOutcome };
 
 export interface CachedHotspotsSnapshot {
   data: HotspotsResponse;
@@ -16,19 +26,7 @@ export interface CachedHotspotsSnapshot {
   isBuiltInFallback: boolean;
 }
 
-export interface QueuedFloodReport {
-  clientReportId: string;
-  payload: CreateReportPayload;
-  queuedAt: string;
-  attempts: number;
-  lastError?: string;
-}
-
-export function generateClientReportId(): string {
-  const rand = (len: number) =>
-    Array.from({ length: len }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  return `${rand(8)}-${rand(4)}-4${rand(3)}-8${rand(3)}-${rand(12)}`;
-}
+const queueManager = createOfflineReportQueueManager(AsyncStorage);
 
 export function buildFallbackHotspotsSnapshot(): CachedHotspotsSnapshot {
   const capturedAt = new Date().toISOString();
@@ -53,10 +51,14 @@ export function buildFallbackHotspotsSnapshot(): CachedHotspotsSnapshot {
         provenance: {
           status: 'offline',
           source: 'cached-monsoon-fallback',
+          sourceType: 'Offline Monsoon Scenario Baseline',
+          measurementType: 'Synthetic scenario baseline (not live sensor or NWP output)',
           licence: 'Deterministic Offline Fallback Baseline (Not Live Telemetry)',
           fetchedAt: capturedAt,
-          dataTimestamp: capturedAt,
-          ageMinutes: 0,
+          dataTimestamp: null,
+          snapshotCreatedAt: capturedAt,
+          ageMinutes: null,
+          timestampValid: true,
           isFallback: true,
           isSimulated: false,
           note: 'Built-in offline fallback baseline (no live weather or sensor feed).',
@@ -73,21 +75,21 @@ export function buildFallbackHotspotsSnapshot(): CachedHotspotsSnapshot {
           lat: 19.1197,
           lng: 72.8464,
           elevationM: 6.0,
-          handM: 1.5,
-          imperviousPct: 84,
-          drainageDataKnown: true,
-          twi: 12.8,
+          handProxyM: 1.5,
+          imperviousnessProxyPct: 84,
+          drainageCapacityKnown: false,
+          nearMappedPumpingStation: true,
           pumpingStation: 'Mogara & Andheri Sump',
           riskScore: 84,
           riskCategory: 'severe',
+          dataQualityLevel: 'low',
           confidence: 'low',
-          missingInputs: ['live_weather_observation'],
-          modelVersion: 'v2.0-heuristic',
+          missingInputs: ['live_weather_observation', 'local_swd_drainage_capacity'],
+          modelVersion: 'v2.1-heuristic',
           evidenceStatus: 'predicted_risk',
-          depthCm: 58,
+          isSimulatedCorrelation: false,
           severity: 'critical',
           tidalLockActive: true,
-          drainageRecoveryMins: 160,
           citizenReportsCount: 0,
           recommendedAction: 'Use Gokhale Bridge / Captain Gore Flyover.',
         },
@@ -98,21 +100,21 @@ export function buildFallbackHotspotsSnapshot(): CachedHotspotsSnapshot {
           lat: 19.0837,
           lng: 72.8407,
           elevationM: 5.5,
-          handM: 1.6,
-          imperviousPct: 82,
-          drainageDataKnown: true,
-          twi: 12.6,
+          handProxyM: 1.6,
+          imperviousnessProxyPct: 82,
+          drainageCapacityKnown: false,
+          nearMappedPumpingStation: true,
           pumpingStation: 'Milan Subway Sump',
           riskScore: 79,
           riskCategory: 'severe',
+          dataQualityLevel: 'low',
           confidence: 'low',
-          missingInputs: ['live_weather_observation'],
-          modelVersion: 'v2.0-heuristic',
+          missingInputs: ['live_weather_observation', 'local_swd_drainage_capacity'],
+          modelVersion: 'v2.1-heuristic',
           evidenceStatus: 'predicted_risk',
-          depthCm: 52,
+          isSimulatedCorrelation: false,
           severity: 'critical',
           tidalLockActive: true,
-          drainageRecoveryMins: 145,
           citizenReportsCount: 0,
           recommendedAction: 'Detour via Milan Rail Overbridge (ROB).',
         },
@@ -123,21 +125,21 @@ export function buildFallbackHotspotsSnapshot(): CachedHotspotsSnapshot {
           lat: 19.0076,
           lng: 72.8424,
           elevationM: 5.2,
-          handM: 2.1,
-          imperviousPct: 87,
-          drainageDataKnown: true,
-          twi: 11.8,
+          handProxyM: 2.1,
+          imperviousnessProxyPct: 87,
+          drainageCapacityKnown: false,
+          nearMappedPumpingStation: true,
           pumpingStation: 'Britannia Underground Sump',
           riskScore: 72,
           riskCategory: 'high',
+          dataQualityLevel: 'low',
           confidence: 'low',
-          missingInputs: ['live_weather_observation'],
-          modelVersion: 'v2.0-heuristic',
+          missingInputs: ['live_weather_observation', 'local_swd_drainage_capacity'],
+          modelVersion: 'v2.1-heuristic',
           evidenceStatus: 'predicted_risk',
-          depthCm: 42,
+          isSimulatedCorrelation: false,
           severity: 'critical',
           tidalLockActive: true,
-          drainageRecoveryMins: 110,
           citizenReportsCount: 0,
           recommendedAction: 'Take Dadar TT Flyover bypass.',
         },
@@ -201,84 +203,26 @@ export async function loadCachedRoute(): Promise<RouteResponse | null> {
 }
 
 export async function loadOfflineReportQueue(): Promise<QueuedFloodReport[]> {
-  try {
-    const raw = await AsyncStorage.getItem(REPORT_QUEUE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as QueuedFloodReport[]) : [];
-  } catch {
-    return [];
-  }
+  return queueManager.loadQueue();
 }
 
-async function persistOfflineReportQueue(items: QueuedFloodReport[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(REPORT_QUEUE_KEY, JSON.stringify(items));
-  } catch {
-    // ignore storage errors
-  }
+export async function loadReconciledReports(): Promise<ReconciledReportEntry[]> {
+  return queueManager.loadReconciled();
 }
 
 export async function enqueueOfflineReport(
   payload: CreateReportPayload
 ): Promise<QueuedFloodReport[]> {
-  const queue = await loadOfflineReportQueue();
-  const clientReportId = payload.clientReportId || generateClientReportId();
-  if (queue.some((q) => q.clientReportId === clientReportId)) {
-    return queue;
-  }
-  const next: QueuedFloodReport[] = [
-    ...queue,
-    {
-      clientReportId,
-      payload: { ...payload, clientReportId },
-      queuedAt: new Date().toISOString(),
-      attempts: 0,
-    },
-  ];
-  await persistOfflineReportQueue(next);
-  return next;
+  return queueManager.enqueue(payload);
 }
 
 export async function removeQueuedReport(clientReportId: string): Promise<QueuedFloodReport[]> {
-  const queue = await loadOfflineReportQueue();
-  const next = queue.filter((q) => q.clientReportId !== clientReportId);
-  await persistOfflineReportQueue(next);
-  return next;
+  return queueManager.remove(clientReportId);
 }
 
 export async function syncOfflineReportQueue(
-  submitFn: (payload: CreateReportPayload) => Promise<CitizenFloodReport>
-): Promise<{ syncedCount: number; remainingCount: number; lastError?: string }> {
-  const queue = await loadOfflineReportQueue();
-  if (queue.length === 0) {
-    return { syncedCount: 0, remainingCount: 0 };
-  }
-
-  let syncedCount = 0;
-  let lastError: string | undefined;
-  const remaining: QueuedFloodReport[] = [];
-
-  for (const item of queue) {
-    try {
-      await submitFn({ ...item.payload, clientReportId: item.clientReportId });
-      syncedCount += 1;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sync error';
-      // HTTP 409 means identical coordinate/report already exists server-side; reconcile cleanly
-      if (msg.includes('HTTP 409')) {
-        syncedCount += 1;
-      } else {
-        lastError = msg;
-        remaining.push({
-          ...item,
-          attempts: item.attempts + 1,
-          lastError: msg,
-        });
-      }
-    }
-  }
-
-  await persistOfflineReportQueue(remaining);
-  return { syncedCount, remainingCount: remaining.length, lastError };
+  submitFn: (payload: CreateReportPayload) => Promise<SubmitReportSyncResult | CitizenFloodReport>,
+  opts?: { force?: boolean }
+): Promise<SyncQueueOutcome> {
+  return queueManager.sync(submitFn, opts);
 }

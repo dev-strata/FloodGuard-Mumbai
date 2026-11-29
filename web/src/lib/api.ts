@@ -10,11 +10,13 @@ import type {
   HotspotsResponse,
   IncidentStatus,
   MedicalIsolationResponse,
+  PublicIncidentSummary,
   RiskCategory,
   RiskGridResponse,
   RouteRequest,
   RouteResponse,
   ScenarioCompareResponse,
+  SimulatedCorrelation,
   SimulatedSensorReading,
   TelemetryCondition,
   TelemetryStatus,
@@ -25,43 +27,29 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   'http://localhost:8000';
 
-const OPERATOR_TOKEN_STORAGE_KEY = 'floodguard:operator_token';
-export const DEMO_OPERATOR_PASSCODE = 'floodguard-ops-demo';
-
-export function getOperatorToken(): string {
-  if (typeof window === 'undefined') return '';
-  return window.sessionStorage.getItem(OPERATOR_TOKEN_STORAGE_KEY) || '';
-}
-
-export function setOperatorToken(token: string): void {
-  if (typeof window === 'undefined') return;
-  window.sessionStorage.setItem(OPERATOR_TOKEN_STORAGE_KEY, token);
-}
-
-export function clearOperatorToken(): void {
-  if (typeof window === 'undefined') return;
-  window.sessionStorage.removeItem(OPERATOR_TOKEN_STORAGE_KEY);
-}
-
-function operatorHeaders(): Record<string, string> {
-  const token = getOperatorToken();
-  return token ? { 'X-Operator-Token': token } : {};
-}
-
 export interface SimQueryParams {
   rainfallMmHr?: number;
+  rainfallDurationHours?: number;
   tideHeightM?: number;
   drainageEfficiencyPct?: number;
+  drainInterventionBoostPct?: number;
   offlineMode?: boolean;
+  includeSimulated?: boolean;
 }
 
 function buildSimQuery(params: SimQueryParams): string {
   const qs = new URLSearchParams();
   if (params.rainfallMmHr !== undefined) qs.set('rainfall_mm_hr', String(params.rainfallMmHr));
+  if (params.rainfallDurationHours !== undefined)
+    qs.set('rainfall_duration_hours', String(params.rainfallDurationHours));
   if (params.tideHeightM !== undefined) qs.set('tide_height_m', String(params.tideHeightM));
   if (params.drainageEfficiencyPct !== undefined)
     qs.set('drainage_efficiency_pct', String(params.drainageEfficiencyPct));
+  if (params.drainInterventionBoostPct !== undefined && params.drainInterventionBoostPct > 0)
+    qs.set('drain_intervention_boost_pct', String(params.drainInterventionBoostPct));
   if (params.offlineMode) qs.set('offline_mode', 'true');
+  if (params.includeSimulated !== undefined)
+    qs.set('include_simulated', String(params.includeSimulated));
   const s = qs.toString();
   return s ? `?${s}` : '';
 }
@@ -75,11 +63,15 @@ export class ApiError extends Error {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
   const res = await fetch(url, {
     ...init,
+    credentials: 'include',
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
+      ...(isMutation ? { 'X-CSRF-Protection': '1' } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -90,13 +82,26 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function verifyOperatorPasscode(passcode: string): Promise<boolean> {
-  await fetchJson<{ authenticated: boolean }>(`${API_BASE_URL}/api/auth/operator-verify`, {
+export async function loginOperator(
+  passcode: string
+): Promise<{ authenticated: boolean; role: string; expiresAt: string }> {
+  return fetchJson(`${API_BASE_URL}/api/auth/operator-login`, {
     method: 'POST',
     body: JSON.stringify({ passcode }),
   });
-  setOperatorToken(passcode);
-  return true;
+}
+
+export async function fetchOperatorSession(): Promise<{
+  authenticated: boolean;
+  configured?: boolean;
+  role?: string;
+  expiresAt?: string;
+}> {
+  return fetchJson(`${API_BASE_URL}/api/auth/operator-session`);
+}
+
+export async function logoutOperator(): Promise<void> {
+  await fetchJson(`${API_BASE_URL}/api/auth/operator-logout`, { method: 'POST' });
 }
 
 export async function fetchTelemetry(params: SimQueryParams): Promise<TelemetryCondition> {
@@ -114,12 +119,16 @@ export async function fetchHotspots(params: SimQueryParams): Promise<HotspotsRes
 export async function fetchExplain(
   lat: number,
   lng: number,
-  params: SimQueryParams
+  params: SimQueryParams,
+  edgeId?: string,
+  signal?: AbortSignal
 ): Promise<ExplainResponse> {
   const base = buildSimQuery(params);
   const sep = base ? '&' : '?';
+  const edgePart = edgeId ? `&edge_id=${encodeURIComponent(edgeId)}` : '';
   return fetchJson<ExplainResponse>(
-    `${API_BASE_URL}/api/explain${base}${sep}lat=${lat}&lng=${lng}`
+    `${API_BASE_URL}/api/explain${base}${sep}lat=${lat}&lng=${lng}${edgePart}`,
+    { signal }
   );
 }
 
@@ -142,14 +151,20 @@ export async function fetchCivicPlaybook(
   params: SimQueryParams
 ): Promise<CivicPlaybookResponse> {
   return fetchJson<CivicPlaybookResponse>(
-    `${API_BASE_URL}/api/civic-playbook${buildSimQuery(params)}`,
-    { headers: operatorHeaders() }
+    `${API_BASE_URL}/api/civic-playbook${buildSimQuery(params)}`
   );
 }
 
 export async function fetchReports(): Promise<CitizenFloodReport[]> {
   const data = await fetchJson<{ reports: CitizenFloodReport[] }>(`${API_BASE_URL}/api/reports`);
   return data.reports;
+}
+
+export async function fetchAdminReports(): Promise<{
+  reports: CitizenFloodReport[];
+  simulatedCorrelations: SimulatedCorrelation[];
+}> {
+  return fetchJson(`${API_BASE_URL}/api/reports/admin`);
 }
 
 export async function submitCitizenReport(
@@ -179,16 +194,17 @@ export async function transitionCitizenReport(
     `${API_BASE_URL}/api/reports/${reportId}/transition`,
     {
       method: 'POST',
-      headers: operatorHeaders(),
       body: JSON.stringify({ targetStatus, operatorNotes }),
     }
   );
   return data.report;
 }
 
-export async function fetchSimulatedSensors(): Promise<SimulatedSensorReading[]> {
-  const data = await fetchJson<{ sensors: SimulatedSensorReading[] }>(`${API_BASE_URL}/api/sensors`);
-  return data.sensors;
+export async function fetchSimulatedSensors(): Promise<{
+  sensors: SimulatedSensorReading[];
+  simulatedCorrelations: SimulatedCorrelation[];
+}> {
+  return fetchJson(`${API_BASE_URL}/api/sensors`);
 }
 
 export async function ingestSimulatedSensor(payload: {
@@ -199,24 +215,27 @@ export async function ingestSimulatedSensor(payload: {
   depthCm: number;
   thresholdCm?: number;
   ward?: string;
-}): Promise<{ sensor: SimulatedSensorReading; corroboratedReportIds: string[] }> {
+}): Promise<{ sensor: SimulatedSensorReading; simulatedCorrelations: SimulatedCorrelation[] }> {
   return fetchJson(`${API_BASE_URL}/api/sensors/ingest`, {
     method: 'POST',
-    headers: operatorHeaders(),
     body: JSON.stringify(payload),
   });
 }
 
 export async function clearSimulatedSensors(): Promise<{ cleared: number }> {
-  return fetchJson(`${API_BASE_URL}/api/sensors`, {
-    method: 'DELETE',
-    headers: operatorHeaders(),
-  });
+  return fetchJson(`${API_BASE_URL}/api/sensors`, { method: 'DELETE' });
 }
 
 export async function fetchIncidents(statusFilter?: IncidentStatus): Promise<FloodIncident[]> {
   const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
   const data = await fetchJson<{ incidents: FloodIncident[] }>(`${API_BASE_URL}/api/incidents${qs}`);
+  return data.incidents;
+}
+
+export async function fetchPublicIncidents(): Promise<PublicIncidentSummary[]> {
+  const data = await fetchJson<{ incidents: PublicIncidentSummary[] }>(
+    `${API_BASE_URL}/api/incidents/public`
+  );
   return data.incidents;
 }
 
@@ -238,7 +257,6 @@ export async function createIncident(payload: {
 }): Promise<FloodIncident> {
   const data = await fetchJson<{ incident: FloodIncident }>(`${API_BASE_URL}/api/incidents`, {
     method: 'POST',
-    headers: operatorHeaders(),
     body: JSON.stringify(payload),
   });
   return data.incident;
@@ -258,7 +276,6 @@ export async function transitionIncident(
     `${API_BASE_URL}/api/incidents/${incidentId}/transition`,
     {
       method: 'POST',
-      headers: operatorHeaders(),
       body: JSON.stringify(payload),
     }
   );

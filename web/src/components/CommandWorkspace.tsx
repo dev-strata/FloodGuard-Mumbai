@@ -1,7 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Layers, Activity, Lock, KeyRound, AlertTriangle } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Activity,
+  Lock,
+  LogOut,
+  AlertTriangle,
+} from 'lucide-react';
 import {
   MUMBAI_HOSPITALS_META,
   MUMBAI_QUICK_ORIGINS,
@@ -19,6 +27,7 @@ import type {
   HotspotStatus,
   IncidentStatus,
   MedicalIsolationResponse,
+  PublicIncidentSummary,
   RiskCategory,
   RiskGridResponse,
   RouteResponse,
@@ -43,10 +52,10 @@ import AdminMemoryEvaluationPanel from '@/components/AdminMemoryEvaluationPanel'
 import DispatchTimelinePanel from '@/components/DispatchTimelinePanel';
 import {
   ApiError,
-  DEMO_OPERATOR_PASSCODE,
   calculateSafeRoute,
   clearSimulatedSensors,
   createIncident,
+  fetchAdminReports,
   fetchCivicPlaybook,
   fetchEvaluationMetrics,
   fetchExplain,
@@ -54,16 +63,18 @@ import {
   fetchHotspots,
   fetchIncidents,
   fetchMedicalIsolation,
+  fetchOperatorSession,
+  fetchPublicIncidents,
   fetchReports,
   fetchRiskGrid,
   fetchSimulatedSensors,
-  getOperatorToken,
   ingestSimulatedSensor,
+  loginOperator,
+  logoutOperator,
   submitCitizenReport,
   transitionCitizenReport,
   transitionIncident,
   upvoteCitizenReport,
-  verifyOperatorPasscode,
 } from '@/lib/api';
 import { subscribeToLiveReports } from '@/lib/supabase';
 
@@ -95,16 +106,19 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>('triage');
 
-  // Operator Auth state (for protected /admin mutations & playbooks)
-  const [operatorAuthRequired, setOperatorAuthRequired] = useState(false);
+  // Server-backed HttpOnly Cookie Operator Session
+  const [operatorAuthenticated, setOperatorAuthenticated] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
+  // Single authoritative scenario state shared across map, header, explain popup, routing, and What-If compare
   const [sim, setSim] = useState<SimSettings>({
     enabled: false,
     rainfallMmHr: 65,
+    rainfallDurationHours: 3,
     tideHeightM: 4.35,
     drainageEfficiencyPct: 75,
+    drainInterventionBoostPct: 0,
   });
 
   const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
@@ -115,13 +129,20 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const [reports, setReports] = useState<CitizenFloodReport[]>([]);
   const [sensors, setSensors] = useState<SimulatedSensorReading[]>([]);
   const [incidents, setIncidents] = useState<FloodIncident[]>([]);
+  const [publicIncidents, setPublicIncidents] = useState<PublicIncidentSummary[]>([]);
   const [archiveEvents, setArchiveEvents] = useState<FloodArchiveEvent[]>([]);
   const [topRecurringWards, setTopRecurringWards] = useState<
     Array<{ ward: string; eventsCount: number }>
   >([]);
   const [evaluation, setEvaluation] = useState<EvaluationMetricsResponse | null>(null);
 
+  const [selectedInspectTarget, setSelectedInspectTarget] = useState<{
+    lat: number;
+    lng: number;
+    edgeId?: string;
+  } | null>(null);
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
+  const explainSeqRef = useRef(0);
   const [backendError, setBackendError] = useState<string | null>(null);
 
   const [vehicleType, setVehicleType] = useState<VehicleType>(
@@ -153,11 +174,14 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const queryParams = useMemo(
     () => ({
       rainfallMmHr: sim.enabled ? sim.rainfallMmHr : undefined,
+      rainfallDurationHours: sim.enabled ? sim.rainfallDurationHours : undefined,
       tideHeightM: sim.enabled ? sim.tideHeightM : undefined,
       drainageEfficiencyPct: sim.enabled ? sim.drainageEfficiencyPct : undefined,
+      drainInterventionBoostPct: sim.enabled ? sim.drainInterventionBoostPct : undefined,
       offlineMode,
+      includeSimulated: sim.enabled || persona === 'admin',
     }),
-    [sim, offlineMode]
+    [sim, offlineMode, persona]
   );
 
   useEffect(() => {
@@ -172,17 +196,18 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const refreshWorld = useCallback(async () => {
     try {
       setBackendError(null);
-      const [gridRes, spotsRes, repRes, senRes] = await Promise.all([
+      const [gridRes, spotsRes, sensorRes] = await Promise.all([
         fetchRiskGrid(queryParams),
         fetchHotspots(queryParams),
-        fetchReports(),
-        fetchSimulatedSensors().catch(() => [] as SimulatedSensorReading[]),
+        fetchSimulatedSensors().catch(() => ({
+          sensors: [] as SimulatedSensorReading[],
+          simulatedCorrelations: [],
+        })),
       ]);
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
-      setReports(repRes);
-      setSensors(senRes);
+      setSensors(sensorRes.sensors);
 
       if (!sim.enabled) {
         setSim((prev) => ({
@@ -193,16 +218,21 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         }));
       }
 
-      if (persona === 'dispatch') {
-        const [isoRes, incRes] = await Promise.all([
+      if (persona === 'citizen') {
+        const repRes = await fetchReports();
+        setReports(repRes);
+      } else if (persona === 'dispatch') {
+        const [isoRes, pubIncRes, repRes] = await Promise.all([
           fetchMedicalIsolation(queryParams),
-          fetchIncidents().catch(() => [] as FloodIncident[]),
+          fetchPublicIncidents().catch(() => [] as PublicIncidentSummary[]),
+          fetchReports(),
         ]);
         setIsolation(isoRes);
-        setIncidents(incRes);
+        setPublicIncidents(pubIncRes);
+        setReports(repRes);
       } else if (persona === 'admin') {
-        const [incRes, archRes, evalRes] = await Promise.all([
-          fetchIncidents().catch(() => [] as FloodIncident[]),
+        const [sessRes, archRes, evalRes] = await Promise.all([
+          fetchOperatorSession().catch(() => ({ authenticated: false })),
           fetchFloodArchive().catch(() => ({
             events: [] as FloodArchiveEvent[],
             snapshotsCount: 0,
@@ -210,22 +240,30 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           })),
           fetchEvaluationMetrics().catch(() => null),
         ]);
-        setIncidents(incRes);
         setArchiveEvents(archRes.events);
         setTopRecurringWards(archRes.topRecurringWards);
         setEvaluation(evalRes);
 
-        if (!getOperatorToken()) {
-          setOperatorAuthRequired(true);
+        if (!sessRes.authenticated) {
+          setOperatorAuthenticated(false);
+          const pubRep = await fetchReports().catch(() => [] as CitizenFloodReport[]);
+          setReports(pubRep);
           return;
         }
+
         try {
-          const playRes = await fetchCivicPlaybook(queryParams);
+          const [playRes, incRes, adminReps] = await Promise.all([
+            fetchCivicPlaybook(queryParams),
+            fetchIncidents(),
+            fetchAdminReports(),
+          ]);
           setPlaybook(playRes);
-          setOperatorAuthRequired(false);
+          setIncidents(incRes);
+          setReports(adminReps.reports);
+          setOperatorAuthenticated(true);
         } catch (err) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-            setOperatorAuthRequired(true);
+            setOperatorAuthenticated(false);
           } else {
             throw err;
           }
@@ -256,15 +294,55 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
     return unsub;
   }, [refreshWorld]);
 
-  const handleOperatorUnlock = async (passcode: string) => {
+  // Item 12 fix: Automatically re-fetch ExplainPopup whenever scenario/simulator/offline state changes!
+  useEffect(() => {
+    if (!selectedInspectTarget) return;
+    const seq = ++explainSeqRef.current;
+    const controller = new AbortController();
+    fetchExplain(
+      selectedInspectTarget.lat,
+      selectedInspectTarget.lng,
+      queryParams,
+      selectedInspectTarget.edgeId,
+      controller.signal
+    )
+      .then((exp) => {
+        if (explainSeqRef.current === seq) {
+          setExplainData(exp);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [selectedInspectTarget, queryParams]);
+
+  const handleOperatorLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setAuthError(null);
+    if (!passcodeInput.trim()) return;
     try {
-      await verifyOperatorPasscode(passcode);
-      setOperatorAuthRequired(false);
+      await loginOperator(passcodeInput.trim());
+      setPasscodeInput('');
+      setOperatorAuthenticated(true);
       await refreshWorld();
-    } catch {
-      setAuthError('Invalid operator passcode.');
+    } catch (err) {
+      setAuthError(
+        err instanceof ApiError && err.status === 503
+          ? 'Operator auth is not configured on backend server.'
+          : 'Invalid operator passcode.'
+      );
     }
+  };
+
+  const handleOperatorLogout = async () => {
+    await logoutOperator().catch(() => {});
+    setOperatorAuthenticated(false);
+    setIncidents([]);
+    setPlaybook(null);
+    await refreshWorld();
   };
 
   const handleComputeRoute = useCallback(async () => {
@@ -277,6 +355,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         destLng: dest.lng,
         vehicleType,
         ...queryParams,
+        allowSimulated: sim.enabled,
       });
       setRouteResult(res);
     } catch (err) {
@@ -284,7 +363,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
     } finally {
       setRouteLoading(false);
     }
-  }, [origin, dest, vehicleType, queryParams]);
+  }, [origin, dest, vehicleType, queryParams, sim.enabled]);
 
   useEffect(() => {
     if (routeResult) {
@@ -294,7 +373,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   }, [vehicleType, sim, offlineMode]);
 
   const handleMapClick = useCallback(
-    async (lat: number, lng: number) => {
+    async (lat: number, lng: number, edgeId?: string) => {
       if (pickMode === 'origin') {
         setOrigin({ name: `Map Pin (${lat.toFixed(3)}, ${lng.toFixed(3)})`, lat, lng });
         setPickMode(null);
@@ -312,14 +391,9 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         return;
       }
 
-      try {
-        const exp = await fetchExplain(lat, lng, queryParams);
-        setExplainData(exp);
-      } catch {
-        // ignore transient click errors
-      }
+      setSelectedInspectTarget({ lat, lng, edgeId });
     },
-    [pickMode, queryParams]
+    [pickMode]
   );
 
   const handleSubmitReport = async (payload: CreateReportPayload) => {
@@ -393,7 +467,8 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
   const isDark = theme === 'dark';
 
   const renderOperatorGate = () => (
-    <div
+    <form
+      onSubmit={handleOperatorLogin}
       className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl space-y-3 ${
         isDark
           ? 'bg-slate-950/88 border-amber-500/40 text-slate-100'
@@ -403,12 +478,12 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
       <div className="flex items-center gap-2 text-amber-400">
         <Lock className="w-4 h-4" />
         <h2 className="text-xs font-semibold uppercase tracking-wider">
-          Operator Verification Required
+          Operator Authentication Required
         </h2>
       </div>
       <p className="text-xs opacity-75 leading-relaxed">
-        BMC Civic Command write &amp; playbook endpoints require an operator passcode header. Use
-        your passcode or 1-click demo access below.
+        Sign in with your server-configured operator passcode to establish an HttpOnly operator
+        session cookie. No operator secrets are bundled in browser code.
       </p>
       <div className="flex gap-2">
         <input
@@ -421,23 +496,14 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           }`}
         />
         <button
-          type="button"
-          onClick={() => handleOperatorUnlock(passcodeInput)}
-          className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold"
+          type="submit"
+          className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold hover:bg-amber-400"
         >
-          Unlock
+          Sign In
         </button>
       </div>
       {authError && <div className="text-xs text-red-400">{authError}</div>}
-      <button
-        type="button"
-        onClick={() => handleOperatorUnlock(DEMO_OPERATOR_PASSCODE)}
-        className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
-      >
-        <KeyRound className="w-3.5 h-3.5" />
-        <span>Enter Demo Operator Session</span>
-      </button>
-    </div>
+    </form>
   );
 
   return (
@@ -451,7 +517,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           routeResult={persona === 'admin' ? null : routeResult}
           isolation={persona === 'dispatch' ? isolation : null}
           reports={reports}
-          sensors={sensors}
+          sensors={sim.enabled || persona === 'admin' ? sensors : []}
           pickMode={pickMode}
           originCoord={persona === 'citizen' ? origin : null}
           destCoord={persona === 'citizen' ? dest : null}
@@ -473,12 +539,11 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         />
       </div>
 
-      {/* Explicit Fallback / Stale Provenance Banner */}
       {telemetry?.provenance?.isFallback && !backendError && (
         <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-30">
           <div className="px-3.5 py-1.5 rounded-full bg-amber-500/90 text-slate-950 text-[11px] font-semibold shadow-xl flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>{telemetry.provenance.note || 'Serving fallback weather snapshot (NOT live).'}</span>
+            <span>{telemetry.provenance.note || 'Serving fallback model snapshot (NOT live).'}</span>
           </div>
         </div>
       )}
@@ -526,7 +591,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
               <StormSimulator
                 sim={sim}
                 onChange={setSim}
-                onResetLive={() => setSim((s) => ({ ...s, enabled: false }))}
+                onResetLive={() => setSim((s) => ({ ...s, enabled: false, drainInterventionBoostPct: 0 }))}
                 theme={theme}
               />
             </>
@@ -534,37 +599,48 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
 
           {persona === 'admin' && (
             <>
-              {/* Clean Tab Bar for Civic & Planner Workspace */}
-              <div
-                className={`pointer-events-auto grid grid-cols-5 gap-1 p-1 rounded-2xl border backdrop-blur-xl shadow-lg ${
-                  isDark
-                    ? 'bg-slate-950/85 border-slate-800/90'
-                    : 'bg-white/90 border-slate-200'
-                }`}
-              >
-                {ADMIN_TABS.map((t) => {
-                  const active = adminTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setAdminTab(t.id)}
-                      className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-all ${
-                        active
-                          ? 'bg-amber-500 text-slate-950 shadow-sm'
-                          : isDark
-                          ? 'text-slate-300 hover:bg-slate-900'
-                          : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  );
-                })}
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                <div
+                  className={`flex-1 grid grid-cols-5 gap-1 p-1 rounded-2xl border backdrop-blur-xl shadow-lg ${
+                    isDark
+                      ? 'bg-slate-950/85 border-slate-800/90'
+                      : 'bg-white/90 border-slate-200'
+                  }`}
+                >
+                  {ADMIN_TABS.map((t) => {
+                    const active = adminTab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setAdminTab(t.id)}
+                        className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-all ${
+                          active
+                            ? 'bg-amber-500 text-slate-950 shadow-sm'
+                            : isDark
+                            ? 'text-slate-300 hover:bg-slate-900'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {operatorAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={handleOperatorLogout}
+                    title="Sign Out Operator Session"
+                    className="p-2 rounded-xl border bg-slate-950/85 border-slate-800 text-slate-300 hover:text-red-300"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
               {adminTab === 'triage' &&
-                (operatorAuthRequired ? (
+                (!operatorAuthenticated ? (
                   renderOperatorGate()
                 ) : (
                   <AdminIncidentTriagePanel
@@ -580,7 +656,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
                 ))}
 
               {adminTab === 'verify' &&
-                (operatorAuthRequired ? (
+                (!operatorAuthenticated ? (
                   renderOperatorGate()
                 ) : (
                   <AdminVerifySensorsPanel
@@ -596,7 +672,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
                 ))}
 
               {adminTab === 'playbook' &&
-                (operatorAuthRequired ? (
+                (!operatorAuthenticated ? (
                   renderOperatorGate()
                 ) : (
                   <CivicPlaybookPanel
@@ -612,7 +688,14 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
                   sim={sim}
                   offlineMode={offlineMode}
                   onChangeSim={setSim}
-                  onResetLive={() => setSim((s) => ({ ...s, enabled: false }))}
+                  onResetLive={() =>
+                    setSim((s) => ({
+                      ...s,
+                      enabled: false,
+                      rainfallDurationHours: 3,
+                      drainInterventionBoostPct: 0,
+                    }))
+                  }
                 />
               )}
 
@@ -646,12 +729,15 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         </button>
       </aside>
 
-      {/* Right Floating Inspector + Dispatch Incident Timeline */}
+      {/* Right Floating Inspector + Dispatch Sanitised Screening Timeline */}
       <div className="pointer-events-none hidden lg:flex flex-col items-end gap-3 absolute top-20 right-3 bottom-14 z-20 max-w-sm">
         {explainData && (
           <ExplainPopup
             data={explainData}
-            onClose={() => setExplainData(null)}
+            onClose={() => {
+              setSelectedInspectTarget(null);
+              setExplainData(null);
+            }}
             theme={theme}
           />
         )}
@@ -660,7 +746,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           <div className="w-80 space-y-3 overflow-y-auto glass-scroll pr-1">
             <DispatchTimelinePanel
               theme={theme}
-              incidents={incidents}
+              incidents={publicIncidents}
               onFocusPoint={(lat, lng) => setFocusTarget({ lat, lng, zoom: 14.2 })}
             />
             <LiveReportFeed
@@ -678,7 +764,10 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         <div className="lg:hidden pointer-events-none fixed bottom-16 left-3 right-3 z-30 flex justify-center">
           <ExplainPopup
             data={explainData}
-            onClose={() => setExplainData(null)}
+            onClose={() => {
+              setSelectedInspectTarget(null);
+              setExplainData(null);
+            }}
             theme={theme}
           />
         </div>
@@ -694,7 +783,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         onSubmitReport={handleSubmitReport}
       />
 
-      {/* High-Contrast Bottom Floating Legend Strip (Projector-Friendly at 1366x768) */}
+      {/* High-Contrast Bottom Floating Legend Strip */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 hidden md:flex">
         <div
           className={`pointer-events-auto flex items-center gap-3 px-4 py-1.5 rounded-full border backdrop-blur-xl text-[11px] shadow-xl ${
@@ -705,7 +794,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
         >
           <span className="flex items-center gap-1.5 font-medium opacity-85">
             <Layers className="w-3.5 h-3.5 text-sky-400" />
-            Dashed: Forecast • Solid: Observed
+            Dotted: Modelled • Dashed: Reported • Solid: Verified/Corrob.
           </span>
           <div className="h-3 w-px bg-slate-700/50" />
           {(['safe', 'caution', 'deep', 'critical'] as const).map((lvl) => (
@@ -720,7 +809,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
           <div className="h-3 w-px bg-slate-700/50" />
           <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
-            <span>Reported</span>
+            <span>Citizen</span>
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded bg-violet-500 inline-block" />
@@ -731,7 +820,7 @@ export default function CommandWorkspace({ persona }: CommandWorkspaceProps) {
               <div className="h-3 w-px bg-slate-700/50" />
               <span className="flex items-center gap-1 font-mono text-red-400 font-semibold">
                 <Activity className="w-3.5 h-3.5" />
-                {riskGrid.summary.criticalCount} Critical
+                {riskGrid.summary.criticalCount} Severe
               </span>
             </>
           )}

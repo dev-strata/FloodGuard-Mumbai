@@ -19,10 +19,10 @@ const RISK_LABEL: Record<string, string> = {
 };
 
 const EVIDENCE_LABEL: Record<string, { label: string; cls: string }> = {
-  predicted_risk: { label: 'Predicted Risk', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  predicted_risk: { label: 'Model Prediction Only', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
   reported: { label: 'Reported (Unverified)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
-  corroborated: { label: 'Corroborated', cls: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
-  verified: { label: 'Verified Observed', cls: 'bg-red-500/20 text-red-300 border-red-500/40' },
+  corroborated: { label: 'Multi-Report Corroborated', cls: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
+  verified: { label: 'Operator Verified', cls: 'bg-red-500/20 text-red-300 border-red-500/40' },
 };
 
 export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps) {
@@ -34,8 +34,8 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
     <div
       className={`pointer-events-auto w-80 sm:w-96 rounded-2xl border backdrop-blur-2xl p-4 shadow-2xl ${
         isDark
-          ? 'bg-slate-950/88 border-slate-700/80 text-slate-100'
-          : 'bg-white/92 border-slate-200 text-slate-900'
+          ? 'bg-slate-950/90 border-slate-700/80 text-slate-100'
+          : 'bg-white/94 border-slate-200 text-slate-900'
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -51,20 +51,23 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
             >
               {RISK_LABEL[data.riskCategory] || sevStyle.label}
             </span>
-            <span className="text-[11px] font-mono opacity-65">Ward {data.ward}</span>
+            <span className="text-[11px] font-mono opacity-70">Ward {data.ward}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-300">
               {data.modelVersion}
             </span>
             <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${evBadge.cls}`}>
               {evBadge.label}
             </span>
-            {data.isSimulatedEvidence && (
+            {data.isSimulatedCorrelation && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
-                Simulated Sensor
+                Simulated Sensor Overlap
               </span>
             )}
           </div>
           <h3 className="text-sm font-semibold mt-1.5 leading-snug">{data.targetName}</h3>
+          <div className="text-[10px] font-mono opacity-60">
+            Structure: {data.structureClass.replaceAll('_', ' ')} • Snap {data.snapDistanceM.toFixed(0)}m
+          </div>
         </div>
         <button
           type="button"
@@ -75,7 +78,7 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
         </button>
       </div>
 
-      {/* Key Metrics (Heuristic Risk Index + Confidence + HAND) */}
+      {/* Heuristic Risk Index + Data Quality + Terrain Proxy */}
       <div className="grid grid-cols-3 gap-2 mt-3">
         <div
           className={`rounded-xl p-2 border ${
@@ -93,10 +96,10 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
           }`}
         >
           <div className="text-[10px] opacity-60 uppercase flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3" /> Confidence
+            <ShieldCheck className="w-3 h-3" /> Data Quality
           </div>
           <div className="font-mono text-xs font-bold mt-1 uppercase text-sky-400">
-            {data.confidence}
+            {data.dataQualityLevel}
           </div>
           <div className="text-[9px] font-mono opacity-65 uppercase leading-tight">
             {data.dataFreshness}
@@ -121,10 +124,11 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
             isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div className="text-[10px] opacity-60 uppercase">HAND / Imp.</div>
-          <div className="font-mono text-xs font-bold mt-1">
-            {data.handM.toFixed(1)}m / {data.imperviousPct.toFixed(0)}%
+          <div className="text-[10px] opacity-60 uppercase">Proxies</div>
+          <div className="font-mono text-[11px] font-bold mt-1">
+            {data.handProxyM.toFixed(1)}m / {data.imperviousnessProxyPct.toFixed(0)}%
           </div>
+          <div className="text-[9px] opacity-60">HANDp / Imp</div>
         </div>
       </div>
 
@@ -167,7 +171,7 @@ export default function ExplainPopup({ data, onClose, theme }: ExplainPopupProps
       {data.tidalLockActive && (
         <div className="mt-2 flex items-center gap-2 px-2.5 py-2 rounded-xl bg-red-500/15 border border-red-500/35 text-red-300 text-[11px]">
           <Waves className="w-4 h-4 shrink-0" />
-          <span>Coastal tidal context active — outfall discharge may be slowed.</span>
+          <span>Coastal sea-level context elevated — gravity outfall slowdown possible (model context only).</span>
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,11 +13,11 @@ from cachetools import TTLCache
 from app.config import settings
 
 IST = timezone(timedelta(hours=5, minutes=30))
+logger = logging.getLogger("floodguard.weather")
 
-OPEN_METEO_LICENCE = "CC BY 4.0 (Open-Meteo Weather & Marine)"
-FALLBACK_LICENCE = "Deterministic Synthetic Monsoon Snapshot (Offline Demo Only)"
+OPEN_METEO_LICENCE = "CC BY 4.0 (Open-Meteo Weather & Marine Gridded Models)"
+FALLBACK_LICENCE = "Deterministic Synthetic Monsoon Baseline (Offline Failsafe Only)"
 
-# 15-minute fresh TTL cache + persistent last-known-good snapshot for honest stale fallback
 _telemetry_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=8, ttl=settings.cache_ttl_seconds)
 _last_known_good: dict[str, Any] | None = None
 
@@ -28,15 +29,24 @@ def reset_weather_cache() -> None:
     _last_known_good = None
 
 
-def _compute_age_minutes(iso_ts: str, now: datetime | None = None) -> int:
+def validate_timestamp(iso_ts: str | None, now: datetime | None = None) -> tuple[int | None, bool, str | None]:
+    """
+    Validate an ISO-8601 timestamp without clamping invalid/future timestamps to 0.
+    Returns (age_minutes_or_none, timestamp_valid, validation_note).
+    """
+    if not iso_ts:
+        return None, False, "Source timestamp unavailable (synthetic or unmeasured baseline)."
     try:
         ref_now = now or datetime.now(IST)
         dt = datetime.fromisoformat(iso_ts)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=IST)
-        return max(0, int(round((ref_now - dt).total_seconds() / 60.0)))
+        delta_mins = int(round((ref_now - dt).total_seconds() / 60.0))
+        if delta_mins < -5:
+            return None, False, f"Invalid future source timestamp detected ({iso_ts}); treated as untrusted."
+        return max(0, delta_mins), True, None
     except Exception:
-        return 0
+        return None, False, f"Unparseable source timestamp ({iso_ts})."
 
 
 def load_monsoon_fallback() -> dict[str, Any]:
@@ -50,16 +60,26 @@ def load_monsoon_fallback() -> dict[str, Any]:
             "rainfall24hMm": 248.0,
             "tideHeightM": 4.68,
             "tideTrend": "peak",
-            "nextHighTideTime": "14:25 IST",
+            "nextHighTideTime": "Scenario High Tide Window",
             "nextHighTideHeightM": 4.74,
             "tidalLockActive": True,
             "drainageEfficiencyPct": 62,
-            "updatedAt": "2026-07-26T14:15:00+05:30",
+            "sourceObservationTimestamp": None,
+            "snapshotCreatedAt": "2026-07-26T14:15:00+05:30",
             "windSpeedKmh": 44.0,
             "humidityPct": 96,
         }
 
-    data_ts = str(data.get("updatedAt") or "2026-07-26T14:15:00+05:30")
+    src_obs_ts = data.get("sourceObservationTimestamp")
+    snap_created = str(data.get("snapshotCreatedAt") or data.get("updatedAt") or "2026-07-26T14:15:00+05:30")
+    age_mins, ts_valid, ts_note = validate_timestamp(src_obs_ts, now)
+    if src_obs_ts is None:
+        # Compute honest age from snapshot creation time for display, while marking sourceObservationTimestamp as null
+        snap_age, snap_valid, snap_note = validate_timestamp(snap_created, now)
+        age_mins = snap_age
+        ts_valid = snap_valid
+        ts_note = snap_note
+
     rain_1h = round(float(data.get("rainfallMmHr", 96.5)), 1)
     rain_24h = round(float(data.get("rainfall24hMm", 248.0)), 1)
     return {
@@ -71,7 +91,7 @@ def load_monsoon_fallback() -> dict[str, Any]:
         "forecastNext6hMm": round(float(data.get("forecastNext6hMm", rain_1h * 2.8)), 1),
         "tideHeightM": round(float(data.get("tideHeightM", 4.68)), 2),
         "tideTrend": data.get("tideTrend", "peak"),
-        "nextHighTideTime": data.get("nextHighTideTime", "14:25 IST"),
+        "nextHighTideTime": data.get("nextHighTideTime", "Scenario High Tide Window"),
         "nextHighTideHeightM": round(float(data.get("nextHighTideHeightM", 4.74)), 2),
         "tidalLockActive": bool(data.get("tidalLockActive", True)),
         "drainageEfficiencyPct": int(data.get("drainageEfficiencyPct", 62)),
@@ -79,24 +99,31 @@ def load_monsoon_fallback() -> dict[str, Any]:
         "provenance": {
             "status": "offline",
             "source": "cached-monsoon-fallback",
+            "sourceType": "synthetic_offline_snapshot",
+            "measurementType": "offline_scenario_baseline",
             "licence": FALLBACK_LICENCE,
             "fetchedAt": now.isoformat(),
-            "dataTimestamp": data_ts,
-            "ageMinutes": _compute_age_minutes(data_ts, now),
+            "dataTimestamp": src_obs_ts,
+            "snapshotCreatedAt": snap_created,
+            "ageMinutes": age_mins,
+            "timestampValid": ts_valid,
             "isFallback": True,
             "isSimulated": False,
-            "note": "Offline heavy-monsoon snapshot active — NOT live weather.",
+            "weatherCoordinate": {"lat": settings.mumbai_lat, "lng": settings.mumbai_lng},
+            "tideContextNote": "Offline synthetic baseline sea-level estimate — NOT an official tide gauge.",
+            "note": ts_note or "Offline synthetic heavy-monsoon snapshot active — NOT live or real station weather.",
         },
-        "updatedAt": data_ts,
+        "updatedAt": now.isoformat(),
         "windSpeedKmh": round(float(data.get("windSpeedKmh", 44.0)), 1),
         "humidityPct": int(data.get("humidityPct", 96)),
     }
 
 
-def _convert_sea_level_to_mumbai_chart_datum(sea_level_m: float | None) -> float:
+def _convert_sea_level_to_mumbai_model_estimate(sea_level_m: float | None) -> float:
     """
-    Open-Meteo Marine returns sea_level_height_msl relative to Mean Sea Level (~0m).
-    Mumbai Apollo Bunder Chart Datum adds ~2.55m MSL offset (coastal context only).
+    Open-Meteo Marine returns modelled sea_level_height_msl relative to MSL.
+    Adds a configurable approximate datum offset (+2.55m) ONLY as coastal context;
+    this is NOT a calibrated/verified Colaba Chart Datum tide-gauge measurement.
     """
     if sea_level_m is None:
         return 3.45
@@ -109,7 +136,7 @@ def _extract_rain_windows(
     now: datetime,
     current_rain: float,
 ) -> tuple[float, float, float, float, float]:
-    """Compute recent 1h/6h/24h accumulations and next 1h/6h forecast rainfall."""
+    """Compute recent 1h/6h/24h accumulations and next 1h/6h Open-Meteo model values."""
     if not hourly_times or not hourly_rain:
         return (
             round(current_rain, 1),
@@ -163,8 +190,8 @@ async def _get_with_retry(
 
 async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
     """
-    Fetch Open-Meteo Weather & Marine data with retry/backoff, 15-min TTL cache,
-    last-known-good STALE retention, and honest OFFLINE fallback.
+    Fetch Open-Meteo gridded weather & marine model estimates with retry/backoff,
+    15-min cache, stale retention, and honest OFFLINE fallback.
     """
     global _last_known_good
     now = datetime.now(IST)
@@ -173,9 +200,11 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
     if cache_key in _telemetry_cache:
         cached = dict(_telemetry_cache[cache_key])
         prov = dict(cached["provenance"])
-        prov["status"] = "cached"
-        prov["ageMinutes"] = _compute_age_minutes(prov["fetchedAt"], now)
-        prov["note"] = f"Served from 15-min cache ({prov['ageMinutes']}m old)."
+        age, valid, ts_note = validate_timestamp(prov.get("fetchedAt"), now)
+        prov["status"] = "cached" if valid else "invalid_timestamp"
+        prov["ageMinutes"] = age
+        prov["timestampValid"] = valid
+        prov["note"] = ts_note or f"Served from 15-min model cache ({age}m old); gridded NWP estimate."
         cached["source"] = "open-meteo-cached"
         cached["provenance"] = prov
         return cached
@@ -213,11 +242,11 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
         )
 
         m_curr = m_data.get("current", {})
-        current_tide_m = _convert_sea_level_to_mumbai_chart_datum(m_curr.get("sea_level_height_msl"))
+        current_tide_m = _convert_sea_level_to_mumbai_model_estimate(m_curr.get("sea_level_height_msl"))
 
         hourly_sea = m_data.get("hourly", {}).get("sea_level_height_msl", [])
         hourly_times = m_data.get("hourly", {}).get("time", [])
-        converted_series = [_convert_sea_level_to_mumbai_chart_datum(v) for v in hourly_sea[:24]]
+        converted_series = [_convert_sea_level_to_mumbai_model_estimate(v) for v in hourly_sea[:24]]
 
         if converted_series:
             peak_idx = max(range(len(converted_series)), key=lambda i: converted_series[i])
@@ -246,6 +275,7 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
         if len(data_ts) == 16:
             data_ts = f"{data_ts}:00+05:30"
         fetched_at = now.isoformat()
+        age_mins, ts_valid, ts_note = validate_timestamp(data_ts, now)
 
         payload = {
             "rainfallMmHr": round(rain_mm_hr, 1),
@@ -262,15 +292,21 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
             "drainageEfficiencyPct": 85,
             "source": "open-meteo-live",
             "provenance": {
-                "status": "live",
+                "status": "live" if ts_valid else "invalid_timestamp",
                 "source": "open-meteo-live",
+                "sourceType": "numerical_weather_and_marine_model",
+                "measurementType": "gridded_nwp_estimate_not_station_gauge",
                 "licence": OPEN_METEO_LICENCE,
                 "fetchedAt": fetched_at,
                 "dataTimestamp": data_ts,
-                "ageMinutes": 0,
+                "ageMinutes": age_mins if age_mins is not None else 0,
+                "timestampValid": ts_valid,
                 "isFallback": False,
                 "isSimulated": False,
-                "note": "Live Open-Meteo forecast & marine context.",
+                "weatherCoordinate": {"lat": settings.mumbai_lat, "lng": settings.mumbai_lng},
+                "marineCoordinate": {"lat": settings.mumbai_coast_lat, "lng": settings.mumbai_coast_lng},
+                "tideContextNote": "Approximate modelled MSL + 2.55m context offset; NOT an official Colaba tide gauge.",
+                "note": ts_note or "Freshly fetched Open-Meteo gridded model forecast (NOT a physical rain/tide gauge).",
             },
             "updatedAt": fetched_at,
             "windSpeedKmh": round(float(w_curr.get("wind_speed_10m") or 12.0), 1),
@@ -279,15 +315,17 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
         _telemetry_cache[cache_key] = payload
         _last_known_good = dict(payload)
         return dict(payload)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Open-Meteo telemetry fetch failed (%s); checking stale/offline fallback.", type(exc).__name__)
         if _last_known_good is not None:
             stale = dict(_last_known_good)
             prov = dict(stale["provenance"])
-            age = _compute_age_minutes(prov["fetchedAt"], now)
+            age, valid, ts_note = validate_timestamp(prov.get("fetchedAt"), now)
             prov["status"] = "stale"
             prov["ageMinutes"] = age
+            prov["timestampValid"] = valid
             prov["isFallback"] = True
-            prov["note"] = f"Open-Meteo unreachable; serving stale observation ({age}m old)."
+            prov["note"] = ts_note or f"Open-Meteo unreachable; serving stale model snapshot ({age}m old)."
             stale["source"] = "open-meteo-stale"
             stale["provenance"] = prov
             return stale
@@ -296,13 +334,16 @@ async def fetch_live_mumbai_telemetry() -> dict[str, Any]:
 
 async def resolve_telemetry(
     rainfall_mm_hr: float | None = None,
+    rainfall_duration_hours: float | None = None,
     tide_height_m: float | None = None,
     drainage_efficiency_pct: float | None = None,
+    drain_intervention_boost_pct: float = 0.0,
     offline_mode: bool = False,
 ) -> dict[str, Any]:
     """
-    Resolve telemetry from Open-Meteo (or stale/offline fallback) and apply isolated
-    What-If simulator overrides without masquerading as live data.
+    Resolve telemetry from Open-Meteo (or stale/offline fallback) and apply
+    consistent isolated What-If scenario overrides across ALL rainfall windows
+    (1h, 6h, 24h, +1h/+6h forecast) using explicit duration assumptions.
     """
     if offline_mode:
         base = load_monsoon_fallback()
@@ -310,27 +351,48 @@ async def resolve_telemetry(
         base = await fetch_live_mumbai_telemetry()
 
     simulated = False
+    dur_h = max(0.5, min(24.0, float(rainfall_duration_hours if rainfall_duration_hours is not None else 3.0)))
+    boost = max(0.0, min(50.0, float(drain_intervention_boost_pct or 0.0)))
+
     if rainfall_mm_hr is not None:
-        r_val = round(max(0.0, min(250.0, rainfall_mm_hr)), 1)
+        r_val = round(max(0.0, min(250.0, float(rainfall_mm_hr))), 1)
         base["rainfallMmHr"] = r_val
         base["rainfall1hMm"] = r_val
+        base["rainfall6hMm"] = round(r_val * min(6.0, dur_h), 1)
+        base["rainfall24hMm"] = round(r_val * min(12.0, dur_h), 1)
+        base["forecastNext1hMm"] = r_val
+        base["forecastNext6hMm"] = round(r_val * min(6.0, dur_h), 1)
         simulated = True
+    elif rainfall_duration_hours is not None and dur_h != 3.0:
+        r_val = float(base.get("rainfall1hMm", base["rainfallMmHr"]))
+        base["rainfall6hMm"] = round(r_val * min(6.0, dur_h), 1)
+        base["rainfall24hMm"] = round(r_val * min(12.0, dur_h), 1)
+        base["forecastNext6hMm"] = round(r_val * min(6.0, dur_h), 1)
+        simulated = True
+
     if tide_height_m is not None:
-        base["tideHeightM"] = round(max(0.5, min(5.5, tide_height_m)), 2)
+        base["tideHeightM"] = round(max(0.5, min(5.5, float(tide_height_m))), 2)
         base["tidalLockActive"] = base["tideHeightM"] >= settings.tidal_lock_threshold_m
         base["tideTrend"] = "peak" if base["tidalLockActive"] else ("rising" if base["tideHeightM"] >= 3.4 else "low")
         simulated = True
-    if drainage_efficiency_pct is not None:
-        base["drainageEfficiencyPct"] = int(max(20, min(100, drainage_efficiency_pct)))
+
+    if drainage_efficiency_pct is not None or boost > 0.0:
+        eff_base = float(drainage_efficiency_pct if drainage_efficiency_pct is not None else base.get("drainageEfficiencyPct", 85))
+        base["drainageEfficiencyPct"] = int(max(20.0, min(100.0, eff_base + boost)))
         simulated = True
 
     if simulated:
         prov = dict(base["provenance"])
         base_status = prov.get("status", "live")
         prov["status"] = "simulated"
+        prov["source"] = "simulated"
+        prov["sourceType"] = "what_if_scenario_override"
+        prov["measurementType"] = "simulated_scenario_parameter"
         prov["isSimulated"] = True
+        prov["scenarioDurationHours"] = dur_h
+        prov["drainInterventionBoostPct"] = boost
         prov["note"] = (
-            f"What-If simulation overrides applied (baseline: {base_status})."
+            f"What-If simulation overrides applied ({dur_h:.1f}h profile, +{boost:.0f}% hypothetical drain boost; baseline was {base_status})."
         )
         base["source"] = "simulated"
         base["provenance"] = prov

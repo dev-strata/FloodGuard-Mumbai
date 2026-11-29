@@ -47,10 +47,9 @@ export async function calculateMobileRoute(payload: RouteRequest): Promise<Route
 
 export async function submitMobileFloodReport(
   payload: CreateReportPayload
-): Promise<CitizenFloodReport> {
-  const data = await apiJson<{ report: CitizenFloodReport }>(`${API_BASE_URL}/api/reports`, {
+): Promise<{ report: CitizenFloodReport; deduplicated: boolean }> {
+  return apiJson<{ report: CitizenFloodReport; deduplicated: boolean }>(`${API_BASE_URL}/api/reports`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  return data.report;
 }

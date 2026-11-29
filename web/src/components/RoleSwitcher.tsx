@@ -39,12 +39,12 @@ const PERSONA_META: Record<
     icon: <Shield className="w-3.5 h-3.5" />,
   },
   dispatch: {
-    label: '108 Emergency Dispatch (Govt)',
+    label: 'Emergency Access Screening',
     badgeClass: 'bg-red-500/15 text-red-300 border-red-500/35',
     icon: <Ambulance className="w-3.5 h-3.5" />,
   },
   admin: {
-    label: 'BMC Civic Command',
+    label: 'BMC Civic & Planner Command',
     badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
     icon: <Building2 className="w-3.5 h-3.5" />,
   },
@@ -52,37 +52,43 @@ const PERSONA_META: Record<
 
 function getProvenanceBadge(telemetry: TelemetryCondition | null, offlineMode: boolean) {
   const status = offlineMode ? 'offline' : telemetry?.provenance?.status || 'offline';
-  const age = telemetry?.provenance?.ageMinutes ?? 0;
+  const age = telemetry?.provenance?.ageMinutes;
 
   switch (status) {
     case 'live':
       return {
-        label: 'LIVE • Open-Meteo',
+        label: 'FRESH MODEL • Open-Meteo',
         cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
         icon: <Radio className="w-3.5 h-3.5 text-emerald-400" />,
       };
     case 'cached':
       return {
-        label: `CACHED • ${age}m ago`,
+        label: `CACHED MODEL • ${age ?? 0}m`,
         cls: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
         icon: <Clock className="w-3.5 h-3.5 text-sky-400" />,
       };
     case 'stale':
       return {
-        label: `STALE • ${age}m old`,
+        label: `STALE MODEL • ${age ?? '?'}m`,
         cls: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
         icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />,
       };
+    case 'invalid_timestamp':
+      return {
+        label: 'UNTRUSTED TIMESTAMP',
+        cls: 'bg-red-500/20 text-red-300 border-red-500/50',
+        icon: <AlertTriangle className="w-3.5 h-3.5 text-red-400" />,
+      };
     case 'simulated':
       return {
-        label: 'SIMULATED',
+        label: 'SIMULATED SCENARIO',
         cls: 'bg-violet-500/20 text-violet-300 border-violet-500/50',
         icon: <Radio className="w-3.5 h-3.5 text-violet-400" />,
       };
     case 'offline':
     default:
       return {
-        label: 'OFFLINE SNAPSHOT',
+        label: 'OFFLINE BASELINE',
         cls: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
         icon: <WifiOff className="w-3.5 h-3.5 text-amber-400" />,
       };
@@ -110,13 +116,14 @@ export default function RoleSwitcher({
           : 'bg-white/82 border-slate-200/90 text-slate-900'
       }`}
     >
-      {/* Brand + Active Persona Badge + Live Telemetry Pill */}
       <div className="flex items-center gap-3">
         <Link href="/" className="flex items-center gap-2.5 group">
           <span className="relative flex h-2.5 w-2.5">
             <span
               className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                telemetry?.provenance?.isFallback
+                telemetry?.provenance?.isSimulated
+                  ? 'bg-violet-500'
+                  : telemetry?.provenance?.isFallback
                   ? 'bg-amber-500'
                   : telemetry?.tidalLockActive
                   ? 'bg-red-500'
@@ -130,7 +137,7 @@ export default function RoleSwitcher({
               <span className="text-sky-400 font-medium">Mumbai</span>
             </div>
             <div className="text-[10px] opacity-60 tracking-wide uppercase mt-0.5">
-              PS-03 Hydro-Routing Engine
+              v2.1 Heuristic Flood Intelligence
             </div>
           </div>
         </Link>
@@ -150,7 +157,7 @@ export default function RoleSwitcher({
             }`}
           >
             <div className="flex items-center gap-1.5">
-              <span className="opacity-55">1H</span>
+              <span className="opacity-55">1H EST</span>
               <span className="font-semibold text-sky-400">
                 {telemetry.rainfallMmHr.toFixed(1)} mm/hr
               </span>
@@ -168,7 +175,7 @@ export default function RoleSwitcher({
               </span>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="opacity-55">TIDE</span>
+              <span className="opacity-55">SEA LVL EST</span>
               <span
                 className={`font-semibold ${
                   telemetry.tidalLockActive ? 'text-red-400' : 'text-amber-400'
@@ -181,7 +188,6 @@ export default function RoleSwitcher({
         )}
       </div>
 
-      {/* Right Actions */}
       <div className="flex items-center gap-2">
         {persona === 'citizen' && onOpenReportModal && (
           <button
@@ -211,7 +217,7 @@ export default function RoleSwitcher({
           onClick={onToggleOffline}
           title={
             telemetry?.provenance?.note ||
-            'Toggle Offline Heavy-Monsoon Demo Mode (Deterministic Failsafe)'
+            'Toggle Offline Monsoon Baseline Mode'
           }
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-mono font-semibold border transition-all ${provBadge.cls}`}
         >

@@ -22,8 +22,6 @@ export default function AdminWhatIfComparePanel({
   onResetLive,
 }: AdminWhatIfComparePanelProps) {
   const isDark = theme === 'dark';
-  const [durationHours, setDurationHours] = useState(4);
-  const [interventionBoostPct, setInterventionBoostPct] = useState(0);
   const [loading, setLoading] = useState(false);
   const [comparison, setComparison] = useState<ScenarioCompareResponse | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -34,10 +32,10 @@ export default function AdminWhatIfComparePanel({
     try {
       const res = await compareWhatIfScenario({
         rainfallMmHr: sim.rainfallMmHr,
-        rainfallDurationHours: durationHours,
+        rainfallDurationHours: sim.rainfallDurationHours,
         tideHeightM: sim.tideHeightM,
         drainageEfficiencyPct: sim.drainageEfficiencyPct,
-        drainInterventionBoostPct: interventionBoostPct,
+        drainInterventionBoostPct: sim.drainInterventionBoostPct,
         offlineMode,
       });
       setComparison(res);
@@ -50,7 +48,13 @@ export default function AdminWhatIfComparePanel({
 
   return (
     <div className="space-y-3">
-      <StormSimulator sim={sim} onChange={onChangeSim} onResetLive={onResetLive} theme={theme} />
+      <StormSimulator
+        sim={sim}
+        onChange={onChangeSim}
+        onResetLive={onResetLive}
+        theme={theme}
+        showScenarioDetails
+      />
 
       <div
         className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-3.5 shadow-2xl space-y-3 ${
@@ -71,40 +75,11 @@ export default function AdminWhatIfComparePanel({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 text-[11px]">
-          <div>
-            <div className="flex justify-between mb-1">
-              <span className="opacity-75">Duration</span>
-              <span className="font-mono font-semibold text-sky-400">{durationHours}h</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={12}
-              step={1}
-              value={durationHours}
-              onChange={(e) => setDurationHours(Number(e.target.value))}
-              className="w-full hud-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between mb-1">
-              <span className="opacity-75">Drain Boost</span>
-              <span className="font-mono font-semibold text-emerald-400">
-                +{interventionBoostPct}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={40}
-              step={5}
-              value={interventionBoostPct}
-              onChange={(e) => setInterventionBoostPct(Number(e.target.value))}
-              className="w-full hud-slider"
-            />
-          </div>
-        </div>
+        <p className="text-[10px] opacity-70 leading-snug">
+          Duration ({sim.rainfallDurationHours}h) &amp; hypothetical drain-clearance boost (+
+          {sim.drainInterventionBoostPct}%) propagate live across map colors, explainability, and
+          baseline comparison without modifying real reports or history.
+        </p>
 
         <button
           type="button"

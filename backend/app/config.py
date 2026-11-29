@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    app_env: str = "production"  # Explicitly set APP_ENV=development for local-only dev relaxations
     backend_host: str = "0.0.0.0"
     backend_port: int = 8000
     data_dir: str = str(Path(__file__).resolve().parent.parent / "data")
@@ -17,13 +18,18 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
 
-    # Tightened CORS origins (comma-separated)
+    # Tightened CORS origins (comma-separated, never '*')
     cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
-    # Operator/Civic Admin passcode guard (override via OPERATOR_PASSCODE in backend/.env)
-    operator_passcode: str = "floodguard-ops-demo"
+    # Operator authentication (NO hardcoded fallback password; must be set via backend/.env)
+    operator_passcode: str = ""
+    operator_session_secret: str = ""
+    operator_session_ttl_seconds: int = 28800  # 8 hours
 
-    # Citizen report abuse protection
+    # Trusted proxy & rate-limiting configuration
+    # Process-local rate limiter assumes single-worker deployment unless backed by Redis
+    expected_workers: int = 1
+    trusted_proxies: str = "127.0.0.1,::1"
     report_rate_limit_per_min: int = 12
 
     # Greater Mumbai bounding box validation
@@ -32,12 +38,15 @@ class Settings(BaseSettings):
     mumbai_min_lng: float = 72.70
     mumbai_max_lng: float = 73.05
 
-    # Greater Mumbai reference coordinate (Colaba / Sion central coastal gauge)
+    # Greater Mumbai Open-Meteo model reference points (modelled weather/marine, not station gauges)
     mumbai_lat: float = 19.0760
     mumbai_lng: float = 72.8777
     mumbai_coast_lat: float = 18.9600
     mumbai_coast_lng: float = 72.7900
     tidal_lock_threshold_m: float = 4.2
+
+    # Configurable hospital & ambulance screening threshold (0-100 risk index)
+    ambulance_max_screening_risk: float = 64.0
 
 
 settings = Settings()
@@ -79,7 +88,7 @@ VEHICLE_THRESHOLDS: dict[str, dict] = {
         "label": "Emergency Ambulance",
         "max_safe_cm": 35.0,
         "caution_cm": 20.0,
-        "max_screening_risk": 64.0,
+        "max_screening_risk": settings.ambulance_max_screening_risk,
         "caution_risk": 38.0,
         "speed_kmh": 38.0,
     },

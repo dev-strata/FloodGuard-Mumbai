@@ -1,19 +1,81 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 import networkx as nx
+from pyproj import Transformer
+from shapely.geometry import LineString, Point
 
 from app.config import VEHICLE_THRESHOLDS
 from app.services.hydrology import haversine_m
 
+# Greater Mumbai metric projection: WGS84 UTM Zone 43N
+_TO_UTM43N = Transformer.from_crs("EPSG:4326", "EPSG:32643", always_xy=True)
 
-def find_nearest_node_with_distance(g: nx.DiGraph, lat: float, lng: float) -> tuple[str, float]:
+MAX_COVERAGE_SNAP_METERS = 2500.0
+MAX_EDGE_SPEED_MULT = 1.40  # Strict upper bound >= max tier hw_mult (1.35) so A* is provably admissible & consistent
+
+
+def project_point_utm43n(lat: float, lng: float) -> Point:
+    x, y = _TO_UTM43N.transform(lng, lat)
+    return Point(x, y)
+
+
+def edge_linestring_utm43n(g: nx.DiGraph | nx.MultiDiGraph, u: str, v: str, edge: dict[str, Any]) -> LineString:
+    raw = edge.get("coords_json", "[]")
+    coords = json.loads(raw) if isinstance(raw, str) else raw
+    if not coords or len(coords) < 2:
+        coords = [
+            [float(g.nodes[u]["x"]), float(g.nodes[u]["y"])],
+            [float(g.nodes[v]["x"]), float(g.nodes[v]["y"])],
+        ]
+    pts = [_TO_UTM43N.transform(float(lng), float(lat)) for lng, lat in coords]
+    return LineString(pts)
+
+
+def find_nearest_edge(
+    g: nx.DiGraph | nx.MultiDiGraph,
+    lat: float,
+    lng: float,
+    *,
+    edge_id: str | None = None,
+) -> tuple[str | None, str | None, Any, dict[str, Any] | None, float]:
+    """
+    Find exact edge by edge_id when supplied, otherwise find nearest road-segment
+    polyline in metric UTM Zone 43N (`EPSG:32643`) rather than edge midpoint.
+    Returns (u, v, key, edge_data, distance_m).
+    """
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    edge_iter = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
+
+    if edge_id:
+        for u, v, k, data in edge_iter:
+            if str(data.get("edge_id", f"{u}__{v}")) == edge_id:
+                pt = project_point_utm43n(lat, lng)
+                line = edge_linestring_utm43n(g, u, v, data)
+                return u, v, k, data, round(float(pt.distance(line)), 1)
+
+    pt = project_point_utm43n(lat, lng)
+    best: tuple[str | None, str | None, Any, dict[str, Any] | None, float] = (None, None, None, None, float("inf"))
+    edge_iter = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
+    for u, v, k, data in edge_iter:
+        line = edge_linestring_utm43n(g, u, v, data)
+        dist = float(pt.distance(line))
+        if dist < best[4]:
+            best = (u, v, k, data, dist)
+
+    return best[0], best[1], best[2], best[3], round(best[4], 1)
+
+
+def find_nearest_node_with_distance(g: nx.DiGraph | nx.MultiDiGraph, lat: float, lng: float) -> tuple[str, float]:
     best_id = None
     best_dist = float("inf")
+    pt = project_point_utm43n(lat, lng)
     for nid, data in g.nodes(data=True):
-        d = haversine_m(lat, lng, float(data["y"]), float(data["x"]))
+        nx_m, ny_m = _TO_UTM43N.transform(float(data["x"]), float(data["y"]))
+        d = math.hypot(pt.x - nx_m, pt.y - ny_m)
         if d < best_dist:
             best_dist = d
             best_id = str(nid)
@@ -22,26 +84,31 @@ def find_nearest_node_with_distance(g: nx.DiGraph, lat: float, lng: float) -> tu
     return best_id, round(best_dist, 1)
 
 
-def find_nearest_node(g: nx.DiGraph, lat: float, lng: float) -> str:
+def find_nearest_node(g: nx.DiGraph | nx.MultiDiGraph, lat: float, lng: float) -> str:
     nid, _ = find_nearest_node_with_distance(g, lat, lng)
     return nid
 
 
-def compute_edge_hazard_cost(edge: dict[str, Any], hydro: dict[str, Any]) -> float:
+def compute_edge_hazard_cost(
+    edge: dict[str, Any],
+    hydro: dict[str, Any],
+    *,
+    allow_simulated: bool = False,
+) -> float:
     """
-    Compute effective hazard exposure score (0 - 130+) for routing from:
-      - Heuristic riskScore (0 - 100)
-      - Evidence verification certainty (verified > corroborated > reported > predicted)
-      - Data freshness (stale/offline adds cautious buffer)
-      - Drainage uncertainty (unmapped SWD adds +8.0 exposure so missing data is never free)
-      - Structural vulnerability (low-HAND underpass vs elevated flyover/bridge)
+    Compute routing optimisation `effectiveExposureCost` (distinct from 0-100 `riskScore`).
+    May exceed 100 when evidence/uncertainty multipliers apply.
+    Simulated sensor correlation NEVER raises real-world live route cost unless
+    `allow_simulated=True` in explicit What-If mode.
     """
     base_risk = float(hydro.get("risk_score", 0.0))
     ev_status = str(hydro.get("evidence_status", "predicted_risk"))
     freshness = str(hydro.get("data_freshness", "live"))
-    drainage_known = bool(hydro.get("drainage_data_known", True))
-    is_elevated = bool(int(edge.get("is_elevated", 0)))
-    hand_m = float(hydro.get("hand_m", edge.get("hand_m", 3.0)))
+    drain_known = bool(hydro.get("drainage_capacity_known", hydro.get("drainage_data_known", False)))
+    s_class = str(hydro.get("structure_class", edge.get("structure_class", "unclassified")))
+    if s_class == "unclassified" and int(edge.get("is_elevated", 0)) == 1:
+        s_class = "bridge_deck"
+    hand_m = float(hydro.get("hand_proxy_m", hydro.get("hand_m", edge.get("hand_proxy_m", edge.get("hand_m", 3.0)))))
 
     evidence_mult = {
         "verified": 1.30,
@@ -50,31 +117,66 @@ def compute_edge_hazard_cost(edge: dict[str, Any], hydro: dict[str, Any]) -> flo
         "predicted_risk": 1.00,
     }.get(ev_status, 1.00)
 
-    if hydro.get("is_simulated_evidence"):
+    if allow_simulated and hydro.get("is_simulated_correlation"):
         evidence_mult = max(evidence_mult, 1.20)
 
     uncertainty_add = 0.0
-    if not drainage_known and not is_elevated:
+    if not drain_known and s_class != "bridge_deck":
         uncertainty_add += 8.0
-    if freshness in ("stale", "offline"):
+    if freshness in ("stale", "offline", "invalid_timestamp"):
         uncertainty_add += 6.0
-    if not is_elevated and hand_m < 2.0 and base_risk >= 25.0:
+    if s_class in ("tunnel", "underpass"):
+        uncertainty_add += 10.0
+    elif s_class == "bridge_approach":
+        uncertainty_add += 4.0
+    elif s_class == "unclassified":
+        uncertainty_add += 5.0
+    if s_class != "bridge_deck" and hand_m < 2.0 and base_risk >= 25.0:
         uncertainty_add += 5.0
 
-    if is_elevated:
-        return round(min(28.0, base_risk * 0.85), 1)
-    return round(min(140.0, base_risk * evidence_mult + uncertainty_add), 1)
+    if s_class == "bridge_deck":
+        return round(min(40.0, base_risk * 1.05 + (4.0 if freshness in ("stale", "offline") else 0.0)), 1)
+    return round(min(150.0, base_risk * evidence_mult + uncertainty_add), 1)
+
+
+def _select_best_parallel_edge(
+    g: nx.DiGraph | nx.MultiDiGraph,
+    u: str,
+    v: str,
+    hydro_map: dict[Any, dict[str, Any]],
+    *,
+    prefer_low_hazard: bool,
+    allow_simulated: bool,
+) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    if not isinstance(g, nx.MultiDiGraph):
+        return 0, g[u][v], hydro_map[(u, v)]
+    best = None
+    best_score = float("inf")
+    for k, edata in g[u][v].items():
+        h = hydro_map[(u, v, k)]
+        score = (
+            compute_edge_hazard_cost(edata, h, allow_simulated=allow_simulated) * 1000.0 + float(edata.get("length_m", 300.0))
+            if prefer_low_hazard
+            else float(edata.get("length_m", 300.0))
+        )
+        if score < best_score:
+            best_score = score
+            best = (k, edata, h)
+    assert best is not None
+    return best
 
 
 def _path_to_geometry_and_stats(
-    g: nx.DiGraph,
+    g: nx.DiGraph | nx.MultiDiGraph,
     path: list[str],
-    hydro_map: dict[tuple[str, str], dict[str, Any]],
+    hydro_map: dict[Any, dict[str, Any]],
     vehicle_profile: dict[str, Any],
     strategy: str,
+    *,
+    prefer_low_hazard: bool,
+    allow_simulated: bool,
 ) -> dict[str, Any]:
     max_screen_risk = float(vehicle_profile["max_screening_risk"])
-    max_safe_cm = float(vehicle_profile["max_safe_cm"])
     base_speed_mps = (float(vehicle_profile["speed_kmh"]) * 1000.0) / 3600.0
 
     coords: list[list[float]] = []
@@ -82,10 +184,11 @@ def _path_to_geometry_and_stats(
     total_time_s = 0.0
     max_risk = 0.0
     weighted_risk_sum = 0.0
-    max_depth = 0.0
-    weighted_depth_sum = 0.0
+    max_exposure = 0.0
+    weighted_exposure_sum = 0.0
     high_hazard_count = 0
     uncertain_drainage_count = 0
+    stale_data_count = 0
     corroborated_count = 0
     warnings: list[dict[str, Any]] = []
     turn_hints: list[str] = []
@@ -93,9 +196,10 @@ def _path_to_geometry_and_stats(
 
     for i in range(len(path) - 1):
         u, v = path[i], path[i + 1]
-        edge = g[u][v]
-        hydro = hydro_map[(u, v)]
-        eff_hazard = compute_edge_hazard_cost(edge, hydro)
+        _k, edge, hydro = _select_best_parallel_edge(
+            g, u, v, hydro_map, prefer_low_hazard=prefer_low_hazard, allow_simulated=allow_simulated
+        )
+        eff_hazard = compute_edge_hazard_cost(edge, hydro, allow_simulated=allow_simulated)
 
         seg_coords = json.loads(edge.get("coords_json", "[]"))
         if not seg_coords:
@@ -109,21 +213,24 @@ def _path_to_geometry_and_stats(
             coords.extend(seg_coords)
 
         len_m = float(edge.get("length_m", 300.0))
-        risk_score = float(hydro.get("risk_score", 0.0))
-        depth_cm = float(hydro.get("depth_cm", 0.0))
+        risk_score = min(100.0, max(0.0, float(hydro.get("risk_score", 0.0))))
         severity = str(hydro.get("severity", "safe"))
         ev_status = str(hydro.get("evidence_status", "predicted_risk"))
+        freshness = str(hydro.get("data_freshness", "live"))
         road_name = str(edge.get("name", "Mumbai Road"))
+        s_class = str(hydro.get("structure_class", edge.get("structure_class", "unclassified")))
 
         total_dist_m += len_m
-        max_risk = max(max_risk, eff_hazard)
-        weighted_risk_sum += eff_hazard * len_m
-        max_depth = max(max_depth, depth_cm)
-        weighted_depth_sum += depth_cm * len_m
+        max_risk = max(max_risk, risk_score)
+        weighted_risk_sum += risk_score * len_m
+        max_exposure = max(max_exposure, eff_hazard)
+        weighted_exposure_sum += eff_hazard * len_m
 
-        if not bool(hydro.get("drainage_data_known", True)):
+        if not bool(hydro.get("drainage_capacity_known", False)):
             uncertain_drainage_count += 1
-        if ev_status in ("corroborated", "verified") or hydro.get("is_simulated_evidence"):
+        if freshness in ("stale", "offline", "invalid_timestamp"):
+            stale_data_count += 1
+        if ev_status in ("corroborated", "verified"):
             corroborated_count += 1
 
         if eff_hazard > max_screen_risk:
@@ -137,29 +244,33 @@ def _path_to_geometry_and_stats(
             speed_factor = 1.0
 
         hw = str(edge.get("highway", "primary"))
-        hw_mult = 1.35 if hw in ("motorway", "trunk") else (1.1 if hw == "primary" else 0.9)
+        hw_mult = 1.35 if hw in ("motorway", "trunk") else (1.1 if hw in ("primary", "primary_link", "trunk_link") else 0.9)
         eff_speed = max(1.2, base_speed_mps * hw_mult * speed_factor)
         total_time_s += len_m / eff_speed
 
         if road_name not in seen_roads:
             seen_roads.add(road_name)
-            tag = " [Elevated]" if int(edge.get("is_elevated", 0)) == 1 else f" (Risk {risk_score:.0f}/100)"
+            tag = (
+                " [Bridge Deck]"
+                if s_class == "bridge_deck"
+                else f" (Risk {risk_score:.0f}/100)"
+            )
             turn_hints.append(f"Via {road_name}{tag}")
 
         if eff_hazard > max_screen_risk or severity in ("deep", "critical"):
             mid_lat = (float(g.nodes[u]["y"]) + float(g.nodes[v]["y"])) / 2.0
             mid_lng = (float(g.nodes[u]["x"]) + float(g.nodes[v]["x"])) / 2.0
             msg = (
-                f"Exposure {eff_hazard:.0f} exceeds {vehicle_profile['label']} screening limit ({max_screen_risk:.0f})"
+                f"Exposure cost {eff_hazard:.0f} exceeds {vehicle_profile['label']} screening ceiling ({max_screen_risk:.0f})"
                 if eff_hazard > max_screen_risk
-                else f"Elevated hazard ({risk_score:.0f}/100) — cautious speed"
+                else f"Elevated risk ({risk_score:.0f}/100) — cautious speed"
             )
             warnings.append(
                 {
                     "segmentName": road_name,
                     "riskScore": round(risk_score, 1),
+                    "effectiveExposureCost": round(eff_hazard, 1),
                     "evidenceStatus": ev_status,
-                    "depthCm": round(depth_cm, 1),
                     "severity": severity,
                     "lat": round(mid_lat, 6),
                     "lng": round(mid_lng, 6),
@@ -168,7 +279,7 @@ def _path_to_geometry_and_stats(
             )
 
     avg_risk = round(weighted_risk_sum / max(1.0, total_dist_m), 1)
-    avg_depth = round(weighted_depth_sum / max(1.0, total_dist_m), 1)
+    avg_exposure = round(weighted_exposure_sum / max(1.0, total_dist_m), 1)
     return {
         "found": True,
         "strategy": strategy,
@@ -176,13 +287,13 @@ def _path_to_geometry_and_stats(
         "etaMinutes": max(2, int(round(total_time_s / 60.0))),
         "maxRiskScore": round(max_risk, 1),
         "avgRiskScore": avg_risk,
+        "maxExposureCost": round(max_exposure, 1),
+        "avgExposureCost": avg_exposure,
         "highHazardSegments": high_hazard_count,
         "uncertainDrainageSegments": uncertain_drainage_count,
+        "staleDataSegments": stale_data_count,
         "corroboratedSegments": corroborated_count,
         "meetsScreeningCriteria": high_hazard_count == 0,
-        "maxEncounteredDepthCm": round(max_depth, 1),
-        "avgDepthCm": avg_depth,
-        "impassableSegments": high_hazard_count,
         "geometry": {
             "type": "LineString",
             "coordinates": coords,
@@ -193,57 +304,110 @@ def _path_to_geometry_and_stats(
 
 
 def compute_vehicle_safe_and_standard_routes(
-    g: nx.DiGraph,
-    hydro_map: dict[tuple[str, str], dict[str, Any]],
+    g: nx.DiGraph | nx.MultiDiGraph,
+    hydro_map: dict[Any, dict[str, Any]],
     *,
     origin_lat: float,
     origin_lng: float,
     dest_lat: float,
     dest_lng: float,
     vehicle_type: str,
+    allow_simulated: bool = False,
 ) -> dict[str, Any]:
     vehicle_profile = VEHICLE_THRESHOLDS.get(vehicle_type, VEHICLE_THRESHOLDS["sedan"])
     max_screen_risk = float(vehicle_profile["max_screening_risk"])
     caution_risk = float(vehicle_profile["caution_risk"])
-    max_safe_cm = float(vehicle_profile["max_safe_cm"])
     base_speed_mps = (float(vehicle_profile["speed_kmh"]) * 1000.0) / 3600.0
 
     src, origin_snap_m = find_nearest_node_with_distance(g, origin_lat, origin_lng)
     dst, dest_snap_m = find_nearest_node_with_distance(g, dest_lat, dest_lng)
 
-    def heuristic(n1: str, n2: str) -> float:
-        d = haversine_m(float(g.nodes[n1]["y"]), float(g.nodes[n1]["x"]), float(g.nodes[n2]["y"]), float(g.nodes[n2]["x"]))
-        return d / (base_speed_mps * 1.4)
+    if origin_snap_m > MAX_COVERAGE_SNAP_METERS or dest_snap_m > MAX_COVERAGE_SNAP_METERS:
+        return {
+            "coverageSupported": False,
+            "unsupportedReason": (
+                f"Requested coordinate lies outside covered Mumbai road-graph range "
+                f"(origin snap {origin_snap_m:.0f}m, dest snap {dest_snap_m:.0f}m; max allowed {MAX_COVERAGE_SNAP_METERS:.0f}m)."
+            ),
+            "vehicleType": vehicle_type,
+            "vehicleScreeningMaxRisk": max_screen_risk,
+            "originSnapMeters": origin_snap_m,
+            "destSnapMeters": dest_snap_m,
+            "isSimulated": allow_simulated,
+            "screeningAssumptions": [
+                "Origin or destination falls outside mapped OSM road coverage; no route fabricated."
+            ],
+            "safeRoute": None,
+            "standardRoute": None,
+            "comparison": {
+                "detourExtraKm": 0.0,
+                "detourExtraMins": 0,
+                "avoidedHighHazardSegments": 0,
+                "riskScoreReduction": 0.0,
+                "exposureCostReduction": 0.0,
+            },
+        }
 
-    def standard_weight(u: str, v: str, edge: dict[str, Any]) -> float:
-        len_m = float(edge.get("length_m", 300.0))
+    def heuristic(n1: str, n2: str) -> float:
+        # Strictly admissible & consistent: geodesic_m / (base_speed_mps * MAX_EDGE_SPEED_MULT)
+        # where every edge weight >= geodesic_m / (base_speed_mps * 1.35) >= geodesic_m / (base_speed_mps * 1.40)
+        d = haversine_m(float(g.nodes[n1]["y"]), float(g.nodes[n1]["x"]), float(g.nodes[n2]["y"]), float(g.nodes[n2]["x"]))
+        return d / (base_speed_mps * MAX_EDGE_SPEED_MULT)
+
+    def _edge_standard_time(u: str, v: str, edge: dict[str, Any]) -> float:
+        geo_m = haversine_m(float(g.nodes[u]["y"]), float(g.nodes[u]["x"]), float(g.nodes[v]["y"]), float(g.nodes[v]["x"]))
+        len_m = max(geo_m, float(edge.get("length_m", 300.0)))
         hw = str(edge.get("highway", "primary"))
-        hw_mult = 1.35 if hw in ("motorway", "trunk") else (1.1 if hw == "primary" else 0.9)
+        hw_mult = 1.35 if hw in ("motorway", "trunk") else (1.1 if hw in ("primary", "primary_link", "trunk_link") else 0.9)
         return len_m / (base_speed_mps * hw_mult)
 
-    # 1. Standard shortest/fastest baseline route (ignores waterlogging & hazard)
-    std_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=standard_weight)
-    standard_route = _path_to_geometry_and_stats(g, std_path, hydro_map, vehicle_profile, "shortest_standard")
+    def standard_weight(u: str, v: str, attr: dict[str, Any]) -> float:
+        if isinstance(g, nx.MultiDiGraph):
+            return min(_edge_standard_time(u, v, ed) for ed in attr.values())
+        return _edge_standard_time(u, v, attr)
 
-    # 2. Lower estimated hazard-exposure route
-    lower_hazard_edges = [
-        (u, v) for u, v in g.edges() if compute_edge_hazard_cost(g[u][v], hydro_map[(u, v)]) <= max_screen_risk
-    ]
+    std_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=standard_weight)
+    standard_route = _path_to_geometry_and_stats(
+        g, std_path, hydro_map, vehicle_profile, "shortest_standard",
+        prefer_low_hazard=False, allow_simulated=allow_simulated,
+    )
+
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    if is_multi:
+        lower_hazard_edges = [
+            (u, v, k)
+            for u, v, k, ed in g.edges(keys=True, data=True)
+            if compute_edge_hazard_cost(ed, hydro_map[(u, v, k)], allow_simulated=allow_simulated) <= max_screen_risk
+        ]
+    else:
+        lower_hazard_edges = [
+            (u, v)
+            for u, v, ed in g.edges(data=True)
+            if compute_edge_hazard_cost(ed, hydro_map[(u, v)], allow_simulated=allow_simulated) <= max_screen_risk
+        ]
     passable_graph = g.edge_subgraph(lower_hazard_edges)
 
-    def hazard_weight(u: str, v: str, edge: dict[str, Any]) -> float:
-        base_t = standard_weight(u, v, edge)
-        eff_hazard = compute_edge_hazard_cost(edge, hydro_map[(u, v)])
+    def _edge_hazard_time(u: str, v: str, k: Any, ed: dict[str, Any]) -> float:
+        base_t = _edge_standard_time(u, v, ed)
+        h_key = (u, v, k) if is_multi else (u, v)
+        eff_hazard = compute_edge_hazard_cost(ed, hydro_map[h_key], allow_simulated=allow_simulated)
+        # Every multiplier >= 1.0 so edge_weight >= standard_weight >= heuristic(u, v) ALWAYS holds
         if eff_hazard > max_screen_risk:
             return base_t * 250.0 + (eff_hazard - max_screen_risk) * 1500.0
         if eff_hazard > caution_risk:
             ratio = eff_hazard / max(1.0, max_screen_risk)
             return base_t * (1.0 + 3.2 * (ratio ** 2))
-        if int(edge.get("is_elevated", 0)) == 1:
-            return base_t * 0.90
-        return base_t
+        s_class = str(ed.get("structure_class", "unclassified"))
+        if s_class == "bridge_deck":
+            return base_t  # Admissible base travel time; non-bridge surfaces receive slight >= 1.0 preference penalty
+        return base_t * 1.08
 
-    strategy = "lower_hazard_exposure"
+    def hazard_weight(u: str, v: str, attr: dict[str, Any]) -> float:
+        if is_multi:
+            return min(_edge_hazard_time(u, v, k, ed) for k, ed in attr.items())
+        return _edge_hazard_time(u, v, 0, attr)
+
+    strategy = "lower_risk_candidate_route"
     try:
         if src in passable_graph and dst in passable_graph:
             safe_path = nx.astar_path(passable_graph, src, dst, heuristic=heuristic, weight=hazard_weight)
@@ -253,7 +417,10 @@ def compute_vehicle_safe_and_standard_routes(
         strategy = "conservative_fallback"
         safe_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=hazard_weight)
 
-    safe_route = _path_to_geometry_and_stats(g, safe_path, hydro_map, vehicle_profile, strategy)
+    safe_route = _path_to_geometry_and_stats(
+        g, safe_path, hydro_map, vehicle_profile, strategy,
+        prefer_low_hazard=True, allow_simulated=allow_simulated,
+    )
 
     if safe_route["geometry"]["coordinates"]:
         safe_route["geometry"]["coordinates"].insert(0, [round(origin_lng, 6), round(origin_lat, 6)])
@@ -266,24 +433,25 @@ def compute_vehicle_safe_and_standard_routes(
     detour_mins = max(0, safe_route["etaMinutes"] - standard_route["etaMinutes"])
     avoided_hazard = max(0, standard_route["highHazardSegments"] - safe_route["highHazardSegments"])
     risk_reduction = round(max(0.0, standard_route["maxRiskScore"] - safe_route["maxRiskScore"]), 1)
-    depth_reduction = round(max(0.0, standard_route["maxEncounteredDepthCm"] - safe_route["maxEncounteredDepthCm"]), 1)
+    exposure_reduction = round(max(0.0, standard_route["maxExposureCost"] - safe_route["maxExposureCost"]), 1)
 
     assumptions = [
-        f"{vehicle_profile['label']} conservative screening ceiling: Hazard Exposure <= {max_screen_risk:.0f}/100 (~{max_safe_cm:.0f} cm proxy).",
-        "Missing local stormwater drain data adds an explicit +8.0 hazard uncertainty penalty (never treated as dry/safe).",
-        "Lower estimated hazard exposure only — NOT an absolute guarantee of road passability; local tertiary lanes are not in the primary OSM backbone.",
+        f"{vehicle_profile['label']} screening ceiling: Effective Exposure Cost <= {max_screen_risk:.0f} (distinct from 0-100 riskScore).",
+        "Missing local drainage capacity adds an explicit +8.0 exposure penalty (never treated as dry/safe).",
+        "Hazard-aware screening route only — NOT a guarantee of road passability; road evidence may be incomplete or stale.",
     ]
     if origin_snap_m > 350 or dest_snap_m > 350:
         assumptions.append(
-            f"Snapped to primary/trunk road graph (origin {origin_snap_m:.0f}m, destination {dest_snap_m:.0f}m)."
+            f"Snapped to mapped OSM road backbone (origin {origin_snap_m:.0f}m, destination {dest_snap_m:.0f}m in UTM 43N)."
         )
 
     return {
+        "coverageSupported": True,
         "vehicleType": vehicle_type,
         "vehicleScreeningMaxRisk": max_screen_risk,
-        "vehicleMaxSafeDepthCm": max_safe_cm,
         "originSnapMeters": origin_snap_m,
         "destSnapMeters": dest_snap_m,
+        "isSimulated": allow_simulated,
         "screeningAssumptions": assumptions,
         "safeRoute": safe_route,
         "standardRoute": standard_route,
@@ -291,7 +459,7 @@ def compute_vehicle_safe_and_standard_routes(
             "detourExtraKm": detour_km,
             "detourExtraMins": detour_mins,
             "avoidedHighHazardSegments": avoided_hazard,
-            "riskReductionScore": risk_reduction,
-            "depthReductionCm": depth_reduction,
+            "riskScoreReduction": risk_reduction,
+            "exposureCostReduction": exposure_reduction,
         },
     }

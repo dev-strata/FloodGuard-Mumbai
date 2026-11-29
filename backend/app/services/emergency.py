@@ -4,12 +4,12 @@ from typing import Any
 
 import networkx as nx
 
-from app.config import VEHICLE_THRESHOLDS
+from app.config import VEHICLE_THRESHOLDS, settings
 from app.services.hydrology import compute_segment_risk, haversine_m
 from app.services.routing import compute_edge_hazard_cost, find_nearest_node
 from app.services.verification import resolve_corridor_evidence
 
-# Documented Census of India 2011 / BMC 24-Ward Population Reference (approximate ward populations)
+# Documented Census of India 2011 / BMC 24-Ward Resident Population Reference (Historical Baseline Only)
 BMC_WARD_POPULATION_CENSUS_2011: dict[str, int] = {
     "A": 185014,
     "B": 127290,
@@ -39,26 +39,37 @@ BMC_WARD_POPULATION_CENSUS_2011: dict[str, int] = {
 
 
 def compute_medical_isolation(
-    g: nx.DiGraph,
-    hydro_map: dict[tuple[str, str], dict[str, Any]],
+    g: nx.DiGraph | nx.MultiDiGraph,
+    hydro_map: dict[Any, dict[str, Any]],
     hospitals: list[dict[str, Any]],
     hotspots: list[dict[str, Any]],
     telemetry: dict[str, Any],
     reports: list[dict[str, Any]],
     sensors: list[dict[str, Any]] | None = None,
+    *,
+    allow_simulated: bool = False,
 ) -> dict[str, Any]:
     """
-    Assess estimated hospital approach accessibility for ambulance screening using
-    v2.0 heuristic riskScore + evidence certainty + structural bridge/underpass context.
-    Candidate staging points are clearly labelled simulated suggestions (not live 108 dispatch).
+    Software-only hospital accessibility screening over the OSM arterial backbone
+    using v2.1-heuristic riskScore + exposure cost.
+    Does NOT prove physical ambulance passability and is NOT connected to 108 EMS dispatch.
     """
     ambulance_profile = VEHICLE_THRESHOLDS["ambulance"]
-    amb_max_risk = float(ambulance_profile["max_screening_risk"])
-    lower_hazard_edges = [
-        (u, v)
-        for u, v in g.edges()
-        if compute_edge_hazard_cost(g[u][v], hydro_map[(u, v)]) <= amb_max_risk
-    ]
+    amb_max_risk = float(settings.ambulance_max_screening_risk)
+    is_multi = isinstance(g, nx.MultiDiGraph)
+
+    if is_multi:
+        lower_hazard_edges = [
+            (u, v, k)
+            for u, v, k, ed in g.edges(keys=True, data=True)
+            if compute_edge_hazard_cost(ed, hydro_map[(u, v, k)], allow_simulated=allow_simulated) <= amb_max_risk
+        ]
+    else:
+        lower_hazard_edges = [
+            (u, v)
+            for u, v, ed in g.edges(data=True)
+            if compute_edge_hazard_cost(ed, hydro_map[(u, v)], allow_simulated=allow_simulated) <= amb_max_risk
+        ]
     passable_g = g.edge_subgraph(lower_hazard_edges)
 
     elevated_hubs = [nid for nid, data in g.nodes(data=True) if int(data.get("is_elevated", 0)) == 1]
@@ -76,13 +87,15 @@ def compute_medical_isolation(
 
         blocked_approaches = 0
         total_approaches = 0
-        for u, v in g.edges():
+        edge_iter = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
+        for u, v, k, ed in edge_iter:
             u_n, v_n = g.nodes[u], g.nodes[v]
             mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
             mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
             if u == h_node or v == h_node or haversine_m(h_lat, h_lng, mid_lat, mid_lng) <= 1300:
                 total_approaches += 1
-                if compute_edge_hazard_cost(g[u][v], hydro_map[(u, v)]) > amb_max_risk:
+                h_key = (u, v, k) if is_multi else (u, v)
+                if compute_edge_hazard_cost(ed, hydro_map[h_key], allow_simulated=allow_simulated) > amb_max_risk:
                     blocked_approaches += 1
 
         best_eta_mins: int | None = None
@@ -105,14 +118,13 @@ def compute_medical_isolation(
                         continue
 
         staging_lat, staging_lng = h_lat, h_lng
-        if blocked_approaches > 0:
-            best_stage_dist = float("inf")
-            for hn in elevated_hubs:
-                d = haversine_m(h_lat, h_lng, float(g.nodes[hn]["y"]), float(g.nodes[hn]["x"]))
-                if d < best_stage_dist:
-                    best_stage_dist = d
-                    staging_lat = float(g.nodes[hn]["y"])
-                    staging_lng = float(g.nodes[hn]["x"])
+        if blocked_approaches > 0 and elevated_hubs:
+            best_pin = min(
+                elevated_hubs,
+                key=lambda hn: haversine_m(h_lat, h_lng, float(g.nodes[hn]["y"]), float(g.nodes[hn]["x"])),
+            )
+            staging_lat = float(g.nodes[best_pin]["y"])
+            staging_lng = float(g.nodes[best_pin]["x"])
 
         if best_eta_mins is None or (total_approaches > 0 and blocked_approaches >= max(2, total_approaches - 1)):
             iso_sev = "isolated"
@@ -156,22 +168,24 @@ def compute_medical_isolation(
         hydro = compute_segment_risk(
             elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=0.45,
-            hand_m=float(spot.get("hand_m", 1.2)),
+            hand_proxy_m=float(spot.get("hand_proxy_m", spot.get("hand_m", 1.2))),
             dist_to_drainage_m=float(spot.get("dist_to_drainage_m", 800.0)),
-            impervious_pct=float(spot.get("impervious_pct", 86.0)),
+            imperviousness_proxy_pct=float(spot.get("imperviousness_proxy_pct", spot.get("impervious_pct", 86.0))),
             is_coastal_ward=bool(spot.get("is_coastal_ward", True)),
-            drainage_data_known=bool(spot.get("drainage_data_known", True)),
+            drainage_capacity_known=False,
+            near_mapped_pumping_station=True,
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
-            is_elevated=False,
+            structure_class="underpass" if "subway" in spot["name"].lower() else "surface",
             rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", telemetry["rainfallMmHr"] * 2.0)),
-            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", telemetry["rainfallMmHr"] * 4.0)),
-            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", telemetry["rainfallMmHr"] * 1.5)),
+            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
+            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
+            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
             tide_height_m=float(telemetry["tideHeightM"]),
             drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
             data_freshness=str(prov.get("status", "live")),
             is_weather_fallback=bool(prov.get("isFallback", False)),
-            citizen_report_depth_cm=ev["observed_depth_cm"],
+            citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
+            citizen_report_evidence_status=ev["evidence_status"],
         )
 
         risk_score = float(hydro["risk_score"])
@@ -195,7 +209,7 @@ def compute_medical_isolation(
             ward = str(spot["ward"])
             ward_pop = BMC_WARD_POPULATION_CENSUS_2011.get(ward, 400000)
             catchment_share = 0.08 if status == "isolated" else 0.045
-            pop_est = int(round(ward_pop * catchment_share))
+            pop_est = int(round(ward_pop * catchment_share / 1000.0) * 1000)
 
             isolation_zones.append(
                 {
@@ -212,7 +226,7 @@ def compute_medical_isolation(
                     "reason": (
                         f"Risk {risk_score:.0f}/100 ({ev['evidence_status']}) exceeds ALS screening threshold ({amb_max_risk:.0f})"
                         if status == "isolated"
-                        else f"Elevated hazard ({risk_score:.0f}/100) indicates likely detour delay"
+                        else f"Elevated risk ({risk_score:.0f}/100) indicates likely arterial detour delay"
                     ),
                 }
             )
@@ -232,7 +246,7 @@ def compute_medical_isolation(
                     "lng": round(float(g.nodes[best_pin_node]["x"]), 6),
                     "targetWard": ward,
                     "targetHotspot": spot["name"],
-                    "reason": f"Candidate Staging Location (Simulated): elevated node ({g.nodes[best_pin_node]['label']}) outside {spot['name']} basin.",
+                    "reason": f"Candidate Staging Location (Simulated): elevated node ({g.nodes[best_pin_node]['label']}) near {spot['name']}.",
                     "coverageRadiusKm": 2.4,
                 }
             )
@@ -241,9 +255,16 @@ def compute_medical_isolation(
 
     return {
         "telemetry": telemetry,
-        "populationSource": "Census of India 2011 (Brihanmumbai Municipal Corporation 24-Ward Reference)",
-        "populationMethodology": "Estimated localized catchment exposure (4.5%–8.0% of ward Census 2011 population within 480–680m basin radius); analytical proxy only.",
-        "disclaimer": "Software-only accessibility estimate — not connected to live 108 EMS dispatch.",
+        "screeningThresholdRisk": amb_max_risk,
+        "populationSource": "Census of India 2011 (Brihanmumbai Municipal Corporation 24-Ward Historical Baseline)",
+        "populationMethodology": (
+            "Coarse analytical proxy (4.5%–8.0% of historical Census 2011 resident ward population rounded to nearest 1,000); "
+            "does NOT reflect post-2011 population growth, daytime commuter inflow, building occupancy, or dynamic displacement."
+        ),
+        "disclaimer": (
+            f"Software-only hospital approach screening (arterial OSM graph only, risk threshold {amb_max_risk:.0f}/100, "
+            "unmapped local drainage capacity) — NOT connected to 108 EMS dispatch and NOT proof of ambulance passability."
+        ),
         "summary": {
             "totalHospitals": len(hospital_results),
             "accessibleHospitals": accessible_count,
@@ -280,37 +301,37 @@ def compute_civic_playbook(
         hydro = compute_segment_risk(
             elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=0.45,
-            hand_m=float(spot.get("hand_m", 1.2)),
+            hand_proxy_m=float(spot.get("hand_proxy_m", spot.get("hand_m", 1.2))),
             dist_to_drainage_m=float(spot.get("dist_to_drainage_m", 800.0)),
-            impervious_pct=float(spot.get("impervious_pct", 86.0)),
+            imperviousness_proxy_pct=float(spot.get("imperviousness_proxy_pct", spot.get("impervious_pct", 86.0))),
             is_coastal_ward=bool(spot.get("is_coastal_ward", True)),
-            drainage_data_known=bool(spot.get("drainage_data_known", True)),
+            drainage_capacity_known=False,
+            near_mapped_pumping_station=True,
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
-            is_elevated=False,
+            structure_class="underpass" if "subway" in spot["name"].lower() else "surface",
             rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", telemetry["rainfallMmHr"] * 2.0)),
-            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", telemetry["rainfallMmHr"] * 4.0)),
-            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", telemetry["rainfallMmHr"] * 1.5)),
+            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
+            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
+            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
             tide_height_m=tide,
             drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
             data_freshness=freshness,
             is_weather_fallback=bool(prov.get("isFallback", False)),
-            citizen_report_depth_cm=ev["observed_depth_cm"],
+            citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
+            citizen_report_evidence_status=ev["evidence_status"],
         )
         risk_score = float(hydro["risk_score"])
-        recovery = int(hydro["drainage_recovery_mins"])
         ward = str(spot["ward"])
         ev_label = (
-            f"{ev['evidence_status']} ({ev['active_reports_count']} reports)"
-            + (" + Simulated Sensor" if ev["is_simulated_evidence"] else "")
+            f"{ev['evidence_status']} ({ev['active_reports_count']} real report(s))"
+            + (" + SIMULATED_SCENARIO_CORRELATION" if ev["is_simulated_correlation"] else "")
         )
 
         w_entry = ward_stats.setdefault(
             ward,
-            {"ward": ward, "scores": [], "activeHotspots": 0, "recoveries": []},
+            {"ward": ward, "scores": [], "activeHotspots": 0},
         )
         w_entry["scores"].append(risk_score)
-        w_entry["recoveries"].append(recovery)
         if risk_score >= 45.0:
             w_entry["activeHotspots"] += 1
 
@@ -321,17 +342,22 @@ def compute_civic_playbook(
                     "id": f"act-{spot['id']}",
                     "priority": "P0",
                     "ward": ward,
-                    "title": f"RECOMMENDED (SIMULATED): {'Subway Closure & ' if is_subway else ''}Max Dewatering Suggestion",
+                    "title": (
+                        "RECOMMENDED (SIMULATED): Traffic Barricade & Subway Approach Screening"
+                        if is_subway
+                        else "RECOMMENDED (SIMULATED): Sump Pump & Diversion Screening"
+                    ),
                     "targetLocation": spot["name"],
                     "lat": s_lat,
                     "lng": s_lng,
-                    "triggerMetric": f"Risk {risk_score:.0f}/100 • {hydro['confidence']} conf.",
-                    "triggerRule": f"Rule: riskScore >= 70 on low-HAND ({hydro['hand_m']:.1f}m) basin",
-                    "supportingEvidence": f"Evidence: {ev_label} • Freshness: {freshness.upper()}",
+                    "triggerMetric": f"Risk {risk_score:.0f}/100",
+                    "triggerRule": "Rule R1: Heuristic riskScore >= 70 on chronic low-HAND subway/basin corridor",
+                    "supportingEvidence": (
+                        f"HAND proxy {hydro['hand_proxy_m']}m • Freshness: {freshness.upper()} • Evidence: {ev_label}"
+                    ),
                     "isRecommendedSimulated": True,
-                    "actionType": "subway_closure" if is_subway else ("floodgate_ops" if tidal_lock else "dewatering_pump"),
-                    "etaToCriticalMins": 0,
-                    "recommendedUnits": f"Suggested: 4x Dewatering Units ({spot.get('pumping_station', 'Local Sump')}) + Diversion Check",
+                    "actionType": "subway_closure" if is_subway else "dewatering_pump",
+                    "recommendedUnits": spot["recommended_action"],
                 }
             )
         elif risk_score >= 45.0:
@@ -340,36 +366,16 @@ def compute_civic_playbook(
                     "id": f"act-{spot['id']}",
                     "priority": "P1",
                     "ward": ward,
-                    "title": "RECOMMENDED (SIMULATED): Mobile Pump Staging & Light-Vehicle Advisory",
+                    "title": "RECOMMENDED (SIMULATED): Mobile Pump Standby Staging",
                     "targetLocation": spot["name"],
                     "lat": s_lat,
                     "lng": s_lng,
-                    "triggerMetric": f"Risk {risk_score:.0f}/100 • HAND {hydro['hand_m']:.1f}m",
-                    "triggerRule": "Rule: 45 <= riskScore < 70 with high urban imperviousness",
-                    "supportingEvidence": f"Evidence: {ev_label} • Freshness: {freshness.upper()}",
-                    "isRecommendedSimulated": True,
-                    "actionType": "traffic_diversion",
-                    "etaToCriticalMins": max(12, int(round((80.0 - risk_score) * 0.9))),
-                    "recommendedUnits": "Suggested: 2x Mobile Dewatering Units + ROB Advisory Signage",
-                }
-            )
-        elif risk_score >= 25.0:
-            actions.append(
-                {
-                    "id": f"act-{spot['id']}",
-                    "priority": "P2",
-                    "ward": ward,
-                    "title": "RECOMMENDED (SIMULATED): Stormwater Grating Inspection",
-                    "targetLocation": spot["name"],
-                    "lat": s_lat,
-                    "lng": s_lng,
-                    "triggerMetric": f"Risk {risk_score:.0f}/100 (Moderate)",
-                    "triggerRule": "Rule: 25 <= riskScore < 45 preventive inspection threshold",
-                    "supportingEvidence": f"Evidence: {ev_label} • Freshness: {freshness.upper()}",
+                    "triggerMetric": f"Risk {risk_score:.0f}/100",
+                    "triggerRule": "Rule R2: Moderate-to-high riskScore 45–69 with coastal/drainage sensitivity",
+                    "supportingEvidence": f"Model {hydro['model_version']} • Freshness: {freshness.upper()} • Evidence: {ev_label}",
                     "isRecommendedSimulated": True,
                     "actionType": "dewatering_pump",
-                    "etaToCriticalMins": max(25, int(round((80.0 - risk_score) * 1.1))),
-                    "recommendedUnits": f"Suggested: Ward {ward} Inspection Crew",
+                    "recommendedUnits": spot["pumping_station"],
                 }
             )
 
@@ -377,53 +383,48 @@ def compute_civic_playbook(
         actions.insert(
             0,
             {
-                "id": "act-tidal-lock-master",
+                "id": "act-tidal-outfalls",
                 "priority": "P0",
-                "ward": "Coastal / Mithi",
-                "title": "RECOMMENDED (SIMULATED): Coastal Outfall Tidal-Context Alert",
-                "targetLocation": "Haji Ali, Cleveland Bunder, Gazdhar Bandh & Mithi Outfalls",
-                "lat": 18.9827,
-                "lng": 72.8124,
-                "triggerMetric": f"Tide Context {tide:.2f}m >= 4.20m",
-                "triggerRule": "Rule: Contextual marine tide >= 4.20m threshold on coastal basins",
-                "supportingEvidence": f"Source: {telemetry.get('source')} • Contextual modifier only (not live gauge)",
+                "ward": "Coastal",
+                "title": "RECOMMENDED (SIMULATED): Coastal Sluice & Outfall Watch",
+                "targetLocation": "Haji Ali, Worli, Love Grove & Cleveland Bunder Outfalls",
+                "lat": 18.9935,
+                "lng": 72.8110,
+                "triggerMetric": f"Tide Est. {tide:.2f}m",
+                "triggerRule": f"Rule R0: Modelled sea-level estimate >= {settings.tidal_lock_threshold_m:.1f}m context threshold",
+                "supportingEvidence": f"Coastal sea-level model {tide:.2f}m ({telemetry.get('tideTrend', 'peak')}) • Freshness: {freshness.upper()}",
                 "isRecommendedSimulated": True,
                 "actionType": "floodgate_ops",
-                "etaToCriticalMins": 0,
-                "recommendedUnits": "Suggested: Review coastal pumping station readiness (simulated alert)",
+                "recommendedUnits": "Suggested review of gravity sluice gates & outfall pump readiness",
             },
         )
 
     ward_readiness = []
-    for ward, ws in sorted(ward_stats.items()):
-        max_r = max(ws["scores"]) if ws["scores"] else 0.0
-        avg_rec = int(round(sum(ws["recoveries"]) / max(1, len(ws["recoveries"]))))
-        pump_util = min(100, int(round(25 + max_r * 0.7 + (15 if tidal_lock else 0))))
+    for w, item in ward_stats.items():
+        avg_sc = sum(item["scores"]) / max(1, len(item["scores"]))
         ward_readiness.append(
             {
-                "ward": ward,
-                "riskScore": round(max_r, 1),
-                "activeHotspots": ws["activeHotspots"],
-                "pumpUtilizationPct": pump_util,
-                "avgRecoveryMins": avg_rec,
+                "ward": w,
+                "riskScore": round(avg_sc, 1),
+                "activeHotspots": item["activeHotspots"],
+                "pumpUtilizationPct": min(98, int(round(30 + avg_sc * 0.72))),
             }
         )
+    ward_readiness.sort(key=lambda x: x["riskScore"], reverse=True)
 
-    ward_readiness.sort(key=lambda w: w["riskScore"], reverse=True)
-    priority_order = {"P0": 0, "P1": 1, "P2": 2}
-    actions.sort(key=lambda a: priority_order.get(a["priority"], 3))
-
+    alert_level = "NORMAL"
     if tidal_lock or any(a["priority"] == "P0" for a in actions):
         alert_level = "RED_ALERT_TIDAL_LOCK" if tidal_lock else "ORANGE_ALERT"
     elif actions:
         alert_level = "ORANGE_ALERT"
-    else:
-        alert_level = "NORMAL"
 
     return {
         "telemetry": telemetry,
         "alertLevel": alert_level,
-        "disclaimer": "All directives are RECOMMENDED (SIMULATED) decision-support suggestions — not official BMC orders.",
-        "actions": actions[:14],
+        "disclaimer": (
+            "All playbook items are RECOMMENDED (SIMULATED) decision-support screening triggers — "
+            "NOT official BMC operational orders or authorized municipal deployments."
+        ),
+        "actions": actions[:12],
         "wardReadiness": ward_readiness,
     }

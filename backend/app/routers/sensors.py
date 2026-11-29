@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
 from app.services.security import require_operator
 from app.services.sensors import sensor_store
+from app.services.storage_utils import DatabasePersistenceError
 from app.services.supabase_db import report_store
-from app.services.verification import evaluate_corroboration_for_reports
+from app.services.verification import evaluate_simulated_sensor_correlations
 
 router = APIRouter(prefix="/api", tags=["sensors"])
 
@@ -25,42 +26,43 @@ class IngestSimulatedSensorBody(BaseModel):
 
 
 @router.get("/sensors")
-async def list_simulated_sensors():
+async def list_simulated_sensors(request: Request):
     sensors = sensor_store.list_active_sensors()
+    reports = report_store.list_active_reports(include_operator_details=False)
+    g = getattr(request.app.state, "road_graph", None)
+    correlations = evaluate_simulated_sensor_correlations(reports, sensors, g=g)
     return {
         "isSimulatedOnly": True,
         "count": len(sensors),
         "sensors": sensors,
+        "simulatedCorrelations": correlations,
     }
 
 
 @router.post("/sensors/ingest", dependencies=[Depends(require_operator)])
 async def ingest_simulated_sensor(request: Request, body: IngestSimulatedSensorBody):
-    reading = sensor_store.ingest_reading(body.model_dump())
+    try:
+        reading = sensor_store.ingest_reading(body.model_dump(), actor="civic_operator")
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
-    # Trigger corroboration check on existing 'reported' citizen submissions
+    # Simulated sensors NEVER mutate real citizen report evidenceStatus; compute ephemeral correlations only
     g = getattr(request.app.state, "road_graph", None)
-    reports = report_store.list_active_reports()
+    reports = report_store.list_active_reports(include_operator_details=False)
     sensors = sensor_store.list_active_sensors()
-    upgrades = evaluate_corroboration_for_reports(reports, sensors, g=g)
-    corroborated_ids: list[str] = []
-    for rep_id, reason in upgrades:
-        updated = report_store.transition_status(
-            rep_id,
-            "corroborated",
-            actor="verification_engine",
-            corroboration_reason=reason,
-        )
-        if updated:
-            corroborated_ids.append(rep_id)
+    correlations = evaluate_simulated_sensor_correlations(reports, sensors, g=g)
 
     return {
         "sensor": reading,
-        "corroboratedReportIds": corroborated_ids,
+        "simulatedCorrelations": correlations,
+        "corroboratedReportIds": [],  # Real citizen reports are never upgraded by simulated sensors
     }
 
 
 @router.delete("/sensors", dependencies=[Depends(require_operator)])
 async def clear_simulated_sensors():
-    cleared = sensor_store.clear()
+    try:
+        cleared = sensor_store.clear(actor="civic_operator")
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     return {"cleared": cleared}

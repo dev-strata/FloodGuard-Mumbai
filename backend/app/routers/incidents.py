@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import settings
 from app.services.incidents import InvalidTransitionError, incident_store
 from app.services.security import require_operator
+from app.services.storage_utils import DatabasePersistenceError
 
 router = APIRouter(prefix="/api", tags=["incidents"])
 
@@ -23,7 +24,7 @@ class CreateIncidentBody(BaseModel):
     severity: Literal["low", "moderate", "high", "severe"] = "high"
     triggerReason: str = Field(default="Operator/Corroborated alert", max_length=300)
     evidenceClassification: Literal["predicted_risk", "reported", "corroborated", "verified"] = "predicted_risk"
-    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline"] = "live"
+    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline", "invalid_timestamp"] = "live"
     linkedReportIds: list[str] = Field(default_factory=list)
     linkedSensorIds: list[str] = Field(default_factory=list)
     assignedTask: str = Field(default="", max_length=200)
@@ -42,14 +43,24 @@ class TransitionIncidentBody(BaseModel):
     observedFloodOutcome: bool | None = None
 
 
-@router.get("/incidents")
+@router.get("/incidents", dependencies=[Depends(require_operator)])
 async def list_incidents(status_filter: str | None = Query(default=None, alias="status")):
+    """Operator-only full incident queue including notes, team assignments, and audit timeline."""
     return {"incidents": incident_store.list_incidents(status_filter=status_filter)}
+
+
+@router.get("/incidents/public")
+async def list_public_incidents():
+    """Sanitised public/dispatch screening view omitting operatorNotes, statusHistory, team assignments, and linkedReportIds."""
+    return {"incidents": incident_store.list_public_incidents()}
 
 
 @router.post("/incidents", dependencies=[Depends(require_operator)])
 async def create_incident(body: CreateIncidentBody):
-    inc = incident_store.create_incident(body.model_dump(), actor="civic_operator")
+    try:
+        inc = incident_store.create_incident(body.model_dump(), actor="civic_operator")
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     return {"incident": inc}
 
 
@@ -67,6 +78,8 @@ async def transition_incident(incident_id: str, body: TransitionIncidentBody):
         )
     except InvalidTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
     if not updated:
         raise HTTPException(status_code=404, detail="Incident not found")

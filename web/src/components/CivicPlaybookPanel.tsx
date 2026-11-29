@@ -204,7 +204,7 @@ export default function CivicPlaybookPanel({
                 </span>
               </div>
               <div className="text-[10px] opacity-65 font-mono mt-0.5">
-                Pumps {w.pumpUtilizationPct}% • {w.avgRecoveryMins}m
+                Pumps {w.pumpUtilizationPct}% • {w.activeHotspots} basin(s)
               </div>
             </div>
           ))}

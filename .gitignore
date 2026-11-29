@@ -1,4 +1,4 @@
-﻿# Environment & API keys (NEVER commit these)
+# Environment & API keys (NEVER commit these)
 .env
 .env.local
 .env.*.local
@@ -31,4 +31,5 @@ Thumbs.db
 *.sqlite
 *.db
 *.log
+*.backup.graphml
 google-services.json

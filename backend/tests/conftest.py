@@ -10,18 +10,24 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.incidents import incident_store  # noqa: E402
 from app.services.memory import HISTORICAL_REFERENCE_EVENTS, memory_store  # noqa: E402
 from app.services.security import report_rate_limiter  # noqa: E402
 from app.services.sensors import sensor_store  # noqa: E402
+from app.services.storage_utils import persistence_health  # noqa: E402
 from app.services.supabase_db import report_store  # noqa: E402
 from app.services.weather_tide import reset_weather_cache  # noqa: E402
 
 
 @pytest.fixture()
 def isolated_client(tmp_path: Path):
-    """Provide a TestClient with isolated local stores, reset rate-limiter, and clean weather cache."""
+    """Provide a TestClient with isolated local stores, deterministic dev/test auth config, and clean caches."""
+    orig_app_env = settings.app_env
+    orig_passcode = settings.operator_passcode
+    orig_session_secret = settings.operator_session_secret
+
     orig_client = report_store._client
     orig_path = report_store._local_path
     orig_mem = list(report_store._memory_reports)
@@ -39,6 +45,12 @@ def isolated_client(tmp_path: Path):
     orig_m_snaps = list(memory_store._snapshots)
     orig_m_arch = list(memory_store._archive)
     orig_m_out = list(memory_store._outcomes)
+
+    settings.app_env = "development"
+    if not settings.operator_passcode:
+        settings.operator_passcode = "test-ops-secret-value"
+    if not settings.operator_session_secret:
+        settings.operator_session_secret = "test-session-signing-key"
 
     report_store._client = None
     report_store._local_path = tmp_path / "test_reports.json"
@@ -60,10 +72,15 @@ def isolated_client(tmp_path: Path):
     memory_store._outcomes = []
 
     report_rate_limiter.reset()
+    persistence_health.reset()
     reset_weather_cache()
 
     with TestClient(app) as client:
         yield client
+
+    settings.app_env = orig_app_env
+    settings.operator_passcode = orig_passcode
+    settings.operator_session_secret = orig_session_secret
 
     report_store._client = orig_client
     report_store._local_path = orig_path
@@ -84,4 +101,5 @@ def isolated_client(tmp_path: Path):
     memory_store._outcomes = orig_m_out
 
     report_rate_limiter.reset()
+    persistence_health.reset()
     reset_weather_cache()

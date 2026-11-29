@@ -2,11 +2,11 @@
 
 import React from 'react';
 import { Clock, MapPin } from 'lucide-react';
-import type { FloodIncident } from '@shared/types';
+import type { PublicIncidentSummary } from '@shared/types';
 
 interface DispatchTimelinePanelProps {
   theme: 'dark' | 'light';
-  incidents: FloodIncident[];
+  incidents: PublicIncidentSummary[];
   onFocusPoint: (lat: number, lng: number) => void;
 }
 
@@ -29,16 +29,16 @@ export default function DispatchTimelinePanel({
         <div className="flex items-center gap-1.5">
           <Clock className="w-4 h-4 text-sky-400" />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Active Incident Timeline ({incidents.length})
+            Active Screening Incidents ({incidents.length})
           </span>
         </div>
-        <span className="font-mono text-[9px] opacity-65">READ-ONLY</span>
+        <span className="font-mono text-[9px] opacity-65">PUBLIC SANITISED</span>
       </div>
 
       <div className="max-h-48 overflow-y-auto glass-scroll space-y-2 pr-1">
         {incidents.length === 0 ? (
           <div className="text-xs opacity-65 py-3 text-center">
-            No active dispatch incident tickets logged yet.
+            No active public screening incidents logged.
           </div>
         ) : (
           incidents.slice(0, 6).map((inc) => (
@@ -62,15 +62,8 @@ export default function DispatchTimelinePanel({
                 </span>
               </div>
               <div className="text-[10px] opacity-75 mt-0.5">
-                Ward {inc.ward} • {inc.evidenceClassification} • {inc.triggerReason}
+                Ward {inc.ward} • {inc.evidenceClassification} • {inc.dataFreshness}
               </div>
-              {inc.statusHistory.length > 0 && (
-                <div className="text-[9px] font-mono opacity-60 mt-1">
-                  Latest:{' '}
-                  {inc.statusHistory[inc.statusHistory.length - 1].notes ||
-                    inc.statusHistory[inc.statusHistory.length - 1].status}
-                </div>
-              )}
             </button>
           ))
         )}

@@ -1,7 +1,10 @@
-# FloodGuard Mumbai (PS-03)
-**Predictive Urban Waterlogging, Vehicle-Clearance Routing & Emergency Dispatch Platform**
+# FloodGuard Mumbai
+**Software-Only Urban Waterlogging Intelligence, Evidence Verification, Safe Routing & Emergency Decision-Support Platform**
 
-Built for Greater Mumbai using **100% free, zero-billing-wall APIs** (Open-Meteo Weather & Marine, OpenStreetMap/OSMnx, OpenFreeMap/Carto MapLibre vector tiles, and Supabase PostGIS + Realtime) with zero login/auth friction.
+Built around the five-stage operational lifecycle: **PREDICT → OBSERVE → VERIFY → RESPOND → LEARN**.
+
+> [!IMPORTANT]
+> FloodGuard Mumbai provides transparent heuristic hydrological risk screening (`v2.1-heuristic`) and research-grade decision support. It is **not** a calibrated 2D hydrodynamic depth/velocity solver, and does not claim verified drainage pipe capacity across unmapped BMC stormwater corridors (`drainage_capacity_known = false`).
 
 ---
 
@@ -11,59 +14,85 @@ Built for Greater Mumbai using **100% free, zero-billing-wall APIs** (Open-Meteo
 floodguard-mumbai/
 ├── README.md
 ├── .env.example
-├── shared/                     # Shared TypeScript contracts & Mumbai constants
-├── scripts/                    # Offline geospatial pre-processor (OSMnx + TWI + DEM)
-├── backend/                    # Python + FastAPI hydrology, routing & emergency engine
-├── web/                        # Next.js 15 + Tailwind + MapLibre GL JS Command Centre
-└── mobile/                     # React Native (Expo + TypeScript) Citizen & Responder App
+├── docs/
+│   └── ARCHITECTURE_AND_VALIDATION.md   # Deep architecture, CRS, model & validation guide
+├── shared/                              # Shared TypeScript domain contracts & Mumbai constants
+├── scripts/                             # Offline geospatial graph & DEM enrichment (EPSG:32643)
+├── backend/
+│   ├── migrations/                      # Idempotent PostgreSQL / Supabase RLS & RPC migrations
+│   ├── app/                             # FastAPI routers, v2.1 risk engine, verification, A* routing
+│   └── tests/                           # Unit, resilience, security, routing & live DB RLS suites
+├── web/                                 # Next.js Command Centre (/citizen, /dispatch, /admin)
+└── mobile/                              # React Native (Expo) App + Offline Queue Test Suite
 ```
 
-## Key Capabilities
-- **Tidal-Lock Hydrology Engine (`backend/app/services/hydrology.py`)**: Combines live Open-Meteo rainfall intensity (`mm/hr`), Arabian Sea tide levels (`>= 4.2m` tidal-lock outfall back-pressure), Topographic Wetness Index (`TWI`), and drainage efficiency (`%`) to predict per-segment depth (`cm`) and Drainage Recovery ETA.
-- **Vehicle-Clearance Safe Router (`backend/app/services/routing.py`)**: NetworkX A* router parameterized by vehicle wading clearance (`Pedestrian 15cm`, `2-Wheeler 15cm`, `Sedan 20cm`, `SUV 38cm`, `Ambulance 35cm`, `Heavy Rescue 65cm`) with side-by-side comparison against standard shortest GPS routing.
-- **Medical Isolation & 108 Standby Engine (`backend/app/services/emergency.py`)**: Dynamically flags restricted/isolated hospitals, estimates citizens in delayed ambulance zones, places 108 ambulance pre-staging pins on dry elevated decks, and generates a P0/P1/P2 BMC Civic Action Playbook.
-- **Resilience & Offline Failsafe**: 15-minute TTL cache on Open-Meteo responses, deterministic Mumbai heavy-monsoon snapshot (`backend/data/monsoon_fallback_snapshot.json`), and a 1-click **Offline Demo Mode** toggle on Web & Mobile.
-- **Live Crowdsourced Ground Truth**: Citizens submit 1-tap GPS + camera waterlogging reports that immediately override adjacent road segments and recalculate detours.
+---
+
+## Key Capabilities & Scientific Honesty
+
+- **Versioned Heuristic Risk Engine (`v2.1-heuristic`, `backend/app/services/hydrology.py`)**:
+  - Combines Open-Meteo gridded Numerical Weather Prediction (NWP) rainfall + coastal sea-level proxy with offline-enriched DEM elevation, slope, HAND proxy (`hand_proxy_m`), built-up imperviousness proxy, and road structure class (`bridge_deck`, `bridge_approach`, `tunnel`, `underpass`, `surface`).
+  - Terrain susceptibility is strictly bounded (`<= 28` pts); a strictly monotonic rainfall gate ensures dry conditions (`0.0 mm/hr`) produce minimal risk (`<= 8`), decoupling `riskScore` (`0–100`) cleanly from `dataQualityLevel` (`low` / `medium` / `high`).
+  - Uncalibrated model-predicted depth (`cm`) and drainage recovery minutes have been removed.
+- **Five-State Evidence Verification & Simulated Sensors (`backend/app/services/verification.py`)**:
+  - Citizen reports are strictly PII-free, have EXIF/PNG metadata stripped on upload, strip client reporter identity from public APIs, and always start as `reported`.
+  - Multi-report matching only triggers across distinct report IDs and distinct `clientReportId`s.
+  - Software-only simulated IoT gauges (`isSimulated = true`) produce ephemeral `SIMULATED_SCENARIO_CORRELATION` map overlays and **never** mutate citizen evidence states.
+- **Mathematically Admissible & Consistent A\* Routing (`backend/app/services/routing.py`)**:
+  - Compares shortest travel-time routes vs. hazard-aware detours using road clearances, structure classes, and non-negative monotonic hazard edge penalties (`MAX_EDGE_SPEED_MULT = 1.40 >= 1.35`).
+  - Live routes exclude simulated sensor correlations (`allow_simulated = false`) and reject out-of-coverage snaps beyond `2500 m`.
+- **Fail-Closed Operator Authentication & Hardened Persistence (`backend/app/services/security.py`, `supabase_db.py`)**:
+  - Operator sessions use `HttpOnly` + `SameSite=Lax` HMAC-SHA256 cookies (`fg_operator_session`) with CSRF origin checks and fail-closed `APP_ENV=production` startup/auth guards when `OPERATOR_PASSCODE` or `OPERATOR_SESSION_SECRET` is missing.
+  - Persistent Postgres storage via Supabase (`SERVICE_ROLE_KEY` server-side only), sanitised read-only public views (`public_flood_reports_view`, `public_incidents_view`, `public_simulated_sensors_view`), atomic report-transition RPC (`transition_flood_report_atomic`), HTTP `503` on critical operator write failures, and atomic JSON local fallback.
 
 ---
 
 ## Quick Start
 
-### 1. Pre-process Geospatial Artifacts (already pre-generated in `backend/data/`)
-```bash
-python scripts/build_mumbai_graph.py          # Uses Copernicus DEM + Mumbai arterial backbone
-# Optional full live OSMnx extraction:
-# pip install -r scripts/requirements.txt && python scripts/build_mumbai_graph.py --live-osm
-```
+### 1. Environment Setup
+Copy `.env.example` to `backend/.env` and configure required variables:
+- `OPERATOR_PASSCODE` and `OPERATOR_SESSION_SECRET` (required in `production`; no default passcode is embedded in frontend bundles)
+- `APP_ENV=development` (or `production` for hardened cookies & fail-closed checks)
+- `EXPECTED_WORKERS=1` (in-memory rate limiter assumes single worker; configure Redis if scaling horizontally)
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` (backend only—never expose `SUPABASE_SERVICE_ROLE_KEY` in `web/` or `mobile/`)
 
-### 2. Run the FastAPI Hydrology & Routing Backend
+### 2. Supabase Schema & Hardening Migration
+Run `backend/supabase_schema.sql` for fresh databases, or `backend/migrations/001_research_alignment_hardening.sql` for existing deployments, in the Supabase SQL Editor.
+
+### 3. Geospatial Feature Enrichment (Optional Refresh)
+```bash
+backend\.venv\Scripts\python.exe scripts/enrich_mumbai_features.py
+```
+Uses `EPSG:4326` serialization with `EPSG:32643` (UTM Zone 43N) metric length/buffer/distance calculations.
+
+### 4. Run Backend + Run Regression Tests
 ```bash
 cd backend
-python -m venv .venv
-.venv\Scripts\activate      # Windows (or source .venv/bin/activate on macOS/Linux)
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
-Health check: `http://localhost:8000/health` • Swagger docs: `http://localhost:8000/docs`
+Run backend tests:
+```bash
+cd backend
+.venv\Scripts\python.exe -m pytest -v
+```
 
-### 3. Run the Web Command Centre (Next.js + MapLibre GL JS)
+### 5. Run Web Command Centre & Mobile App
 ```bash
 cd web
 npm install
+npm run typecheck
+npm run lint
+npm run build
 npm run dev
 ```
-Open `http://localhost:3000`. Use the top bar to switch between **Citizen**, **Emergency Dispatch**, and **Civic Admin**, toggle **Dark/Light Mode**, or activate **Offline Monsoon** demo mode.
+Routes: `/` (Role Gateway), `/citizen`, `/dispatch`, `/admin`, and `/mobile-map`.
 
-### 4. Run the Mobile App (Expo React Native)
 ```bash
 cd mobile
 npm install
+npm run typecheck
+npm test
 npx expo start
 ```
-To build an installable Android APK via EAS:
-```bash
-eas build -p android --profile preview
-```
 
-### 5. Optional Supabase PostGIS Setup
-Run `backend/supabase_schema.sql` in your free-tier Supabase SQL Editor and copy keys into `.env`. Without Supabase keys, the backend automatically uses its built-in local spatial store (`backend/data/local_reports.json`).
+For full technical documentation, risk formulas, data caveats, and validation checklists, see [`docs/ARCHITECTURE_AND_VALIDATION.md`](docs/ARCHITECTURE_AND_VALIDATION.md).

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.services.storage_utils import (
+    DatabasePersistenceError,
+    atomic_read_json,
+    atomic_write_json,
+    persistence_health,
+)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -32,24 +37,16 @@ class SimulatedSensorStore:
 
                 key = settings.supabase_service_role_key or settings.supabase_anon_key
                 self._client = create_client(settings.supabase_url, key)
-            except Exception:
+            except Exception as exc:
+                persistence_health.record_db_failure("sensors.init_supabase", exc, is_write=False)
                 self._client = None
 
     def _load_local(self) -> None:
-        if self._local_path.exists():
-            try:
-                self._memory_sensors = json.loads(self._local_path.read_text(encoding="utf-8"))
-                return
-            except Exception:
-                pass
-        self._memory_sensors = []
+        data = atomic_read_json(self._local_path, [])
+        self._memory_sensors = data if isinstance(data, list) else []
 
     def _persist_local(self) -> None:
-        try:
-            self._local_path.parent.mkdir(parents=True, exist_ok=True)
-            self._local_path.write_text(json.dumps(self._memory_sensors, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        atomic_write_json(self._local_path, self._memory_sensors)
 
     def _infer_ward(self, lat: float, lng: float) -> str:
         if lat < 18.95:
@@ -64,6 +61,25 @@ class SimulatedSensorStore:
             return "K/W" if lng < 72.865 else "S"
         return "P/N" if lat < 19.20 else "R/N"
 
+    @staticmethod
+    def _row_to_sensor(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "deviceId": row["device_id"],
+            "locationName": row["location_name"],
+            "ward": row.get("ward", "Mumbai"),
+            "lat": float(row["lat"]),
+            "lng": float(row["lng"]),
+            "depthCm": float(row["depth_cm"]),
+            "thresholdCm": float(row.get("threshold_cm", 25.0)),
+            "thresholdExceeded": bool(row.get("threshold_exceeded", False)),
+            "isSimulated": True,
+            "source": "simulated_virtual_sensor",
+            "label": "Simulated Sensor",
+            "createdAt": row["created_at"],
+            "expiresAt": row["expires_at"],
+        }
+
     def list_active_sensors(self) -> list[dict[str, Any]]:
         if self._client is not None:
             try:
@@ -76,44 +92,28 @@ class SimulatedSensorStore:
                     .limit(50)
                     .execute()
                 )
-                rows = res.data or []
-                if rows:
-                    return [
-                        {
-                            "id": str(row["id"]),
-                            "deviceId": row["device_id"],
-                            "locationName": row["location_name"],
-                            "ward": row.get("ward", "Mumbai"),
-                            "lat": float(row["lat"]),
-                            "lng": float(row["lng"]),
-                            "depthCm": float(row["depth_cm"]),
-                            "thresholdCm": float(row.get("threshold_cm", 25.0)),
-                            "thresholdExceeded": bool(row.get("threshold_exceeded", False)),
-                            "isSimulated": True,
-                            "source": "simulated_virtual_sensor",
-                            "label": "Simulated Sensor",
-                            "createdAt": row["created_at"],
-                            "expiresAt": row["expires_at"],
-                        }
-                        for row in rows
-                    ]
-            except Exception:
-                pass
+                return [self._row_to_sensor(row) for row in (res.data or [])]
+            except Exception as exc:
+                persistence_health.record_db_failure("sensors.list_active_sensors", exc, is_write=False)
 
         now = datetime.now(IST)
         active = []
         for s in self._memory_sensors:
             try:
-                if datetime.fromisoformat(s["expiresAt"]) > now:
-                    s["isSimulated"] = True
-                    s["source"] = "simulated_virtual_sensor"
-                    s["label"] = "Simulated Sensor"
-                    active.append(s)
+                exp = datetime.fromisoformat(s["expiresAt"])
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=IST)
+                if exp > now:
+                    item = dict(s)
+                    item["isSimulated"] = True
+                    item["source"] = "simulated_virtual_sensor"
+                    item["label"] = "Simulated Sensor"
+                    active.append(item)
             except Exception:
                 continue
         return sorted(active, key=lambda x: x["createdAt"], reverse=True)
 
-    def ingest_reading(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def ingest_reading(self, payload: dict[str, Any], *, actor: str = "civic_operator") -> dict[str, Any]:
         now = datetime.now(IST)
         lat = float(payload["lat"])
         lng = float(payload["lng"])
@@ -142,34 +142,66 @@ class SimulatedSensorStore:
 
         if self._client is not None:
             try:
-                self._client.table("simulated_sensor_readings").insert(
+                res = (
+                    self._client.table("simulated_sensor_readings")
+                    .insert(
+                        {
+                            "device_id": record["deviceId"],
+                            "location_name": record["locationName"],
+                            "ward": ward,
+                            "lat": lat,
+                            "lng": lng,
+                            "depth_cm": depth_cm,
+                            "threshold_cm": threshold_cm,
+                            "threshold_exceeded": exceeded,
+                            "is_simulated": True,
+                            "source": "simulated_virtual_sensor",
+                            "created_at": record["createdAt"],
+                            "expires_at": record["expiresAt"],
+                        }
+                    )
+                    .execute()
+                )
+                rows = res.data or []
+                if rows:
+                    record = self._row_to_sensor(rows[0])
+                self._client.table("operator_audit_log").insert(
                     {
-                        "device_id": record["deviceId"],
-                        "location_name": record["locationName"],
-                        "ward": ward,
-                        "lat": lat,
-                        "lng": lng,
-                        "depth_cm": depth_cm,
-                        "threshold_cm": threshold_cm,
-                        "threshold_exceeded": exceeded,
-                        "is_simulated": True,
-                        "source": "simulated_virtual_sensor",
-                        "created_at": record["createdAt"],
-                        "expires_at": record["expiresAt"],
+                        "action": "simulated_sensor_ingest",
+                        "target_id": record["id"],
+                        "operator_role": actor,
+                        "notes": f"{record['deviceId']} ({depth_cm} cm simulated)",
                     }
                 ).execute()
-            except Exception:
-                pass
+            except Exception as exc:
+                persistence_health.record_db_failure("sensors.ingest_reading", exc, is_write=True)
+                raise DatabasePersistenceError("Failed to persist simulated sensor reading to PostgreSQL.") from exc
 
-        # Replace prior reading from same simulated deviceId so feed stays clean
-        self._memory_sensors = [
-            s for s in self._memory_sensors if s.get("deviceId") != record["deviceId"]
-        ]
         self._memory_sensors.insert(0, record)
         self._persist_local()
         return record
 
-    def clear(self) -> int:
+    def clear(self, *, actor: str = "civic_operator") -> int:
+        if self._client is not None:
+            try:
+                active = self.list_active_sensors()
+                count = len(active)
+                self._client.table("simulated_sensor_readings").delete().eq("is_simulated", True).execute()
+                self._client.table("operator_audit_log").insert(
+                    {
+                        "action": "simulated_sensors_cleared",
+                        "target_id": "all_simulated",
+                        "operator_role": actor,
+                        "notes": f"Cleared {count} simulated sensor reading(s)",
+                    }
+                ).execute()
+                self._memory_sensors = []
+                self._persist_local()
+                return count
+            except Exception as exc:
+                persistence_health.record_db_failure("sensors.clear", exc, is_write=True)
+                raise DatabasePersistenceError("Failed to clear simulated sensors in PostgreSQL.") from exc
+
         count = len(self._memory_sensors)
         self._memory_sensors = []
         self._persist_local()

@@ -33,7 +33,7 @@ interface MapCanvasProps {
   pickMode: 'origin' | 'dest' | 'report' | null;
   originCoord: { lat: number; lng: number } | null;
   destCoord: { lat: number; lng: number } | null;
-  onMapClick: (lat: number, lng: number) => void;
+  onMapClick: (lat: number, lng: number, edgeId?: string) => void;
   focusTarget?: { lat: number; lng: number; zoom?: number } | null;
 }
 
@@ -98,7 +98,6 @@ export default function MapCanvas({
   const syncMapSourcesAndLayers = (map: maplibregl.Map) => {
     const d = latestDataRef.current;
 
-    // 1. Risk Grid Road Network: Visually separate Predicted Risk (dashed translucent) vs Observed/Corroborated/Verified (solid crisp)
     const riskGeoJson: GeoJSON.FeatureCollection = d.riskGrid
       ? {
           type: 'FeatureCollection',
@@ -120,12 +119,12 @@ export default function MapCanvas({
 
     if (!map.getSource('risk-grid')) {
       map.addSource('risk-grid', { type: 'geojson', data: riskGeoJson });
-      // Subtle ambient highlight only on corroborated/verified severe roads (no noisy pulsing)
+      // Subtle glow strictly for verified or multi-report corroborated roads
       map.addLayer({
-        id: 'risk-grid-observed-glow',
+        id: 'risk-grid-verified-glow',
         type: 'line',
         source: 'risk-grid',
-        filter: ['!=', ['get', 'evidenceStatus'], 'predicted_risk'],
+        filter: ['in', ['get', 'evidenceStatus'], ['literal', ['verified', 'corroborated']]],
         paint: {
           'line-color': lineColorExpr,
           'line-width': 10,
@@ -133,7 +132,7 @@ export default function MapCanvas({
           'line-blur': 3,
         },
       });
-      // Forecast / Predicted Risk corridors: dashed & softer opacity
+      // Modelled / Forecast Risk corridors: dashed & translucent
       map.addLayer({
         id: 'risk-grid-predicted-lines',
         type: 'line',
@@ -157,26 +156,30 @@ export default function MapCanvas({
           'line-opacity': 0.72,
         },
       });
-      // Observed / Corroborated / Verified corridors: solid high-contrast lines
+      // Unverified Reported corridors: medium dash (distinguished from verified solid)
+      map.addLayer({
+        id: 'risk-grid-reported-lines',
+        type: 'line',
+        source: 'risk-grid',
+        filter: ['==', ['get', 'evidenceStatus'], 'reported'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': lineColorExpr,
+          'line-width': 4.8,
+          'line-dasharray': [4.0, 1.2],
+          'line-opacity': 0.88,
+        },
+      });
+      // Corroborated & Verified corridors: solid high-contrast lines
       map.addLayer({
         id: 'risk-grid-observed-lines',
         type: 'line',
         source: 'risk-grid',
-        filter: ['!=', ['get', 'evidenceStatus'], 'predicted_risk'],
+        filter: ['in', ['get', 'evidenceStatus'], ['literal', ['corroborated', 'verified']]],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': lineColorExpr,
-          'line-width': [
-            'match',
-            ['get', 'severity'],
-            'critical',
-            5.8,
-            'deep',
-            5.0,
-            'caution',
-            4.2,
-            3.4,
-          ],
+          'line-width': 5.8,
           'line-opacity': 0.96,
         },
       });
@@ -184,7 +187,7 @@ export default function MapCanvas({
       (map.getSource('risk-grid') as maplibregl.GeoJSONSource).setData(riskGeoJson);
     }
 
-    // 2. Medical Isolation Zones (visible in emergency/civic roles)
+    // 2. Screening Delay/Access Zones (emergency/civic views)
     const isoFeatures: GeoJSON.Feature[] =
       d.isolation && (d.role === 'emergency' || d.role === 'civic')
         ? d.isolation.isolationZones.map((z) => ({
@@ -226,7 +229,7 @@ export default function MapCanvas({
       (map.getSource('isolation-zones') as maplibregl.GeoJSONSource).setData(isoGeoJson);
     }
 
-    // 3. Standard Route (dashed comparison)
+    // 3. Standard Route
     const stdGeoJson: GeoJSON.FeatureCollection =
       d.routeResult?.standardRoute?.found
         ? {
@@ -259,7 +262,7 @@ export default function MapCanvas({
       (map.getSource('standard-route') as maplibregl.GeoJSONSource).setData(stdGeoJson);
     }
 
-    // 4. Lower-Exposure Safe Route
+    // 4. Lower-Risk Candidate Route
     const safeGeoJson: GeoJSON.FeatureCollection =
       d.routeResult?.safeRoute?.found
         ? {
@@ -303,18 +306,17 @@ export default function MapCanvas({
       (map.getSource('safe-route') as maplibregl.GeoJSONSource).setData(safeGeoJson);
     }
 
-    // 5. DOM Markers: Hotspots (clean non-flashing), Hospitals, Simulated Staging, Reports, Simulated Sensors
+    // 5. DOM Markers
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
-    // Hotspot pins — steady, high-contrast pins without distracting flashing animations
     d.hotspots.forEach((spot) => {
-      if (spot.riskScore < 35 && spot.depthCm < 12) return;
+      if (spot.riskScore < 35) return;
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `Forecast Hotspot: ${spot.name} • Risk ${spot.riskScore.toFixed(0)}/100 (${spot.confidence} confidence)`;
+      el.title = `Model Hotspot: ${spot.name} • Risk ${spot.riskScore.toFixed(0)}/100 (Quality: ${spot.dataQualityLevel})`;
       const col = SEVERITY_COLORS[spot.severity].hex;
-      const isObserved = spot.evidenceStatus !== 'predicted_risk';
+      const isObserved = spot.evidenceStatus === 'corroborated' || spot.evidenceStatus === 'verified';
       el.className = 'group relative flex items-center justify-center cursor-pointer';
       el.innerHTML = isObserved
         ? `<span style="background:${col};border-color:#FFFFFF;" class="w-4 h-4 rounded-full border-2 shadow-lg block"></span>`
@@ -328,12 +330,11 @@ export default function MapCanvas({
       );
     });
 
-    // Hospitals & Candidate Staging Locations (Simulated) in Emergency/Civic Mode
     if (d.isolation && (d.role === 'emergency' || d.role === 'civic')) {
       d.isolation.hospitals.forEach((h) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = `${h.name} — Approach ${h.isolationSeverity.toUpperCase()}`;
+        el.title = `${h.name} — Approach Screening: ${h.isolationSeverity.toUpperCase()}`;
         const ringColor =
           h.isolationSeverity === 'isolated'
             ? '#EF4444'
@@ -369,12 +370,11 @@ export default function MapCanvas({
       });
     }
 
-    // Citizen Report Pins — distinguish Reported vs Corroborated vs Verified
     d.reports.forEach((r) => {
       const el = document.createElement('button');
       el.type = 'button';
       const evState = r.evidenceStatus || (r.verified ? 'verified' : 'reported');
-      el.title = `Citizen Report (${evState.toUpperCase()}): ${r.locationName} (${r.reportedDepthCm} cm)`;
+      el.title = `Citizen Submission (${evState.toUpperCase()}): ${r.locationName} (~${r.reportedDepthCm} cm reported)`;
       if (evState === 'verified') {
         el.innerHTML = `
           <div class="w-5 h-5 rounded-md bg-red-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-md cursor-pointer">
@@ -403,11 +403,10 @@ export default function MapCanvas({
       );
     });
 
-    // Simulated Virtual Sensor Markers — clearly tagged violet SIM badge
     d.sensors.forEach((s) => {
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `Simulated Sensor (${s.deviceId}): ${s.locationName} • ${s.depthCm.toFixed(0)} cm (Virtual Demo)`;
+      el.title = `SIMULATED Virtual Sensor (${s.deviceId}): ${s.locationName} • ${s.depthCm.toFixed(0)} cm (Demo Only)`;
       el.innerHTML = `
         <div class="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono font-bold border border-white/90 shadow-md cursor-pointer">
           SIM ${s.depthCm.toFixed(0)}cm
@@ -422,7 +421,6 @@ export default function MapCanvas({
       );
     });
 
-    // Origin & Destination Route Pins
     if (d.originCoord) {
       const el = document.createElement('div');
       el.innerHTML = `<div class="px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] font-bold border-2 border-slate-950 shadow-xl">START</div>`;
@@ -463,7 +461,27 @@ export default function MapCanvas({
     });
 
     map.on('click', (e) => {
-      onMapClickRef.current(e.lngLat.lat, e.lngLat.lng);
+      let clickedEdgeId: string | undefined;
+      try {
+        const queryLayers = [
+          'risk-grid-observed-lines',
+          'risk-grid-reported-lines',
+          'risk-grid-predicted-lines',
+        ].filter((lid) => Boolean(map.getLayer(lid)));
+        if (queryLayers.length > 0) {
+          const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+            [e.point.x - 6, e.point.y - 6],
+            [e.point.x + 6, e.point.y + 6],
+          ];
+          const feats = map.queryRenderedFeatures(bbox, { layers: queryLayers });
+          if (feats.length > 0 && feats[0].properties?.edgeId) {
+            clickedEdgeId = String(feats[0].properties.edgeId);
+          }
+        }
+      } catch {
+        // Fallback to projected UTM 43N polyline nearest search on backend
+      }
+      onMapClickRef.current(e.lngLat.lat, e.lngLat.lng, clickedEdgeId);
     });
 
     mapRef.current = map;

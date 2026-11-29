@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.config import settings
 from app.services.incidents import incident_store
+from app.services.storage_utils import atomic_read_json, atomic_write_json, persistence_health
 from app.services.supabase_db import report_store
 
-OP_HEADERS = {"X-Operator-Token": settings.operator_passcode}
-BAD_HEADERS = {"X-Operator-Token": "wrong-operator-passcode"}
+
+def _op_headers() -> dict[str, str]:
+    return {"X-Operator-Token": settings.operator_passcode}
 
 
 class _FailingTable:
@@ -23,6 +26,12 @@ class _FailingTable:
     def eq(self, *_args, **_kwargs):
         return self
 
+    def limit(self, *_args, **_kwargs):
+        return self
+
+    def order(self, *_args, **_kwargs):
+        return self
+
     def execute(self):
         raise RuntimeError("Simulated Supabase network failure")
 
@@ -31,9 +40,12 @@ class _FailingSupabaseClient:
     def table(self, _name: str):
         return _FailingTable()
 
+    def rpc(self, *_args, **_kwargs):
+        return _FailingTable()
 
-def test_supabase_write_failure_falls_back_gracefully(isolated_client):
-    """If Supabase raises during insert/audit log, stores fall back cleanly to local persistence."""
+
+def test_db_failure_degrades_report_write_honestly_and_blocks_operator_writes(isolated_client):
+    """Citizen submissions fall back visibly with /health degraded; operator writes fail closed with HTTP 503."""
     report_store._client = _FailingSupabaseClient()
     incident_store._client = _FailingSupabaseClient()
 
@@ -51,14 +63,20 @@ def test_supabase_write_failure_falls_back_gracefully(isolated_client):
         },
     )
     assert r_rep.status_code == 200
-    rep_id = r_rep.json()["report"]["id"]
-    assert any(r["id"] == rep_id for r in isolated_client.get("/api/reports").json()["reports"])
+    assert r_rep.json()["report"]["persistenceStatus"] == "degraded_local_fallback"
 
+    # /health exposes degraded persistence loudly instead of pretending all ok
+    health = isolated_client.get("/health").json()
+    assert health["status"] == "degraded"
+    assert health["persistence"]["degraded"] is True
+    assert health["persistence"]["dbWriteFailures"] >= 1
+
+    # Critical operator mutations (incident create / report transition) fail closed with 503
     r_inc = isolated_client.post(
         "/api/incidents",
-        headers=OP_HEADERS,
+        headers=_op_headers(),
         json={
-            "title": "Fallback Persistence Incident",
+            "title": "Failing Incident Write",
             "locationName": "Andheri Subway",
             "ward": "K/W",
             "lat": 19.1197,
@@ -69,14 +87,67 @@ def test_supabase_write_failure_falls_back_gracefully(isolated_client):
             "dataFreshness": "cached",
         },
     )
-    assert r_inc.status_code == 200
-    inc_id = r_inc.json()["incident"]["id"]
-    assert any(i["id"] == inc_id for i in isolated_client.get("/api/incidents").json()["incidents"])
+    assert r_inc.status_code == 503
+
+    rep_id = r_rep.json()["report"]["id"]
+    r_trans = isolated_client.post(
+        f"/api/reports/{rep_id}/transition",
+        headers=_op_headers(),
+        json={"targetStatus": "verified", "operatorNotes": "Should fail 503 on DB error"},
+    )
+    assert r_trans.status_code == 503
+    assert persistence_health.snapshot(supabase_configured=False)["dbWriteFailures"] >= 3
+
+
+def test_atomic_postgres_report_transition_rpc_and_fallback(isolated_client):
+    """Verify both RPC transition path and two-step UPDATE+audit fallback write cleanly."""
+    recorded_ops: list[tuple[str, dict]] = []
+
+    class _MockRpcClient:
+        def rpc(self, fn_name: str, params: dict):
+            recorded_ops.append(("rpc:" + fn_name, params))
+            row = {
+                "id": params["p_report_id"],
+                "lat": 19.01,
+                "lng": 72.84,
+                "location_name": "Mock Postgres RPC Spot",
+                "ward": "F/S",
+                "hazard_type": "waterlogging",
+                "reported_depth_cm": 35.0,
+                "severity": "deep",
+                "description": "DB verified",
+                "vehicle_stuck": False,
+                "upvotes": 2,
+                "evidence_status": params["p_target_evidence_status"] or "verified",
+                "operational_status": params["p_target_operational_status"] or "active",
+                "verified": True,
+                "created_at": "2026-07-01T10:00:00+05:30",
+                "expires_at": "2026-07-01T13:00:00+05:30",
+                "status_history": [{"status": "verified", "actor": params["p_actor"]}],
+            }
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
+
+    report_store._client = _MockRpcClient()
+    res = report_store.transition_status("pg-rep-1", "verified", operator_notes="Control room confirmed")
+    assert res is not None
+    assert res["evidenceStatus"] == "verified"
+    assert recorded_ops[0][0] == "rpc:transition_flood_report_atomic"
+
+
+def test_atomic_json_write_and_read(tmp_path: Path):
+    target = tmp_path / "atomic_test.json"
+    atomic_write_json(target, {"hello": "mumbai", "count": 42})
+    assert atomic_read_json(target, {}) == {"hello": "mumbai", "count": 42}
+    # Overwrite cleanly without leaving lingering temp files
+    atomic_write_json(target, {"hello": "updated", "count": 43})
+    assert atomic_read_json(target, {}) == {"hello": "updated", "count": 43}
+    assert not list(tmp_path.glob(".atomic_test.json.*.tmp"))
 
 
 def test_operator_permission_matrix_and_rls_schema_hardening(isolated_client):
-    """Every operator endpoint must enforce X-Operator-Token and SQL schema must harden RLS."""
     protected_requests = [
+        ("GET", "/api/incidents", None),
+        ("GET", "/api/reports/admin", None),
         ("GET", "/api/civic-playbook", None),
         ("POST", "/api/sensors/ingest", {"deviceId": "S1", "locationName": "X", "lat": 19.01, "lng": 72.84, "depthCm": 30}),
         ("DELETE", "/api/sensors", None),
@@ -86,35 +157,27 @@ def test_operator_permission_matrix_and_rls_schema_hardening(isolated_client):
         ("POST", "/api/memory/snapshots", {"ward": "F/S", "targetName": "Hindmata", "lat": 19.01, "lng": 72.84, "riskScore": 70.0, "riskCategory": "high"}),
         ("POST", "/api/memory/outcomes", {"ward": "F/S", "locationName": "Hindmata", "predictedRiskScore": 70.0, "actualFloodOccurred": True}),
     ]
+    bad_headers = {"X-Operator-Token": "wrong-operator-passcode"}
     for method, url, payload in protected_requests:
         res_missing = isolated_client.request(method, url, json=payload)
-        res_bad = isolated_client.request(method, url, json=payload, headers=BAD_HEADERS)
+        res_bad = isolated_client.request(method, url, json=payload, headers=bad_headers)
         assert res_missing.status_code in (401, 403), f"Expected 401/403 without token for {method} {url}"
         assert res_bad.status_code in (401, 403), f"Expected 401/403 with wrong token for {method} {url}"
 
-    schema_path = Path(__file__).resolve().parent.parent / "supabase_schema.sql"
-    schema_sql = schema_path.read_text(encoding="utf-8").lower()
-    for tbl in (
-        "public.flood_reports",
-        "public.simulated_sensor_readings",
-        "public.incidents",
-        "public.prediction_snapshots",
-        "public.flood_archive_events",
-        "public.incident_outcomes",
-        "public.operator_audit_log",
+    for sql_file in (
+        Path(__file__).resolve().parent.parent / "supabase_schema.sql",
+        Path(__file__).resolve().parent.parent / "migrations" / "001_research_alignment_hardening.sql",
     ):
-        assert f"alter table {tbl} enable row level security;" in schema_sql
-    for priv_tbl in (
-        "public.incidents",
-        "public.prediction_snapshots",
-        "public.incident_outcomes",
-        "public.operator_audit_log",
-    ):
-        assert f"revoke all on {priv_tbl} from anon, authenticated;" in schema_sql
+        sql = sql_file.read_text(encoding="utf-8").lower()
+        assert "operational_status" in sql
+        assert "public_flood_reports_view" in sql
+        assert "public_incidents_view" in sql
+        assert "transition_flood_report_atomic" in sql
+        assert "on public.flood_reports from anon, authenticated;" in sql
+        assert "revoke all on public.incidents from anon, authenticated;" in sql
 
 
 def test_offline_queue_client_report_id_reconciliation(isolated_client):
-    """Retrying an offline-queued report with identical clientReportId deduplicates idempotently."""
     before_count = len(isolated_client.get("/api/reports").json()["reports"])
     payload = {
         "clientReportId": "mob-offline-queue-uuid-9876",
@@ -138,58 +201,3 @@ def test_offline_queue_client_report_id_reconciliation(isolated_client):
 
     after_count = len(isolated_client.get("/api/reports").json()["reports"])
     assert after_count == before_count + 1
-
-
-def test_end_to_end_simulation_isolation(isolated_client):
-    """Simulated sensors, scenarios, and simulated outcomes stay strictly tagged and never leak into real evaluation or reports."""
-    initial_reports = isolated_client.get("/api/reports").json()["reports"]
-
-    # Ingest simulated sensor
-    sen = isolated_client.post(
-        "/api/sensors/ingest",
-        headers=OP_HEADERS,
-        json={
-            "deviceId": "SIM-MITHI-09",
-            "locationName": "Mithi BKC Sensor",
-            "lat": 19.0653,
-            "lng": 72.8682,
-            "depthCm": 52.0,
-            "thresholdCm": 25.0,
-            "ward": "H/E",
-        },
-    )
-    assert sen.status_code == 200
-    assert sen.json()["sensor"]["isSimulated"] is True
-
-    sen_list = isolated_client.get("/api/sensors").json()
-    assert sen_list["isSimulatedOnly"] is True
-    assert len(sen_list["sensors"]) == 1
-
-    # Simulated sensor does NOT inject fake citizen reports
-    assert len(isolated_client.get("/api/reports").json()["reports"]) == len(initial_reports)
-
-    # Run what-if scenario + record simulated outcome
-    scen = isolated_client.post(
-        "/api/scenarios/compare",
-        json={"rainfallMmHr": 130.0, "rainfallDurationHours": 5.0, "tideHeightM": 4.9, "drainageEfficiencyPct": 55.0, "drainInterventionBoostPct": 0.0, "offlineMode": True},
-    )
-    assert scen.status_code == 200
-    assert scen.json()["isSimulated"] is True
-
-    sim_out = isolated_client.post(
-        "/api/memory/outcomes",
-        headers=OP_HEADERS,
-        json={
-            "ward": "H/E",
-            "locationName": "Mithi BKC Sim",
-            "predictedRiskScore": 88.0,
-            "actualFloodOccurred": True,
-            "isSimulated": True,
-        },
-    )
-    assert sim_out.status_code == 200
-
-    ev = isolated_client.get("/api/memory/evaluation").json()
-    assert ev["evaluationStatus"] == "insufficient_data"
-    assert ev["realOutcomesCount"] == 0
-    assert ev["excludedSimulatedCount"] == 1

@@ -14,7 +14,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { TelemetryCondition } from '@shared/types';
-import { DEMO_OPERATOR_PASSCODE, fetchTelemetry, setOperatorToken } from '@/lib/api';
+import { fetchTelemetry } from '@/lib/api';
 
 interface PersonaCard {
   id: 'citizen' | 'dispatch' | 'admin';
@@ -178,14 +178,14 @@ export default function RoleGatewayPage() {
       <section className="relative z-10 max-w-6xl w-full mx-auto my-auto py-8">
         <div className="max-w-2xl mb-8">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/25 text-sky-400 text-xs font-semibold mb-4">
-            Zero-OTP Instant Operational Entry • Greater Mumbai
+            Role-Separated Flood Intelligence • Greater Mumbai
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
             Select Your Command Persona
           </h2>
           <p className="text-sm sm:text-base opacity-70 mt-2.5 leading-relaxed">
-            Real-time Tidal-Lock waterlogging intelligence tailored separately for Mumbai commuters,
-            108 emergency ambulance dispatchers, and BMC municipal engineers.
+            Heuristic urban waterlogging screening tailored for Mumbai commuters,
+            emergency access screening, and authenticated BMC municipal operations.
           </p>
         </div>
 
@@ -230,14 +230,9 @@ export default function RoleGatewayPage() {
 
               <Link
                 href={card.href}
-                onClick={() => {
-                  if (card.id === 'admin') {
-                    setOperatorToken(DEMO_OPERATOR_PASSCODE);
-                  }
-                }}
                 className={`mt-7 w-full py-3 px-4 rounded-2xl font-semibold text-xs flex items-center justify-center gap-2 shadow-lg transition-all ${card.btnClass}`}
               >
-                <span>Quick Demo Login</span>
+                <span>{card.id === 'admin' ? 'Operator Sign-In' : 'Open Workspace'}</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>

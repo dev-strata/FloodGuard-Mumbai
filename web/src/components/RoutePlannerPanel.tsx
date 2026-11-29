@@ -68,15 +68,15 @@ export default function RoutePlannerPanel({
         <div className="flex items-center gap-2">
           <Navigation className="w-4 h-4 text-cyan-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider">
-            Hazard-Aware Route Comparison
+            Hazard-Aware Screening Route
           </h2>
         </div>
         <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-          Screening ~{profile.maxSafeDepthCm} cm
+          {profile.shortLabel} Proxy ~{profile.maxSafeDepthCm}cm
         </span>
       </div>
 
-      {/* Vehicle Clearance Selector */}
+      {/* Vehicle Profile Selector */}
       <div className="grid grid-cols-3 gap-1.5 mb-3">
         {VEHICLE_ORDER.map((vKey) => {
           const vp = VEHICLE_PROFILES[vKey];
@@ -196,17 +196,22 @@ export default function RoutePlannerPanel({
         disabled={loading}
         className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 disabled:opacity-60 transition-all"
       >
-        <span>{loading ? 'Comparing Routes...' : 'Compare Shortest vs Lower-Exposure'}</span>
+        <span>{loading ? 'Comparing Routes...' : 'Compare Shortest vs Lower-Risk Candidate'}</span>
         <ArrowRight className="w-3.5 h-3.5" />
       </button>
 
-      {/* Lower-Hazard vs Shortest Comparison */}
-      {routeResult && (
+      {routeResult && !routeResult.coverageSupported && (
+        <div className="mt-3 p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs">
+          {routeResult.unsupportedReason || 'Location lies outside mapped road coverage.'}
+        </div>
+      )}
+
+      {routeResult && routeResult.coverageSupported && routeResult.safeRoute && routeResult.standardRoute && (
         <div className="mt-3 pt-3 border-t border-slate-800/70 space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl p-2.5 bg-cyan-500/12 border border-cyan-500/35">
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-cyan-300 font-semibold">
-                <span>Lower Hazard</span>
+                <span>Lower-Risk Candidate</span>
                 {routeResult.safeRoute.meetsScreeningCriteria ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
@@ -216,8 +221,9 @@ export default function RoutePlannerPanel({
               <div className="font-mono text-sm font-bold mt-1">
                 {routeResult.safeRoute.etaMinutes} min • {routeResult.safeRoute.distanceKm} km
               </div>
-              <div className="font-mono text-[11px] text-emerald-400 mt-0.5">
-                Peak exposure: {routeResult.safeRoute.maxRiskScore}/100
+              <div className="font-mono text-[10px] text-emerald-400 mt-0.5">
+                Peak Risk: {routeResult.safeRoute.maxRiskScore}/100 • Exp:{' '}
+                {routeResult.safeRoute.maxExposureCost}
               </div>
             </div>
 
@@ -237,54 +243,58 @@ export default function RoutePlannerPanel({
                 {routeResult.standardRoute.distanceKm} km
               </div>
               <div
-                className={`font-mono text-[11px] mt-0.5 ${
+                className={`font-mono text-[10px] mt-0.5 ${
                   routeResult.standardRoute.highHazardSegments > 0
                     ? 'text-red-400'
                     : 'opacity-70'
                 }`}
               >
-                Peak exposure: {routeResult.standardRoute.maxRiskScore}/100
+                Peak Risk: {routeResult.standardRoute.maxRiskScore}/100 • Exp:{' '}
+                {routeResult.standardRoute.maxExposureCost}
               </div>
             </div>
           </div>
 
-          {routeResult.comparison.riskReductionScore > 0 && (
+          {routeResult.comparison.riskScoreReduction > 0 && (
             <div className="px-2.5 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-[11px] text-emerald-300">
-              Detour reduces peak exposure by{' '}
+              Candidate detour reduces peak risk by{' '}
               <span className="font-mono font-bold">
-                {routeResult.comparison.riskReductionScore} pts
+                {routeResult.comparison.riskScoreReduction} pts
               </span>{' '}
-              &amp; avoids{' '}
+              (exposure -{routeResult.comparison.exposureCostReduction}) &amp; avoids{' '}
               <span className="font-mono font-bold">
                 {routeResult.comparison.avoidedHighHazardSegments}
               </span>{' '}
-              high-hazard segments (+{routeResult.comparison.detourExtraKm} km).
+              high-hazard segment(s) (+{routeResult.comparison.detourExtraKm} km).
             </div>
           )}
 
           <div className="px-2.5 py-1.5 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[10px] space-y-0.5">
             <div className="opacity-75 font-mono">
-              Road-graph snap: origin {routeResult.originSnapMeters.toFixed(0)}m • dest{' '}
+              UTM 43N Snap: origin {routeResult.originSnapMeters.toFixed(0)}m • dest{' '}
               {routeResult.destSnapMeters.toFixed(0)}m
               {(routeResult.originSnapMeters > 350 || routeResult.destSnapMeters > 350) && (
-                <span className="text-amber-300 font-semibold"> (coarse arterial snap)</span>
+                <span className="text-amber-300 font-semibold"> (arterial snap)</span>
               )}
             </div>
             {routeResult.safeRoute.uncertainDrainageSegments > 0 && (
               <div className="text-amber-300">
-                {routeResult.safeRoute.uncertainDrainageSegments} segment(s) have unmapped local
-                drainage (uncertainty penalty applied).
+                {routeResult.safeRoute.uncertainDrainageSegments} segment(s) lack local SWD capacity
+                data (+8.0 exposure buffer applied).
+              </div>
+            )}
+            {routeResult.safeRoute.staleDataSegments > 0 && (
+              <div className="text-amber-300">
+                {routeResult.safeRoute.staleDataSegments} segment(s) evaluated with stale/offline weather.
               </div>
             )}
             {routeResult.safeRoute.corroboratedSegments > 0 && (
               <div className="text-orange-300">
-                Route encounters {routeResult.safeRoute.corroboratedSegments} corroborated/verified
-                hazard segment(s).
+                Encounters {routeResult.safeRoute.corroboratedSegments} corroborated/verified segment(s).
               </div>
             )}
           </div>
 
-          {/* Turn Hints */}
           <div className="space-y-1 max-h-24 overflow-y-auto glass-scroll pr-1">
             {routeResult.safeRoute.turnHints.map((hint, i) => (
               <div key={i} className="text-[11px] opacity-80 flex items-start gap-1.5">
@@ -296,7 +306,7 @@ export default function RoutePlannerPanel({
 
           <div className="text-[10px] opacity-60 leading-snug">
             {routeResult.screeningAssumptions?.[2] ||
-              'Lower estimated hazard exposure — not an absolute guarantee of road passability.'}
+              'Hazard-aware screening route only — NOT an absolute guarantee of road passability.'}
           </div>
         </div>
       )}

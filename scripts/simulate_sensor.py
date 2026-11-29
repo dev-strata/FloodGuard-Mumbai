@@ -31,8 +31,10 @@ def main() -> None:
     parser.add_argument("--depth-cm", type=float, default=45.0)
     parser.add_argument("--threshold-cm", type=float, default=25.0)
     parser.add_argument("--api-url", default=os.environ.get("API_BASE_URL", "http://localhost:8000"))
-    parser.add_argument("--passcode", default=os.environ.get("OPERATOR_PASSCODE", "floodguard-ops-demo"))
+    parser.add_argument("--passcode", default=os.environ.get("OPERATOR_PASSCODE", ""))
     args = parser.parse_args()
+    if not args.passcode:
+        raise SystemExit("Error: set OPERATOR_PASSCODE env var or pass --passcode explicitly.")
 
     device_id, loc_name, lat, lng, ward = PRESET_LOCATIONS[args.location]
     payload = {

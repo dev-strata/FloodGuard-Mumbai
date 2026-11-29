@@ -21,7 +21,6 @@ export default function AdminMemoryEvaluationPanel({
 
   return (
     <div className="space-y-3">
-      {/* Honest Model Evaluation Card */}
       <div
         className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-3.5 shadow-2xl space-y-2.5 ${
           isDark
@@ -49,11 +48,15 @@ export default function AdminMemoryEvaluationPanel({
           <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/35 space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
               <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>Insufficient labelled outcomes ({evaluation.realOutcomesCount} / {evaluation.minimumRequiredOutcomes} required)</span>
+              <span>
+                Insufficient labelled outcomes ({evaluation.realOutcomesCount} /{' '}
+                {evaluation.minimumRequiredOutcomes} required)
+              </span>
             </div>
             <p className="text-[11px] opacity-85 leading-snug">{evaluation.explanation}</p>
-            <div className="text-[10px] font-mono text-violet-300">
-              Excluded simulated records: {evaluation.excludedSimulatedCount}
+            <div className="text-[10px] font-mono text-violet-300 flex justify-between">
+              <span>Paired snapshots: {evaluation.pairedSnapshotOutcomesCount}</span>
+              <span>Excluded sim: {evaluation.excludedSimulatedCount}</span>
             </div>
           </div>
         ) : (
@@ -91,7 +94,6 @@ export default function AdminMemoryEvaluationPanel({
         )}
       </div>
 
-      {/* Flood Archive & Recurring Wards */}
       <div
         className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-3.5 shadow-2xl space-y-2.5 ${
           isDark
@@ -103,10 +105,10 @@ export default function AdminMemoryEvaluationPanel({
           <div className="flex items-center gap-1.5">
             <History className="w-4 h-4 text-amber-400" />
             <h3 className="text-xs font-semibold uppercase tracking-wider">
-              Mumbai Flood Memory ({archiveEvents.length})
+              Mumbai Flood Archive ({archiveEvents.length})
             </h3>
           </div>
-          <span className="font-mono text-[9px] opacity-70">2019–2024 Reference + Live</span>
+          <span className="font-mono text-[9px] opacity-70">Unverified Ref + Outcomes</span>
         </div>
 
         {topRecurringWards.length > 0 && (
@@ -135,14 +137,17 @@ export default function AdminMemoryEvaluationPanel({
                   {ev.eventDate} • Ward {ev.ward}
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 uppercase">
-                  {ev.recordType === 'historical_reference' ? 'Historical Ref' : 'Recorded'}
+                  {ev.verificationStatus === 'unverified_historical_reference'
+                    ? 'Unverified Ref'
+                    : 'Recorded Outcome'}
                 </span>
               </div>
               <div className="text-xs font-semibold mt-0.5">{ev.corridorName}</div>
               <div className="text-[11px] opacity-75 mt-0.5 leading-snug">{ev.causeSummary}</div>
               <div className="text-[9px] font-mono opacity-60 mt-1">
-                {ev.peakRainfallMm24h} mm / {ev.durationHours}h • {ev.sourceAttribution}
+                {ev.sourceOrganization} • Coords verified: {ev.coordinatesVerified ? 'Yes' : 'No (Textual only)'}
               </div>
+              <div className="text-[9px] opacity-55 mt-0.5">{ev.limitations}</div>
             </div>
           ))}
         </div>

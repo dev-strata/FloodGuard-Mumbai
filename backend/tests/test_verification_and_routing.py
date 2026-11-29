@@ -1,18 +1,24 @@
 from __future__ import annotations
 
-from app.config import settings
+import networkx as nx
+
+from app.config import VEHICLE_THRESHOLDS, settings
 from app.main import app
-from app.services.hydrology import compute_segment_risk
-from app.services.routing import compute_edge_hazard_cost, compute_vehicle_safe_and_standard_routes
+from app.services.hydrology import compute_segment_risk, haversine_m
+from app.services.routing import (
+    MAX_COVERAGE_SNAP_METERS,
+    MAX_EDGE_SPEED_MULT,
+    compute_edge_hazard_cost,
+    compute_vehicle_safe_and_standard_routes,
+    find_nearest_node,
+)
 from app.services.sensors import sensor_store
-from app.services.supabase_db import report_store
 
 
-def test_evidence_state_transitions_and_multi_report_corroboration(isolated_client):
+def test_evidence_state_vs_operational_status_and_distinct_corroboration(isolated_client):
     sensor_store._client = None
     sensor_store._memory_sensors = []
 
-    # 1. Single citizen report stays strictly 'reported' (not verified)
     r1 = isolated_client.post(
         "/api/reports",
         json={
@@ -28,9 +34,27 @@ def test_evidence_state_transitions_and_multi_report_corroboration(isolated_clie
     assert r1.status_code == 200
     d1 = r1.json()["report"]
     assert d1["evidenceStatus"] == "reported"
+    assert d1["operationalStatus"] == "active"
     assert d1["verified"] is False
 
-    # 2. Second independent report nearby (>75m away so not spam, <600m so corroborating) upgrades both to 'corroborated'
+    # Same clientReportId retry NEVER upgrades to corroborated
+    r1_dup = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "ev-single-1",
+            "lat": 19.0706,
+            "lng": 72.8369,
+            "locationName": "Khar Subway West",
+            "hazardType": "subway_flood",
+            "reportedDepthCm": 35,
+            "description": "First report",
+        },
+    )
+    assert r1_dup.status_code == 200
+    assert r1_dup.json()["deduplicated"] is True
+    assert r1_dup.json()["report"]["evidenceStatus"] == "reported"
+
+    # Second distinct report nearby (>75m, <600m) upgrades both to 'corroborated'
     r2 = isolated_client.post(
         "/api/reports",
         json={
@@ -46,9 +70,8 @@ def test_evidence_state_transitions_and_multi_report_corroboration(isolated_clie
     assert r2.status_code == 200
     d2 = r2.json()["report"]
     assert d2["evidenceStatus"] == "corroborated"
-    assert "independent nearby citizen reports" in (d2["corroborationReason"] or "")
+    assert "Multi-report corroboration: 2 separate submissions" in (d2["corroborationReason"] or "")
 
-    # 3. Operator transition requires auth; valid token transitions to 'verified' then 'resolved'
     unauth = isolated_client.post(
         f"/api/reports/{d2['id']}/transition",
         json={"targetStatus": "verified", "operatorNotes": "Traffic unit confirmed"},
@@ -63,106 +86,196 @@ def test_evidence_state_transitions_and_multi_report_corroboration(isolated_clie
     assert ver.status_code == 200
     assert ver.json()["report"]["evidenceStatus"] == "verified"
     assert ver.json()["report"]["verified"] is True
-    assert ver.json()["report"]["verifiedAt"] is not None
 
+    # Resolving sets operationalStatus='resolved' without erasing evidenceStatus='verified'
     res = isolated_client.post(
         f"/api/reports/{d2['id']}/transition",
         headers={"X-Operator-Token": settings.operator_passcode},
         json={"targetStatus": "resolved", "operatorNotes": "Dewatered and reopened"},
     )
     assert res.status_code == 200
-    assert res.json()["report"]["evidenceStatus"] == "resolved"
+    assert res.json()["report"]["evidenceStatus"] == "verified"
+    assert res.json()["report"]["operationalStatus"] == "resolved"
     assert res.json()["report"]["resolvedAt"] is not None
 
 
-def test_simulated_sensor_isolation_and_corroboration(isolated_client):
+def test_simulated_sensor_never_mutates_citizen_evidence(isolated_client):
     sensor_store._client = None
     sensor_store._memory_sensors = []
 
-    # First file a citizen report at Milan Subway (low-HAND corridor)
     rep = isolated_client.post(
         "/api/reports",
         json={
-            "clientReportId": "milan-cit-1",
-            "lat": 19.0837,
-            "lng": 72.8407,
-            "locationName": "Milan Subway West Entry",
-            "hazardType": "subway_flood",
+            "clientReportId": "worli-cit-isolated-1",
+            "lat": 19.0120,
+            "lng": 72.8160,
+            "locationName": "Worli Sea Face Approach",
+            "hazardType": "waterlogging",
             "reportedDepthCm": 38,
             "description": "Water rising",
         },
     )
     assert rep.status_code == 200
     rep_id = rep.json()["report"]["id"]
-    # Note: seed Milan report is near Milan Subway; check sensor ingestion explicitly stays isSimulated=True
-    unauth_sensor = isolated_client.post(
-        "/api/sensors/ingest",
-        json={
-            "deviceId": "SIM-MILAN-01",
-            "locationName": "Milan Subway Sump",
-            "lat": 19.0837,
-            "lng": 72.8407,
-            "depthCm": 45.0,
-            "thresholdCm": 25.0,
-        },
-    )
-    assert unauth_sensor.status_code == 401
+    assert rep.json()["report"]["evidenceStatus"] == "reported"
 
     ing = isolated_client.post(
         "/api/sensors/ingest",
         headers={"X-Operator-Token": settings.operator_passcode},
         json={
-            "deviceId": "SIM-MILAN-01",
-            "locationName": "Milan Subway Sump",
-            "lat": 19.0837,
-            "lng": 72.8407,
+            "deviceId": "SIM-WORLI-01",
+            "locationName": "Worli Outfall Sump (Simulated)",
+            "lat": 19.0120,
+            "lng": 72.8160,
             "depthCm": 45.0,
             "thresholdCm": 25.0,
         },
     )
     assert ing.status_code == 200
-    s_data = ing.json()["sensor"]
-    assert s_data["isSimulated"] is True
-    assert s_data["source"] == "simulated_virtual_sensor"
-    assert s_data["label"] == "Simulated Sensor"
-    assert s_data["thresholdExceeded"] is True
+    assert ing.json()["sensor"]["isSimulated"] is True
+    assert ing.json()["corroboratedReportIds"] == []
 
-    # Verify explain separates predicted risk & flags simulated sensor
-    exp = isolated_client.get("/api/explain?lat=19.0837&lng=72.8407&offline_mode=true")
-    assert exp.status_code == 200
-    assert exp.json()["isSimulatedEvidence"] is True
+    admin_reps = isolated_client.get(
+        "/api/reports/admin", headers={"X-Operator-Token": settings.operator_passcode}
+    ).json()
+    target_rep = next(r for r in admin_reps["reports"] if r["id"] == rep_id)
+    assert target_rep["evidenceStatus"] == "reported"
+    assert any(
+        c["classification"] == "SIMULATED_SCENARIO_CORRELATION" and c["reportId"] == rep_id
+        for c in admin_reps["simulatedCorrelations"]
+    )
 
-    # Ensure simulated sensor did not pollute citizen report count
-    sensors_list = isolated_client.get("/api/sensors").json()
-    assert sensors_list["isSimulatedOnly"] is True
-    assert sensors_list["count"] == 1
-    assert any(r["id"] == rep_id for r in report_store.list_active_reports())
+    exp_sim = isolated_client.get("/api/explain?lat=19.0120&lng=72.8160&offline_mode=true&include_simulated=true")
+    assert exp_sim.status_code == 200
+    assert exp_sim.json()["isSimulatedCorrelation"] is True
+    assert exp_sim.json()["simulatedClassification"] == "SIMULATED_SCENARIO_CORRELATION"
+
+    # Live routing excludes simulated sensors when allowSimulated=False
+    route_live = isolated_client.post(
+        "/api/route",
+        json={
+            "originLat": 18.9398,
+            "originLng": 72.8355,
+            "destLat": 19.0510,
+            "destLng": 72.8291,
+            "vehicleType": "sedan",
+            "offlineMode": False,
+            "allowSimulated": False,
+        },
+    )
+    assert route_live.status_code == 200
+    assert route_live.json()["isSimulated"] is False
+
+    # Clearing simulated sensors leaves zero residual correlation
+    cleared = isolated_client.delete("/api/sensors", headers={"X-Operator-Token": settings.operator_passcode})
+    assert cleared.status_code == 200
+    exp_after = isolated_client.get("/api/explain?lat=19.0120&lng=72.8160&offline_mode=true&include_simulated=true")
+    assert exp_after.json()["isSimulatedCorrelation"] is False
 
 
-def test_hazard_routing_diverges_around_hazardous_corridor(isolated_client):
-    # Build a synthetic hydro_map on the live Mumbai graph where shortest route's middle edge
-    # is deliberately pushed into severe verified hazard while an alternate corridor stays low-risk
+def test_astar_admissible_consistent_dijkstra_equivalence_and_bounds(isolated_client):
+    """Prove A* heuristic is consistent across all GraphML edges and matches Dijkstra optimality."""
     g = app.state.road_graph
-    # Pick a clean origin -> dest pair in South/Central Mumbai
-    origin = (18.9398, 72.8355)  # CSMT
-    dest = (19.0510, 72.8291)    # Lilavati / Bandra
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    hydro_map = {}
+    for edge_tuple in (g.edges(keys=True, data=True) if is_multi else g.edges(data=True)):
+        if is_multi:
+            u, v, k, d = edge_tuple
+            hkey = (u, v, k)
+        else:
+            u, v, d = edge_tuple
+            hkey = (u, v)
+        hydro_map[hkey] = compute_segment_risk(
+            elevation_m=float(d.get("elevation_m", 4.0)),
+            slope_pct=float(d.get("slope_pct", 1.0)),
+            hand_proxy_m=float(d.get("hand_proxy_m", 2.0)),
+            imperviousness_proxy_pct=float(d.get("imperviousness_proxy_pct", 80.0)),
+            drainage_capacity_known=False,
+            structure_class=str(d.get("structure_class", "surface")),
+            rainfall_1h_mm=70.0,
+            tide_height_m=4.6,
+        )
 
-    low_hydro = {
-        (u, v): compute_segment_risk(
+    base_speed_mps = (float(VEHICLE_THRESHOLDS["sedan"]["speed_kmh"]) * 1000.0) / 3600.0
+    max_speed_bound = base_speed_mps * MAX_EDGE_SPEED_MULT
+
+    def _hw_mult(ed: dict) -> float:
+        hw = str(ed.get("highway", "primary"))
+        return 1.35 if hw in ("motorway", "trunk") else (1.1 if hw in ("primary", "primary_link", "trunk_link") else 0.9)
+
+    for edge_tuple in (g.edges(keys=True, data=True) if is_multi else g.edges(data=True)):
+        if is_multi:
+            u, v, k, d = edge_tuple
+        else:
+            u, v, d = edge_tuple
+        u_n, v_n = g.nodes[u], g.nodes[v]
+        chord_m = haversine_m(float(u_n["y"]), float(u_n["x"]), float(v_n["y"]), float(v_n["x"]))
+        length_m = max(float(d.get("length_m", chord_m)), chord_m)
+        base_t = length_m / (base_speed_mps * _hw_mult(d))
+        min_step = chord_m / max_speed_bound
+        assert base_t + 1e-6 >= min_step, f"Base travel time violates heuristic bound on {u}->{v}"
+
+    # Verify A* path length equals exact Dijkstra path length
+    src = find_nearest_node(g, 18.9398, 72.8355)
+    dst = find_nearest_node(g, 19.0510, 72.8291)
+
+    def _std_weight(u: str, v: str, attr: dict) -> float:
+        def _t(ed: dict) -> float:
+            gm = haversine_m(float(g.nodes[u]["y"]), float(g.nodes[u]["x"]), float(g.nodes[v]["y"]), float(g.nodes[v]["x"]))
+            return max(gm, float(ed.get("length_m", 300.0))) / (base_speed_mps * _hw_mult(ed))
+        if is_multi:
+            return min(_t(ed) for ed in attr.values())
+        return _t(attr)
+
+    def _h(n1: str, n2: str) -> float:
+        return haversine_m(float(g.nodes[n1]["y"]), float(g.nodes[n1]["x"]), float(g.nodes[n2]["y"]), float(g.nodes[n2]["x"])) / max_speed_bound
+
+    dijkstra_cost = nx.dijkstra_path_length(g, src, dst, weight=_std_weight)
+    astar_cost = nx.astar_path_length(g, src, dst, heuristic=_h, weight=_std_weight)
+    assert abs(astar_cost - dijkstra_cost) <= 1e-6
+
+    # Out-of-coverage guard (> 2500m) returns structured unsupported response instead of fabricating route
+    ooc = compute_vehicle_safe_and_standard_routes(
+        g,
+        hydro_map,
+        origin_lat=19.9000,
+        origin_lng=73.9000,
+        dest_lat=19.0510,
+        dest_lng=72.8291,
+        vehicle_type="sedan",
+    )
+    assert ooc["coverageSupported"] is False
+    assert ooc["safeRoute"] is None
+    assert str(int(MAX_COVERAGE_SNAP_METERS)) in ooc["unsupportedReason"]
+
+
+def test_hazard_routing_diverges_and_separates_risk_from_exposure_cost(isolated_client):
+    g = app.state.road_graph
+    origin = (18.9398, 72.8355)
+    dest = (19.0510, 72.8291)
+
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    low_hydro = {}
+    for edge_tuple in (g.edges(keys=True, data=True) if is_multi else g.edges(data=True)):
+        if is_multi:
+            u, v, k, d = edge_tuple
+            hkey = (u, v, k)
+        else:
+            u, v, d = edge_tuple
+            hkey = (u, v)
+        res = compute_segment_risk(
             elevation_m=8.0,
             slope_pct=1.5,
-            hand_m=6.0,
-            impervious_pct=70.0,
-            drainage_data_known=True,
+            hand_proxy_m=6.0,
+            imperviousness_proxy_pct=70.0,
+            drainage_capacity_known=True,
             is_elevated=bool(int(d.get("is_elevated", 0))),
             rainfall_1h_mm=5.0,
             tide_height_m=2.5,
         )
-        for u, v, d in g.edges(data=True)
-    }
-    for k in low_hydro:
-        low_hydro[k]["evidence_status"] = "predicted_risk"
-        low_hydro[k]["is_simulated_evidence"] = False
+        res["evidence_status"] = "predicted_risk"
+        res["is_simulated_correlation"] = False
+        low_hydro[hkey] = res
 
     baseline = compute_vehicle_safe_and_standard_routes(
         g,
@@ -174,19 +287,23 @@ def test_hazard_routing_diverges_around_hazardous_corridor(isolated_client):
         vehicle_type="sedan",
     )
     std_coords = baseline["standardRoute"]["geometry"]["coordinates"]
-    assert len(std_coords) >= 4
-
-    # Now mark the midpoint road segment of the baseline shortest path as verified severe hazard!
     mid_pt = std_coords[len(std_coords) // 2]
-    for u, v, d in g.edges(data=True):
+
+    for edge_tuple in (g.edges(keys=True, data=True) if is_multi else g.edges(data=True)):
+        if is_multi:
+            u, v, k, d = edge_tuple
+            hkey = (u, v, k)
+        else:
+            u, v, d = edge_tuple
+            hkey = (u, v)
         u_n, v_n = g.nodes[u], g.nodes[v]
         mlat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
         mlng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
         if abs(mlat - mid_pt[1]) < 0.012 and abs(mlng - mid_pt[0]) < 0.012 and int(d.get("is_elevated", 0)) == 0:
-            low_hydro[(u, v)]["risk_score"] = 90.0
-            low_hydro[(u, v)]["risk_category"] = "severe"
-            low_hydro[(u, v)]["severity"] = "critical"
-            low_hydro[(u, v)]["evidence_status"] = "verified"
+            low_hydro[hkey]["risk_score"] = 90.0
+            low_hydro[hkey]["risk_category"] = "severe"
+            low_hydro[hkey]["severity"] = "critical"
+            low_hydro[hkey]["evidence_status"] = "verified"
 
     rerouted = compute_vehicle_safe_and_standard_routes(
         g,
@@ -197,22 +314,24 @@ def test_hazard_routing_diverges_around_hazardous_corridor(isolated_client):
         dest_lng=dest[1],
         vehicle_type="sedan",
     )
-    assert rerouted["safeRoute"]["strategy"] == "lower_hazard_exposure"
+    assert rerouted["safeRoute"]["strategy"] == "lower_risk_candidate_route"
+    assert rerouted["standardRoute"]["maxRiskScore"] <= 100.0
     assert rerouted["standardRoute"]["maxRiskScore"] > rerouted["safeRoute"]["maxRiskScore"]
-    assert rerouted["comparison"]["riskReductionScore"] > 0
-    assert rerouted["originSnapMeters"] >= 0
-    assert rerouted["destSnapMeters"] >= 0
-    assert len(rerouted["screeningAssumptions"]) >= 3
+    assert rerouted["standardRoute"]["maxExposureCost"] > rerouted["safeRoute"]["maxExposureCost"]
+    assert rerouted["comparison"]["riskScoreReduction"] > 0
+    assert rerouted["comparison"]["exposureCostReduction"] > 0
+    assert "depthReductionCm" not in rerouted["comparison"]
 
 
-def test_missing_drainage_never_scored_as_zero_hazard():
-    edge = {"is_elevated": 0, "hand_m": 2.5}
+def test_missing_drainage_increases_exposure_cost():
+    edge = {"is_elevated": 0, "hand_proxy_m": 2.5, "structure_class": "surface"}
     hydro_known = {
         "risk_score": 20.0,
         "evidence_status": "predicted_risk",
         "data_freshness": "live",
-        "drainage_data_known": True,
-        "hand_m": 2.5,
+        "drainage_capacity_known": True,
+        "hand_proxy_m": 2.5,
+        "structure_class": "surface",
     }
-    hydro_missing = dict(hydro_known, drainage_data_known=False)
+    hydro_missing = dict(hydro_known, drainage_capacity_known=False)
     assert compute_edge_hazard_cost(edge, hydro_missing) > compute_edge_hazard_cost(edge, hydro_known)

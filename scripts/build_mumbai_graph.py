@@ -861,32 +861,36 @@ def _prune_to_edge_budget(g: nx.DiGraph, max_edges: int = 4800) -> nx.DiGraph:
     return _contract_degree_two_chains(g)
 
 
-def try_live_osmnx_enrichment(max_edges: int = 4800) -> nx.DiGraph | None:
+def try_live_osmnx_enrichment(max_edges: int = 7500) -> nx.MultiDiGraph | None:
     """
-    Extract real Greater Mumbai motorway, trunk, and primary roads via OSMnx
-    with full curved geometry preserved, compacted to <5,000 edges and <200 MB RAM.
+    Extract real Greater Mumbai motorway, trunk, primary, secondary, and tertiary roads via OSMnx
+    preserving raw OSM structural tags (osmid, bridge, tunnel, oneway, layer, access, maxspeed, surface),
+    parallel multi-edges where structure differs, EPSG:4326 CRS, and UTM 43N (EPSG:32643) lengths.
     Returns None if OSMnx isn't installed or Overpass is unreachable.
     """
     try:
+        from datetime import datetime, timedelta, timezone
         import osmnx as ox  # type: ignore
+        from pyproj import Transformer
+        from shapely.geometry import LineString
+
+        to_utm = Transformer.from_crs("EPSG:4326", "EPSG:32643", always_xy=True)
 
         ox.settings.use_cache = True
         ox.settings.overpass_endpoint = "https://overpass.kumi.systems/api/"
         ox.settings.overpass_url = ox.settings.overpass_endpoint
-        ox.settings.timeout = 90
-        ox.settings.requests_timeout = 90
-        ox.settings.log_console = True
+        ox.settings.timeout = 45
+        ox.settings.requests_timeout = 45
+        ox.settings.log_console = False
         ox.settings.overpass_rate_limit = False
-        ox.settings.http_user_agent = "FloodGuard-Mumbai/1.0 (+https://github.com/floodguard-mumbai)"
+        ox.settings.http_user_agent = "FloodGuard-Mumbai/2.1 (+https://github.com/floodguard-mumbai)"
 
-        # Strictly motorway, trunk, primary backbone (excludes secondary, tertiary, residential)
-        custom_filter = '["highway"~"motorway|trunk|primary"]'
+        custom_filter = '["highway"~"motorway|trunk|primary|secondary|tertiary"]'
         osmnx_major = int(str(getattr(ox, "__version__", "2.0")).split(".")[0])
 
         overpass_mirrors = [
             "https://overpass.kumi.systems/api/",
             "https://maps.mail.ru/osm/tools/overpass/api/",
-            "https://overpass.private.coffee/api/",
         ]
         raw = None
         last_err: Exception | None = None
@@ -925,13 +929,15 @@ def try_live_osmnx_enrichment(max_edges: int = 4800) -> nx.DiGraph | None:
         del raw
         gc.collect()
 
-        g = nx.DiGraph()
+        ist = timezone(timedelta(hours=5, minutes=30))
+        g = nx.MultiDiGraph()
+        g.graph["crs"] = "EPSG:4326"
+        g.graph["metric_crs"] = "EPSG:32643"
+        g.graph["osm_retrieved_at"] = datetime.now(ist).isoformat()
+
         for nid, data in sub.nodes(data=True):
             lat, lng = float(data["y"]), float(data["x"])
             elev = estimate_mumbai_elevation(lat, lng, False)
-            for h in MUMBAI_HOTSPOTS:
-                if haversine_m(lat, lng, h["lat"], h["lng"]) < 180:
-                    elev = min(elev, h["elevation_m"])
             g.add_node(
                 str(nid),
                 y=round(lat, 6),
@@ -942,37 +948,40 @@ def try_live_osmnx_enrichment(max_edges: int = 4800) -> nx.DiGraph | None:
                 is_elevated=0,
             )
 
-        hw_priority = {
-            "motorway": 5,
-            "trunk": 4,
-            "primary": 3,
-            "secondary": 2,
-            "tertiary": 1,
-        }
-
-        for u, v, _k, data in sub.edges(data=True, keys=True):
+        for u, v, k, data in sub.edges(data=True, keys=True):
             su, sv = str(u), str(v)
             if su == sv:
                 continue
             u_n, v_n = g.nodes[su], g.nodes[sv]
-            length_m = float(data.get("length", haversine_m(u_n["y"], u_n["x"], v_n["y"], v_n["x"])))
 
-            hw_raw = data.get("highway", "secondary")
-            hw = str(hw_raw[0] if isinstance(hw_raw, list) else hw_raw)
+            def _tag_str(val: Any) -> str:
+                if val is None:
+                    return ""
+                if isinstance(val, list):
+                    return ",".join(str(x) for x in val)
+                return str(val)
 
-            # Collapse parallel MultiDiGraph edges cleanly, preferring higher road tier or shorter path
-            if g.has_edge(su, sv):
-                prev_hw = str(g[su][sv].get("highway", "tertiary"))
-                if hw_priority.get(hw, 1) < hw_priority.get(prev_hw, 1):
-                    continue
-                if hw_priority.get(hw, 1) == hw_priority.get(prev_hw, 1) and length_m >= float(g[su][sv]["length_m"]):
-                    continue
+            hw = _tag_str(data.get("highway", "secondary")).split(",")[0]
+            bridge_tag = _tag_str(data.get("bridge", "")).lower()
+            tunnel_tag = _tag_str(data.get("tunnel", "")).lower()
+            layer_tag = _tag_str(data.get("layer", "0"))
+            oneway_tag = _tag_str(data.get("oneway", "False"))
+            access_tag = _tag_str(data.get("access", ""))
+            maxspeed_tag = _tag_str(data.get("maxspeed", ""))
+            surface_tag = _tag_str(data.get("surface", ""))
+            osmid_tag = _tag_str(data.get("osmid", ""))
+            name = _tag_str(data.get("name", "Mumbai Road")).split(",")[0]
 
-            bridge_tag = str(data.get("bridge", "")).lower()
-            layer_tag = str(data.get("layer", "0"))
-            is_elev = 1 if (bridge_tag in ("yes", "viaduct", "true", "1") or layer_tag in ("1", "2", "3")) else 0
+            if tunnel_tag in ("yes", "building_passage", "true", "1") or "tunnel" in name.lower():
+                s_class = "tunnel"
+            elif "subway" in name.lower() or "underpass" in name.lower():
+                s_class = "underpass"
+            elif bridge_tag in ("yes", "viaduct", "true", "1") or (layer_tag in ("1", "2", "3") and not tunnel_tag):
+                s_class = "bridge_approach" if hw.endswith("_link") else "bridge_deck"
+            else:
+                s_class = "surface"
+            is_elev = 1 if s_class == "bridge_deck" else 0
 
-            # Preserve full curved LineString geometry from OSMnx
             if "geometry" in data and data["geometry"] is not None:
                 raw_coords = [[round(float(px), 6), round(float(py), 6)] for px, py in data["geometry"].coords]
                 coords = _simplify_coords(
@@ -981,55 +990,66 @@ def try_live_osmnx_enrichment(max_edges: int = 4800) -> nx.DiGraph | None:
             else:
                 coords = [[round(float(u_n["x"]), 6), round(float(u_n["y"]), 6)], [round(float(v_n["x"]), 6), round(float(v_n["y"]), 6)]]
 
+            utm_pts = [to_utm.transform(float(px), float(py)) for px, py in coords]
+            length_m = max(10.0, float(LineString(utm_pts).length))
+
             mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
             mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
-            avg_elev = 11.5 if is_elev else round((float(u_n["elevation_m"]) + float(v_n["elevation_m"])) / 2.0, 2)
+            avg_elev = round((float(u_n["elevation_m"]) + float(v_n["elevation_m"])) / 2.0, 2)
             elev_diff = abs(float(u_n["elevation_m"]) - float(v_n["elevation_m"]))
             slope = max(0.002, elev_diff / max(length_m, 100.0))
-
-            if is_elev:
-                twi = 2.4
-                basin_factor = 0.08
-            else:
-                raw_twi = math.log(max(80.0, 1200.0 / max(avg_elev, 1.2)) / max(slope, 0.004))
-                twi = round(min(13.2, max(4.5, raw_twi)), 2)
-                basin_factor = 1.0
-                for h in MUMBAI_HOTSPOTS:
-                    d = haversine_m(mid_lat, mid_lng, h["lat"], h["lng"])
-                    if d < 550:
-                        twi = max(twi, h["twi"] * (1.0 - d / 2600.0))
-                        basin_factor = max(basin_factor, h["basin_depth_factor"])
-
-            name = data.get("name", "Mumbai Road")
-            if isinstance(name, list):
-                name = name[0]
 
             g.add_edge(
                 su,
                 sv,
-                edge_id=f"{su}__{sv}",
-                name=str(name),
+                key=k,
+                edge_id=f"{su}__{sv}__{k}",
+                osmid=osmid_tag,
+                name=name,
                 highway=hw,
+                bridge=bridge_tag,
+                tunnel=tunnel_tag,
+                oneway=oneway_tag,
+                layer=layer_tag,
+                access=access_tag,
+                maxspeed=maxspeed_tag,
+                surface=surface_tag,
+                structure_class=s_class,
                 ward=infer_ward(mid_lat, mid_lng),
                 length_m=round(length_m, 1),
                 elevation_m=avg_elev,
                 slope=round(slope, 5),
-                twi=round(twi, 2),
-                basin_factor=round(basin_factor, 3),
+                basin_factor=1.0,
                 is_elevated=is_elev,
                 coords_json=json.dumps(coords),
             )
 
         del sub
         gc.collect()
-
-        # Compact chains & enforce <5,000-edge performance budget
-        g = _contract_degree_two_chains(g)
-        g = _prune_to_edge_budget(g, max_edges=max_edges)
+        if g.number_of_edges() > max_edges:
+            print(f"[OSMnx] Extracted graph has {g.number_of_edges()} edges (exceeds budget {max_edges}); pruning carefully.")
+            # Preserve all bridge/tunnel/trunk/primary corridors within budget
+            ranked = sorted(
+                g.edges(keys=True, data=True),
+                key=lambda e: (
+                    1 if e[3].get("highway") in ("motorway", "trunk", "primary", "secondary") else 0,
+                    float(e[3].get("length_m", 0)),
+                ),
+                reverse=True,
+            )[:max_edges]
+            pruned = nx.MultiDiGraph()
+            pruned.graph.update(g.graph)
+            for u, v, k, d in ranked:
+                if u not in pruned:
+                    pruned.add_node(u, **g.nodes[u])
+                if v not in pruned:
+                    pruned.add_node(v, **g.nodes[v])
+                pruned.add_edge(u, v, key=k, **d)
+            lcc = max(nx.strongly_connected_components(pruned), key=len)
+            g = pruned.subgraph(lcc).copy()
 
         print(
-            f"[OSMnx] Extracted & compacted to {g.number_of_nodes()} nodes, "
-            f"{g.number_of_edges()} edges (curved geometry preserved)."
+            f"[OSMnx] Extracted {g.number_of_nodes()} nodes, {g.number_of_edges()} directed edges (MultiDiGraph, EPSG:4326)."
         )
         return g
     except Exception as exc:
@@ -1078,15 +1098,16 @@ def write_artifacts(g: nx.DiGraph) -> None:
         "rainfall24hMm": 248.0,
         "tideHeightM": 4.68,
         "tideTrend": "peak",
-        "nextHighTideTime": "14:25 IST",
+        "nextHighTideTime": "Scenario High Tide Window",
         "nextHighTideHeightM": 4.74,
         "tidalLockActive": True,
         "drainageEfficiencyPct": 62,
         "source": "cached-monsoon-fallback",
-        "updatedAt": "2026-07-26T14:15:00+05:30",
+        "sourceObservationTimestamp": None,
+        "snapshotCreatedAt": "2026-07-26T14:15:00+05:30",
         "windSpeedKmh": 44.0,
         "humidityPct": 96,
-        "note": "Deterministic Mumbai Peak-Monsoon Spring-Tide Snapshot (Offline Failsafe)",
+        "note": "Deterministic Mumbai Peak-Monsoon Baseline Snapshot (Offline Failsafe; not live gauge telemetry)",
     }
     (DATA_DIR / "monsoon_fallback_snapshot.json").write_text(
         json.dumps(fallback_snapshot, indent=2), encoding="utf-8"

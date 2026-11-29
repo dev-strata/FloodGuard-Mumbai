@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import MapNavigateScreen from './src/screens/MapNavigateScreen';
 import ReportHazardScreen from './src/screens/ReportHazardScreen';
@@ -24,11 +24,17 @@ export default function App() {
   const attemptSync = useCallback(
     async (silent = true) => {
       if (offlineMode) return;
-      const res = await syncOfflineReportQueue(submitMobileFloodReport);
+      const res = await syncOfflineReportQueue(submitMobileFloodReport, { force: !silent });
       await refreshQueue();
       if (!silent) {
         if (res.syncedCount > 0 && res.remainingCount === 0) {
-          Alert.alert('Queue Synced', `${res.syncedCount} offline report(s) uploaded.`);
+          const reconciledIds = res.reconciled
+            .map((r) => `${r.serverId.slice(0, 8)} (${r.evidenceStatus})`)
+            .join(', ');
+          Alert.alert(
+            'Queue Synced',
+            `${res.syncedCount} offline report(s) uploaded${reconciledIds ? `: ${reconciledIds}` : '.'}`
+          );
         } else if (res.remainingCount > 0) {
           Alert.alert(
             'Sync Incomplete',
@@ -48,6 +54,22 @@ export default function App() {
     if (!offlineMode) {
       attemptSync(true);
     }
+  }, [offlineMode, attemptSync]);
+
+  useEffect(() => {
+    if (offlineMode) return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        attemptSync(true);
+      }
+    });
+    const timer = setInterval(() => {
+      attemptSync(true);
+    }, 30000);
+    return () => {
+      sub.remove();
+      clearInterval(timer);
+    };
   }, [offlineMode, attemptSync]);
 
   return (
