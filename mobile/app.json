@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "FloodGuard Mumbai",
+    "slug": "floodguard-mumbai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#020617"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.floodguard.mumbai",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "FloodGuard Mumbai uses your GPS to calculate vehicle-safe flood detours and anchor crowdsourced waterlogging reports.",
+        "NSCameraUsageDescription": "Capture street waterlogging photos for real-time citizen verification."
+      }
+    },
+    "android": {
+      "package": "in.floodguard.mumbai",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#020617"
+      }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow FloodGuard Mumbai to use your location for flood-safe navigation and hazard reporting."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow FloodGuard Mumbai to capture street waterlogging photos."
+        }
+      ]
+    ]
+  }
+}

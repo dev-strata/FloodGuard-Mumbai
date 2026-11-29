@@ -1,0 +1,34 @@
+﻿# Environment & API keys (NEVER commit these)
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+
+# Python virtual environments & cache
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Node, Next.js & Expo build files
+node_modules/
+.next/
+out/
+.expo/
+dist/
+
+# OS & Editor junk
+.DS_Store
+Thumbs.db
+
+# Keys, certificates, local DBs & logs
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+*.sqlite
+*.db
+*.log
+google-services.json

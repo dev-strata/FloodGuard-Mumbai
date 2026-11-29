@@ -1,0 +1,173 @@
+// Shared constants for FloodGuard Mumbai (Web & Mobile)
+// Mirrors backend hydrology & vehicle thresholds
+
+export type VehicleType =
+  | 'pedestrian'
+  | 'two_wheeler'
+  | 'sedan'
+  | 'suv'
+  | 'ambulance'
+  | 'fire_truck';
+
+export type SeverityLevel = 'safe' | 'caution' | 'deep' | 'critical';
+
+export interface VehicleProfile {
+  id: VehicleType;
+  label: string;
+  shortLabel: string;
+  maxSafeDepthCm: number;
+  cautionDepthCm: number;
+  averageSpeedKmh: number;
+  icon: string;
+  description: string;
+  isEmergency?: boolean;
+}
+
+export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
+  pedestrian: {
+    id: 'pedestrian',
+    label: 'On Foot / Pedestrian',
+    shortLabel: 'Walk',
+    maxSafeDepthCm: 15,
+    cautionDepthCm: 8,
+    averageSpeedKmh: 4.5,
+    icon: 'footprints',
+    description: 'Avoids open manhole risk & ankle-deep fast currents (>15 cm)',
+  },
+  two_wheeler: {
+    id: 'two_wheeler',
+    label: '2-Wheeler / Scooter',
+    shortLabel: '2W',
+    maxSafeDepthCm: 15,
+    cautionDepthCm: 10,
+    averageSpeedKmh: 24,
+    icon: 'bike',
+    description: 'Exhaust & air-intake clearance limit: 15 cm',
+  },
+  sedan: {
+    id: 'sedan',
+    label: 'Hatchback / Sedan',
+    shortLabel: 'Car',
+    maxSafeDepthCm: 20,
+    cautionDepthCm: 12,
+    averageSpeedKmh: 28,
+    icon: 'car',
+    description: 'Door-sill & ECU clearance limit: 20 cm',
+  },
+  suv: {
+    id: 'suv',
+    label: 'SUV / High-Clearance',
+    shortLabel: 'SUV',
+    maxSafeDepthCm: 38,
+    cautionDepthCm: 22,
+    averageSpeedKmh: 30,
+    icon: 'truck',
+    description: 'Higher intake clearance: safe up to 38 cm',
+  },
+  ambulance: {
+    id: 'ambulance',
+    label: 'Emergency Ambulance',
+    shortLabel: 'ALS',
+    maxSafeDepthCm: 35,
+    cautionDepthCm: 20,
+    averageSpeedKmh: 38,
+    icon: 'ambulance',
+    description: 'Life-support transit clearance: 35 cm max wading depth',
+    isEmergency: true,
+  },
+  fire_truck: {
+    id: 'fire_truck',
+    label: 'Heavy Rescue / BEST',
+    shortLabel: 'Heavy',
+    maxSafeDepthCm: 65,
+    cautionDepthCm: 40,
+    averageSpeedKmh: 26,
+    icon: 'shield-alert',
+    description: 'High-axle rescue & evacuation unit: safe up to 65 cm',
+    isEmergency: true,
+  },
+};
+
+export const SEVERITY_COLORS: Record<
+  SeverityLevel,
+  { hex: string; bg: string; text: string; border: string; label: string; range: string }
+> = {
+  safe: {
+    hex: '#10B981',
+    bg: 'rgba(16, 185, 129, 0.14)',
+    text: '#34D399',
+    border: 'rgba(16, 185, 129, 0.35)',
+    label: 'Passable',
+    range: '< 10 cm',
+  },
+  caution: {
+    hex: '#F59E0B',
+    bg: 'rgba(245, 158, 11, 0.15)',
+    text: '#FBBF24',
+    border: 'rgba(245, 158, 11, 0.4)',
+    label: 'Caution',
+    range: '10–20 cm',
+  },
+  deep: {
+    hex: '#F97316',
+    bg: 'rgba(249, 115, 22, 0.16)',
+    text: '#FB923C',
+    border: 'rgba(249, 115, 22, 0.42)',
+    label: 'Deep Water',
+    range: '20–40 cm',
+  },
+  critical: {
+    hex: '#EF4444',
+    bg: 'rgba(239, 68, 68, 0.18)',
+    text: '#F87171',
+    border: 'rgba(239, 68, 68, 0.48)',
+    label: 'Tidal Lock / Critical',
+    range: '> 40 cm',
+  },
+};
+
+export const MUMBAI_CENTER = {
+  lat: 19.0596,
+  lng: 72.8656,
+  zoom: 11.8,
+};
+
+export const MUMBAI_BOUNDS: [[number, number], [number, number]] = [
+  [72.75, 18.88],
+  [73.02, 19.29],
+];
+
+export interface MumbaiLandmark {
+  id: string;
+  name: string;
+  area: string;
+  lat: number;
+  lng: number;
+  ward: string;
+}
+
+export const MUMBAI_QUICK_ORIGINS: MumbaiLandmark[] = [
+  { id: 'csmt', name: 'CSMT Railway Terminus', area: 'Fort', lat: 18.9398, lng: 72.8355, ward: 'A' },
+  { id: 'dadar', name: 'Dadar TT Circle', area: 'Dadar East', lat: 19.0178, lng: 72.8478, ward: 'F/S' },
+  { id: 'bkc', name: 'Bandra Kurla Complex', area: 'BKC', lat: 19.0653, lng: 72.8682, ward: 'H/E' },
+  { id: 'andheri', name: 'Andheri Station West', area: 'Andheri', lat: 19.1197, lng: 72.8464, ward: 'K/W' },
+  { id: 'powai', name: 'IIT Bombay / Powai', area: 'Powai', lat: 19.1334, lng: 72.9133, ward: 'S' },
+  { id: 'borivali', name: 'Borivali Station', area: 'Borivali', lat: 19.2291, lng: 72.8573, ward: 'R/C' },
+];
+
+export const MUMBAI_HOSPITALS_META = [
+  { id: 'kem', name: 'KEM Hospital', ward: 'F/S', lat: 19.0016, lng: 72.8415, beds: 2250, traumaLevel: 'Level-1' },
+  { id: 'sion', name: 'Sion Hospital (LTMGH)', ward: 'F/N', lat: 19.0365, lng: 72.8602, beds: 1412, traumaLevel: 'Level-1' },
+  { id: 'nair', name: 'BYL Nair Hospital', ward: 'E', lat: 18.9742, lng: 72.8226, beds: 1800, traumaLevel: 'Level-1' },
+  { id: 'jj', name: 'JJ Hospital', ward: 'B', lat: 18.9632, lng: 72.8336, beds: 1352, traumaLevel: 'Level-1' },
+  { id: 'lilavati', name: 'Lilavati Hospital', ward: 'H/W', lat: 19.0510, lng: 72.8291, beds: 323, traumaLevel: 'Tertiary' },
+  { id: 'hinduja', name: 'P.D. Hinduja Hospital', ward: 'G/N', lat: 19.0335, lng: 72.8384, beds: 400, traumaLevel: 'Tertiary' },
+  { id: 'cooper', name: 'RN Cooper Hospital', ward: 'K/W', lat: 19.1076, lng: 72.8371, beds: 700, traumaLevel: 'Level-2' },
+  { id: 'kokilaben', name: 'Kokilaben Ambani Hospital', ward: 'K/W', lat: 19.1313, lng: 72.8250, beds: 750, traumaLevel: 'Level-1' },
+  { id: 'nanavati', name: 'Nanavati Max Hospital', ward: 'K/W', lat: 19.0956, lng: 72.8404, beds: 350, traumaLevel: 'Tertiary' },
+  { id: 'rajawadi', name: 'Rajawadi Hospital', ward: 'N', lat: 19.0771, lng: 72.9056, beds: 596, traumaLevel: 'Level-2' },
+  { id: 'shatabdi', name: 'Shatabdi Hospital', ward: 'R/S', lat: 19.2059, lng: 72.8414, beds: 320, traumaLevel: 'Level-2' },
+  { id: 'fortis_mulund', name: 'Fortis Hospital Mulund', ward: 'T', lat: 19.1604, lng: 72.9412, beds: 315, traumaLevel: 'Tertiary' },
+] as const;
+
+export const FLOOD_GATE_THRESHOLD_TIDE_M = 4.2; // BMC tidal lock warning threshold (~4.2m+ Arabian Sea tide)

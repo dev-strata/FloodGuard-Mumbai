@@ -1,0 +1,480 @@
+'use client';
+
+import React, { useEffect, useRef } from 'react';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { MUMBAI_CENTER, SEVERITY_COLORS } from '@shared/constants';
+import type {
+  CitizenFloodReport,
+  HotspotStatus,
+  MedicalIsolationResponse,
+  RiskGridResponse,
+  RouteResponse,
+  UserRole,
+} from '@shared/types';
+
+const DARK_STYLE =
+  process.env.NEXT_PUBLIC_MAP_STYLE_DARK ||
+  'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const LIGHT_STYLE =
+  process.env.NEXT_PUBLIC_MAP_STYLE_LIGHT ||
+  'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+
+interface MapCanvasProps {
+  theme: 'dark' | 'light';
+  role: UserRole;
+  riskGrid: RiskGridResponse | null;
+  hotspots: HotspotStatus[];
+  routeResult: RouteResponse | null;
+  isolation: MedicalIsolationResponse | null;
+  reports: CitizenFloodReport[];
+  pickMode: 'origin' | 'dest' | 'report' | null;
+  originCoord: { lat: number; lng: number } | null;
+  destCoord: { lat: number; lng: number } | null;
+  onMapClick: (lat: number, lng: number) => void;
+  focusTarget?: { lat: number; lng: number; zoom?: number } | null;
+}
+
+function makeCirclePolygon(lat: number, lng: number, radiusM: number, steps = 32): number[][] {
+  const coords: number[][] = [];
+  const earthR = 6371000;
+  const latRad = (lat * Math.PI) / 180;
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / steps) * 2 * Math.PI;
+    const dLat = (radiusM * Math.cos(angle)) / earthR;
+    const dLng = (radiusM * Math.sin(angle)) / (earthR * Math.cos(latRad));
+    coords.push([lng + (dLng * 180) / Math.PI, lat + (dLat * 180) / Math.PI]);
+  }
+  return coords;
+}
+
+export default function MapCanvas({
+  theme,
+  role,
+  riskGrid,
+  hotspots,
+  routeResult,
+  isolation,
+  reports,
+  pickMode,
+  originCoord,
+  destCoord,
+  onMapClick,
+  focusTarget,
+}: MapCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const styleLoadedRef = useRef(false);
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
+
+  // Store latest data so style-switches can re-apply layers cleanly
+  const latestDataRef = useRef({
+    riskGrid,
+    hotspots,
+    routeResult,
+    isolation,
+    reports,
+    role,
+    originCoord,
+    destCoord,
+  });
+  latestDataRef.current = {
+    riskGrid,
+    hotspots,
+    routeResult,
+    isolation,
+    reports,
+    role,
+    originCoord,
+    destCoord,
+  };
+
+  const syncMapSourcesAndLayers = (map: maplibregl.Map) => {
+    const d = latestDataRef.current;
+
+    // 1. Risk Grid Road Network
+    const riskGeoJson: GeoJSON.FeatureCollection = d.riskGrid
+      ? {
+          type: 'FeatureCollection',
+          features: d.riskGrid.features as unknown as GeoJSON.Feature[],
+        }
+      : { type: 'FeatureCollection', features: [] };
+
+    if (!map.getSource('risk-grid')) {
+      map.addSource('risk-grid', { type: 'geojson', data: riskGeoJson });
+      map.addLayer({
+        id: 'risk-grid-glow',
+        type: 'line',
+        source: 'risk-grid',
+        filter: ['in', ['get', 'severity'], ['literal', ['deep', 'critical']]],
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'severity'],
+            'critical',
+            '#EF4444',
+            'deep',
+            '#F97316',
+            '#F59E0B',
+          ],
+          'line-width': 11,
+          'line-opacity': 0.22,
+          'line-blur': 4,
+        },
+      });
+      map.addLayer({
+        id: 'risk-grid-lines',
+        type: 'line',
+        source: 'risk-grid',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'severity'],
+            'critical',
+            SEVERITY_COLORS.critical.hex,
+            'deep',
+            SEVERITY_COLORS.deep.hex,
+            'caution',
+            SEVERITY_COLORS.caution.hex,
+            SEVERITY_COLORS.safe.hex,
+          ],
+          'line-width': [
+            'match',
+            ['get', 'severity'],
+            'critical',
+            5.2,
+            'deep',
+            4.5,
+            'caution',
+            3.8,
+            3.0,
+          ],
+          'line-opacity': 0.88,
+        },
+      });
+    } else {
+      (map.getSource('risk-grid') as maplibregl.GeoJSONSource).setData(riskGeoJson);
+    }
+
+    // 2. Medical Isolation Zones (visible in emergency/civic roles)
+    const isoFeatures: GeoJSON.Feature[] =
+      d.isolation && (d.role === 'emergency' || d.role === 'civic')
+        ? d.isolation.isolationZones.map((z) => ({
+            type: 'Feature',
+            geometry: {
+              type: 'Polygon',
+              coordinates: [makeCirclePolygon(z.centerLat, z.centerLng, z.radiusM)],
+            },
+            properties: { status: z.status, name: z.name },
+          }))
+        : [];
+    const isoGeoJson: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: isoFeatures,
+    };
+    if (!map.getSource('isolation-zones')) {
+      map.addSource('isolation-zones', { type: 'geojson', data: isoGeoJson });
+      map.addLayer({
+        id: 'isolation-zones-fill',
+        type: 'fill',
+        source: 'isolation-zones',
+        paint: {
+          'fill-color': [
+            'match',
+            ['get', 'status'],
+            'isolated',
+            '#EF4444',
+            '#F97316',
+          ],
+          'fill-opacity': 0.18,
+        },
+      });
+      map.addLayer({
+        id: 'isolation-zones-outline',
+        type: 'line',
+        source: 'isolation-zones',
+        paint: {
+          'line-color': '#F87171',
+          'line-width': 1.5,
+          'line-dasharray': [3, 2],
+          'line-opacity': 0.75,
+        },
+      });
+    } else {
+      (map.getSource('isolation-zones') as maplibregl.GeoJSONSource).setData(isoGeoJson);
+    }
+
+    // 3. Standard Route (dashed comparison)
+    const stdGeoJson: GeoJSON.FeatureCollection =
+      d.routeResult?.standardRoute?.found
+        ? {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                geometry: d.routeResult.standardRoute.geometry,
+                properties: {},
+              },
+            ],
+          }
+        : { type: 'FeatureCollection', features: [] };
+
+    if (!map.getSource('standard-route')) {
+      map.addSource('standard-route', { type: 'geojson', data: stdGeoJson });
+      map.addLayer({
+        id: 'standard-route-line',
+        type: 'line',
+        source: 'standard-route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#94A3B8',
+          'line-width': 4,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.75,
+        },
+      });
+    } else {
+      (map.getSource('standard-route') as maplibregl.GeoJSONSource).setData(stdGeoJson);
+    }
+
+    // 4. Vehicle-Clearance Safe Route (glowing cyan/emerald path)
+    const safeGeoJson: GeoJSON.FeatureCollection =
+      d.routeResult?.safeRoute?.found
+        ? {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                geometry: d.routeResult.safeRoute.geometry,
+                properties: {},
+              },
+            ],
+          }
+        : { type: 'FeatureCollection', features: [] };
+
+    if (!map.getSource('safe-route')) {
+      map.addSource('safe-route', { type: 'geojson', data: safeGeoJson });
+      map.addLayer({
+        id: 'safe-route-glow',
+        type: 'line',
+        source: 'safe-route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#38BDF8',
+          'line-width': 13,
+          'line-opacity': 0.28,
+          'line-blur': 4,
+        },
+      });
+      map.addLayer({
+        id: 'safe-route-line',
+        type: 'line',
+        source: 'safe-route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#22D3EE',
+          'line-width': 5.5,
+          'line-opacity': 0.96,
+        },
+      });
+    } else {
+      (map.getSource('safe-route') as maplibregl.GeoJSONSource).setData(safeGeoJson);
+    }
+
+    // 5. DOM Markers for Hotspots, Hospitals, Standby Ambulances, Reports, Origin/Dest
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
+    // Hotspot pins
+    d.hotspots.forEach((spot) => {
+      if (spot.depthCm < 8) return;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `${spot.name} (${spot.depthCm.toFixed(0)} cm)`;
+      const col = SEVERITY_COLORS[spot.severity].hex;
+      el.className = 'group relative flex items-center justify-center cursor-pointer';
+      el.innerHTML = `
+        <span style="background:${col};" class="w-3.5 h-3.5 rounded-full border-2 border-slate-950 shadow-lg block"></span>
+        ${
+          spot.severity === 'critical'
+            ? `<span style="background:${col};" class="animate-ping absolute w-5 h-5 rounded-full opacity-45"></span>`
+            : ''
+        }
+      `;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onMapClickRef.current(spot.lat, spot.lng);
+      });
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([spot.lng, spot.lat])
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
+
+    // Hospitals & Ambulance Standby Pins in Emergency Mode
+    if (d.isolation && (d.role === 'emergency' || d.role === 'civic')) {
+      d.isolation.hospitals.forEach((h) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = `${h.name} — ${h.isolationSeverity.toUpperCase()}`;
+        const ringColor =
+          h.isolationSeverity === 'isolated'
+            ? '#EF4444'
+            : h.isolationSeverity === 'restricted'
+            ? '#F59E0B'
+            : '#10B981';
+        el.innerHTML = `
+          <div style="border-color:${ringColor};" class="px-1.5 py-0.5 rounded-md bg-slate-950/90 border-2 text-[10px] font-bold text-white shadow-lg flex items-center gap-1 cursor-pointer">
+            <span style="color:${ringColor};">+</span>
+            <span class="hidden sm:inline max-w-[90px] truncate">${h.name.replace(' Hospital', '')}</span>
+          </div>
+        `;
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onMapClickRef.current(h.lat, h.lng);
+        });
+        markersRef.current.push(
+          new maplibregl.Marker({ element: el }).setLngLat([h.lng, h.lat]).addTo(map)
+        );
+      });
+
+      d.isolation.standbyPins.forEach((pin) => {
+        const el = document.createElement('div');
+        el.title = `${pin.callsign}: ${pin.reason}`;
+        el.innerHTML = `
+          <div class="px-1.5 py-0.5 rounded-full bg-sky-500 text-slate-950 text-[9px] font-mono font-bold shadow-lg border border-white/70">
+            108
+          </div>
+        `;
+        markersRef.current.push(
+          new maplibregl.Marker({ element: el }).setLngLat([pin.lng, pin.lat]).addTo(map)
+        );
+      });
+    }
+
+    // Citizen Report Pins
+    d.reports.forEach((r) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `Citizen Report: ${r.locationName} (${r.reportedDepthCm} cm)`;
+      el.innerHTML = `
+        <div class="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center border-2 border-slate-950 shadow-md cursor-pointer">
+          !
+        </div>
+      `;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onMapClickRef.current(r.lat, r.lng);
+      });
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([r.lng, r.lat]).addTo(map)
+      );
+    });
+
+    // Origin & Destination Route Pins
+    if (d.originCoord) {
+      const el = document.createElement('div');
+      el.innerHTML = `<div class="px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] font-bold border-2 border-slate-950 shadow-xl">START</div>`;
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el })
+          .setLngLat([d.originCoord.lng, d.originCoord.lat])
+          .addTo(map)
+      );
+    }
+    if (d.destCoord) {
+      const el = document.createElement('div');
+      el.innerHTML = `<div class="px-2 py-0.5 rounded-full bg-sky-400 text-slate-950 text-[10px] font-bold border-2 border-slate-950 shadow-xl">DEST</div>`;
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el })
+          .setLngLat([d.destCoord.lng, d.destCoord.lat])
+          .addTo(map)
+      );
+    }
+  };
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: theme === 'dark' ? DARK_STYLE : LIGHT_STYLE,
+      center: [MUMBAI_CENTER.lng, MUMBAI_CENTER.lat],
+      zoom: MUMBAI_CENTER.zoom,
+      pitch: 24,
+      attributionControl: false,
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
+
+    map.on('load', () => {
+      styleLoadedRef.current = true;
+      syncMapSourcesAndLayers(map);
+    });
+
+    map.on('click', (e) => {
+      onMapClickRef.current(e.lngLat.lat, e.lngLat.lng);
+    });
+
+    mapRef.current = map;
+    return () => {
+      markersRef.current.forEach((m) => m.remove());
+      map.remove();
+      mapRef.current = null;
+      styleLoadedRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Switch Vector Tiles on Dark/Light toggle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    styleLoadedRef.current = false;
+    map.setStyle(theme === 'dark' ? DARK_STYLE : LIGHT_STYLE);
+    map.once('styledata', () => {
+      styleLoadedRef.current = true;
+      syncMapSourcesAndLayers(map);
+    });
+  }, [theme]);
+
+  // Re-sync GeoJSON & Markers whenever data changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    syncMapSourcesAndLayers(map);
+  }, [riskGrid, hotspots, routeResult, isolation, reports, role, originCoord, destCoord]);
+
+  // Fly to focus target when user selects a hotspot/hospital/action
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusTarget) return;
+    map.flyTo({
+      center: [focusTarget.lng, focusTarget.lat],
+      zoom: focusTarget.zoom ?? 13.8,
+      duration: 900,
+    });
+  }, [focusTarget]);
+
+  return (
+    <div className="relative w-full h-full">
+      <div
+        ref={containerRef}
+        className={`w-full h-full ${pickMode ? 'cursor-crosshair' : ''}`}
+      />
+      {pickMode && (
+        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-sky-500 text-slate-950 text-xs font-semibold shadow-xl">
+          Click anywhere on the Mumbai map to set{' '}
+          {pickMode === 'origin'
+            ? 'Origin'
+            : pickMode === 'dest'
+            ? 'Destination'
+            : 'Flood Report Pin'}
+        </div>
+      )}
+    </div>
+  );
+}

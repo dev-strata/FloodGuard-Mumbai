@@ -1,0 +1,15 @@
+{
+  "rainfallMmHr": 96.5,
+  "rainfall24hMm": 248.0,
+  "tideHeightM": 4.68,
+  "tideTrend": "peak",
+  "nextHighTideTime": "14:25 IST",
+  "nextHighTideHeightM": 4.74,
+  "tidalLockActive": true,
+  "drainageEfficiencyPct": 62,
+  "source": "cached-monsoon-fallback",
+  "updatedAt": "2026-07-26T14:15:00+05:30",
+  "windSpeedKmh": 44.0,
+  "humidityPct": 96,
+  "note": "Deterministic Mumbai Peak-Monsoon Spring-Tide Snapshot (Offline Failsafe)"
+}

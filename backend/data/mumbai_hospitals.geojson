@@ -1,0 +1,233 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8415,
+          19.0016
+        ]
+      },
+      "properties": {
+        "id": "kem",
+        "name": "KEM Hospital",
+        "ward": "F/S",
+        "lat": 19.0016,
+        "lng": 72.8415,
+        "beds": 2250,
+        "trauma_level": "Level-1"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8602,
+          19.0365
+        ]
+      },
+      "properties": {
+        "id": "sion",
+        "name": "Sion Hospital (LTMGH)",
+        "ward": "F/N",
+        "lat": 19.0365,
+        "lng": 72.8602,
+        "beds": 1412,
+        "trauma_level": "Level-1"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8226,
+          18.9742
+        ]
+      },
+      "properties": {
+        "id": "nair",
+        "name": "BYL Nair Hospital",
+        "ward": "E",
+        "lat": 18.9742,
+        "lng": 72.8226,
+        "beds": 1800,
+        "trauma_level": "Level-1"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8336,
+          18.9632
+        ]
+      },
+      "properties": {
+        "id": "jj",
+        "name": "JJ Hospital",
+        "ward": "B",
+        "lat": 18.9632,
+        "lng": 72.8336,
+        "beds": 1352,
+        "trauma_level": "Level-1"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8291,
+          19.051
+        ]
+      },
+      "properties": {
+        "id": "lilavati",
+        "name": "Lilavati Hospital",
+        "ward": "H/W",
+        "lat": 19.051,
+        "lng": 72.8291,
+        "beds": 323,
+        "trauma_level": "Tertiary"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8384,
+          19.0335
+        ]
+      },
+      "properties": {
+        "id": "hinduja",
+        "name": "P.D. Hinduja Hospital",
+        "ward": "G/N",
+        "lat": 19.0335,
+        "lng": 72.8384,
+        "beds": 400,
+        "trauma_level": "Tertiary"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8371,
+          19.1076
+        ]
+      },
+      "properties": {
+        "id": "cooper",
+        "name": "RN Cooper Hospital",
+        "ward": "K/W",
+        "lat": 19.1076,
+        "lng": 72.8371,
+        "beds": 700,
+        "trauma_level": "Level-2"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.825,
+          19.1313
+        ]
+      },
+      "properties": {
+        "id": "kokilaben",
+        "name": "Kokilaben Ambani Hospital",
+        "ward": "K/W",
+        "lat": 19.1313,
+        "lng": 72.825,
+        "beds": 750,
+        "trauma_level": "Level-1"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8404,
+          19.0956
+        ]
+      },
+      "properties": {
+        "id": "nanavati",
+        "name": "Nanavati Max Hospital",
+        "ward": "K/W",
+        "lat": 19.0956,
+        "lng": 72.8404,
+        "beds": 350,
+        "trauma_level": "Tertiary"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.9056,
+          19.0771
+        ]
+      },
+      "properties": {
+        "id": "rajawadi",
+        "name": "Rajawadi Hospital",
+        "ward": "N",
+        "lat": 19.0771,
+        "lng": 72.9056,
+        "beds": 596,
+        "trauma_level": "Level-2"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.8414,
+          19.2059
+        ]
+      },
+      "properties": {
+        "id": "shatabdi",
+        "name": "Shatabdi Hospital",
+        "ward": "R/S",
+        "lat": 19.2059,
+        "lng": 72.8414,
+        "beds": 320,
+        "trauma_level": "Level-2"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          72.9412,
+          19.1604
+        ]
+      },
+      "properties": {
+        "id": "fortis_mulund",
+        "name": "Fortis Hospital Mulund",
+        "ward": "T",
+        "lat": 19.1604,
+        "lng": 72.9412,
+        "beds": 315,
+        "trauma_level": "Tertiary"
+      }
+    }
+  ]
+}
