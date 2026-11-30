@@ -1,5 +1,5 @@
-import CommandWorkspace from '@/components/CommandWorkspace';
+import CivicWorkspace from '@/components/civic/CivicWorkspace';
 
 export default function AdminPage() {
-  return <CommandWorkspace persona="admin" />;
+  return <CivicWorkspace />;
 }

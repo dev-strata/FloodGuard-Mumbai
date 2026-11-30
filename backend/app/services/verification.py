@@ -187,9 +187,10 @@ def resolve_corridor_evidence(
             if rank > best_rank:
                 best_rank = rank
                 best_status = ev_status
-            d = float(r.get("reportedDepthCm", 0.0))
-            if best_report_depth_cm is None or d > best_report_depth_cm:
-                best_report_depth_cm = d
+            if not r.get("depthUnknown") and r.get("reportedDepthCm") is not None:
+                d = float(r["reportedDepthCm"])
+                if best_report_depth_cm is None or d > best_report_depth_cm:
+                    best_report_depth_cm = d
 
     for s in sensors:
         if s.get("thresholdExceeded") and _geodesic_m(lat, lng, float(s["lat"]), float(s["lng"])) <= radius_m:

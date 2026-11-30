@@ -236,3 +236,101 @@ def test_what_if_scenario_compare_isolated_from_real_memory(isolated_client):
     assert after_ev["realOutcomesCount"] == before_ev["realOutcomesCount"]
     assert after_ev["excludedSimulatedCount"] == before_ev["excludedSimulatedCount"]
     assert after_arch["snapshotsCount"] == before_arch["snapshotsCount"]
+
+
+def test_audit_log_assessment_and_citizen_report_tracking(isolated_client):
+    # Unauthenticated audit log must reject cleanly
+    assert isolated_client.get("/api/audit-log").status_code == 401
+    assert (
+        isolated_client.post(
+            "/api/audit-log/assessment",
+            json={"actionId": "act-1", "ward": "F/S", "targetLocation": "Hindmata", "decision": "reviewed"},
+        ).status_code
+        == 401
+    )
+
+    # Citizen submits report selecting "I don't know depth" (depthUnknown=True)
+    sub = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "track-unknown-depth-1",
+            "lat": 19.0125,
+            "lng": 72.8165,
+            "locationName": "Worli Depot Track Spot",
+            "hazardType": "waterlogging",
+            "depthUnknown": True,
+            "description": "Standing water across slow lane",
+            "vehicleStuck": False,
+        },
+    )
+    assert sub.status_code == 200
+    body = sub.json()
+    rep = body["report"]
+    track_token = body["trackingToken"]
+    assert track_token and "." in track_token
+    assert rep["depthUnknown"] is True
+    assert rep["reportedDepthCm"] is None
+    assert "creatorTokenHash" not in rep
+
+    # Genuine zero-depth observation must be distinguishable from depthUnknown
+    sub_zero = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "track-zero-depth-1",
+            "lat": 19.0190,
+            "lng": 72.8190,
+            "locationName": "Worli Cleared Drain Corner",
+            "hazardType": "waterlogging",
+            "reportedDepthCm": 0.0,
+            "depthUnknown": False,
+            "description": "Drained dry at check time",
+            "vehicleStuck": False,
+        },
+    )
+    assert sub_zero.status_code == 200
+    assert sub_zero.json()["report"]["depthUnknown"] is False
+    assert sub_zero.json()["report"]["reportedDepthCm"] == 0.0
+
+    # Operator resolves report operationally (sets operationalStatus='resolved')
+    isolated_client.post(
+        f"/api/reports/{rep['id']}/transition",
+        headers=_op_headers(),
+        json={"targetStatus": "verified", "operatorNotes": "Verified field unit"},
+    )
+    isolated_client.post(
+        f"/api/reports/{rep['id']}/transition",
+        headers=_op_headers(),
+        json={"targetStatus": "resolved", "operatorNotes": "Drained cleanly"},
+    )
+
+    # Raw IDOR lookup without signed receipt token MUST fail closed with 403
+    assert isolated_client.get(f"/api/reports/track?ids={rep['id']}").status_code == 403
+    assert isolated_client.get(f"/api/reports/track?tokens={rep['id']}.forgedsignature").status_code == 403
+
+    # Signed tracking token reveals lifecycle status progression strictly to receipt holder
+    tracked = isolated_client.get(f"/api/reports/track?tokens={track_token}").json()["reports"]
+    assert len(tracked) == 1
+    assert tracked[0]["evidenceStatus"] == "verified"
+    assert tracked[0]["operationalStatus"] == "resolved"
+    assert tracked[0]["depthUnknown"] is True
+    assert tracked[0]["reportedDepthCm"] is None
+    assert "operatorNotes" not in tracked[0]
+    assert "creatorTokenHash" not in tracked[0]
+
+    # Operator records playbook assessment note in immutable audit log
+    assess = isolated_client.post(
+        "/api/audit-log/assessment",
+        headers=_op_headers(),
+        json={
+            "actionId": "pb-hindmata-1",
+            "ward": "F/S",
+            "targetLocation": "Hindmata Junction",
+            "decision": "reviewed",
+            "notes": "Inspected sump recommendation cleanly.",
+        },
+    )
+    assert assess.status_code == 200
+    audit_resp = isolated_client.get("/api/audit-log", headers=_op_headers()).json()
+    assert len(audit_resp["entries"]) >= 3
+    assert audit_resp["entries"][0]["action"] == "playbook_reviewed"
+    assert "appEnv" in audit_resp["securitySummary"]

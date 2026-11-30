@@ -3,6 +3,8 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -13,6 +15,8 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
+import type { HazardType } from '../../../shared/types';
+import { URBAN_PALETTE } from '../lib/constants';
 import { submitMobileFloodReport } from '../lib/api';
 import {
   enqueueOfflineReport,
@@ -21,350 +25,286 @@ import {
 } from '../lib/offlineCache';
 
 interface ReportHazardScreenProps {
-  isDark: boolean;
   offlineMode: boolean;
   queuedReports: QueuedFloodReport[];
   onQueueChanged: () => Promise<void>;
   onRetrySync: () => Promise<void>;
+  onClose: () => void;
   onReportSubmitted: () => void;
 }
 
+const HAZARD_CATEGORIES: Array<{ value: HazardType; label: string }> = [
+  { value: 'waterlogging', label: 'Waterlogged Road' },
+  { value: 'subway_flood', label: 'Subway / Underpass' },
+  { value: 'drain_overflow', label: 'Drain Overflow' },
+  { value: 'road_closure', label: 'Road Blocked' },
+];
+
 const DEPTH_PRESETS = [
-  { label: 'Ankle (15 cm)', cm: 15, color: '#F59E0B' },
-  { label: 'Bumper (30 cm)', cm: 30, color: '#F97316' },
-  { label: 'Waist (50 cm)', cm: 50, color: '#EF4444' },
+  { label: 'Ankle (~15 cm)', cm: 15 },
+  { label: 'Bumper (~30 cm)', cm: 30 },
+  { label: 'Waist (~50 cm)', cm: 50 },
 ];
 
 export default function ReportHazardScreen({
-  isDark,
   offlineMode,
   queuedReports,
   onQueueChanged,
   onRetrySync,
+  onClose,
   onReportSubmitted,
 }: ReportHazardScreenProps) {
   const [lat, setLat] = useState(19.0076);
   const [lng, setLng] = useState(72.8424);
   const [gpsStatus, setGpsStatus] = useState('Default: Hindmata, Dadar (Tap GPS to lock)');
   const [locationName, setLocationName] = useState('');
-  const [depthCm, setDepthCm] = useState(30);
+  const [hazardType, setHazardType] = useState<HazardType>('waterlogging');
+  const [depthUnknown, setDepthUnknown] = useState(false);
+  const [depthCm, setDepthCm] = useState(25);
   const [description, setDescription] = useState('');
   const [vehicleStuck, setVehicleStuck] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [syncing, setSyncing] = useState(false);
 
   const lockGps = async () => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Location Permission', 'Enable GPS to tag exact Mumbai flood coordinates.');
+        Alert.alert('Location Permission', 'Enable GPS to tag exact Mumbai coordinates.');
         return;
       }
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
       setLat(pos.coords.latitude);
       setLng(pos.coords.longitude);
-      setGpsStatus(
-        `GPS Locked: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`
-      );
+      setGpsStatus(`GPS Locked (±${Math.round(pos.coords.accuracy || 15)}m)`);
     } catch {
       Alert.alert('GPS Unavailable', 'Using last selected Mumbai coordinate.');
     }
   };
 
-  const capturePhoto = async () => {
+  const pickPhoto = async (fromGallery: boolean) => {
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Camera Permission', 'Camera access lets you attach street flood evidence.');
-        return;
-      }
-      const result = await ImagePicker.launchCameraAsync({
-        quality: 0.35,
-        base64: true,
-      });
-      if (!result.canceled && result.assets[0]) {
-        setPhotoUri(result.assets[0].uri);
-        setPhotoBase64(result.assets[0].base64 || null);
+      if (fromGallery) {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (perm.status !== 'granted') return;
+        const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.35, base64: true });
+        if (!result.canceled && result.assets[0]) {
+          setPhotoUri(result.assets[0].uri);
+          setPhotoBase64(result.assets[0].base64 || null);
+        }
+      } else {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (perm.status !== 'granted') return;
+        const result = await ImagePicker.launchCameraAsync({ quality: 0.35, base64: true });
+        if (!result.canceled && result.assets[0]) {
+          setPhotoUri(result.assets[0].uri);
+          setPhotoBase64(result.assets[0].base64 || null);
+        }
       }
     } catch {
-      Alert.alert('Camera Unavailable', 'You can still submit the GPS hazard report.');
+      Alert.alert('Photo Unavailable', 'You can submit the report without an attachment.');
     }
   };
 
   const handleSubmit = async () => {
+    const cleanName = locationName.trim();
+    if (cleanName.length < 2) {
+      Alert.alert('Missing Location', 'Enter a street, subway, or junction name (min 2 chars).');
+      return;
+    }
     setSubmitting(true);
     const clientReportId = generateClientReportId();
     const payload = {
       clientReportId,
       lat,
       lng,
-      locationName: locationName.trim() || 'Mumbai Citizen Street Report',
-      reportedDepthCm: depthCm,
-      description: description.trim() || 'Crowdsourced street waterlogging hazard.',
+      locationName: cleanName,
+      hazardType,
+      reportedDepthCm: depthUnknown ? undefined : depthCm,
+      depthUnknown,
+      description: description.trim() || 'Citizen-reported waterlogging hazard.',
       vehicleStuck,
       photoBase64,
     };
 
     try {
-      if (offlineMode) {
-        throw new Error('Offline mode active');
-      }
+      if (offlineMode) throw new Error('Offline mode active');
       await submitMobileFloodReport(payload);
-      Alert.alert(
-        'Report Submitted',
-        'Recorded anonymously as Reported (unverified until corroborated).'
-      );
-      setLocationName('');
-      setDescription('');
-      setPhotoUri(null);
-      setPhotoBase64(null);
+      Alert.alert('Report Submitted', 'Received anonymously as REPORTED (unverified until corroborated).');
       onReportSubmitted();
     } catch {
       await enqueueOfflineReport(payload);
       await onQueueChanged();
       Alert.alert(
-        'Saved to Offline Queue',
-        `Queued locally with deduplication ID ${clientReportId.slice(0, 8)}... It will sync automatically when connectivity returns.`
+        'Saved on this device — waiting to sync',
+        `Queued offline under local ID ${clientReportId.slice(0, 8)}. It will upload automatically when online.`
       );
-      setLocationName('');
-      setDescription('');
-      setPhotoUri(null);
-      setPhotoBase64(null);
+      onReportSubmitted();
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleManualSync = async () => {
-    setSyncing(true);
-    try {
-      await onRetrySync();
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}
-      contentContainerStyle={styles.content}
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: URBAN_PALETTE.mist }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <Text style={[styles.title, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-        Anonymous Flood Hazard Report
-      </Text>
-      <Text style={[styles.subtitle, { color: isDark ? '#94A3B8' : '#475569' }]}>
-        Zero personal data collected. New submissions enter as Reported until corroborated. If
-        offline, reports are queued safely with deduplication IDs.
-      </Text>
-
-      {/* Pending Offline Queue Banner */}
-      {queuedReports.length > 0 && (
-        <View style={styles.queueBox}>
-          <View style={styles.queueHeader}>
-            <Text style={styles.queueTitle}>
-              Pending Offline Queue ({queuedReports.length})
-            </Text>
-            <TouchableOpacity
-              onPress={handleManualSync}
-              disabled={syncing}
-              style={styles.syncBtn}
-            >
-              <Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Retry Sync'}</Text>
-            </TouchableOpacity>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.topRow}>
+          <View>
+            <Text style={styles.title}>Report Waterlogging</Text>
+            <Text style={styles.subtitle}>Anonymous observation • Enters as Reported</Text>
           </View>
-          {queuedReports.slice(0, 4).map((q) => (
-            <Text key={q.clientReportId} style={styles.queueItem}>
-              • {q.payload.locationName} ({q.payload.reportedDepthCm} cm) • ID{' '}
-              {q.clientReportId.slice(0, 8)}
-            </Text>
-          ))}
+          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <Text style={styles.closeText}>Close</Text>
+          </TouchableOpacity>
         </View>
-      )}
 
-      {/* 1-Tap GPS + Camera */}
-      <View style={styles.actionRow}>
-        <TouchableOpacity onPress={lockGps} style={styles.gpsBtn}>
-          <Text style={styles.gpsBtnText}>1-Tap Lock GPS</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={capturePhoto} style={styles.camBtn}>
-          <Text style={styles.camBtnText}>{photoUri ? 'Retake Photo' : 'Attach Camera'}</Text>
-        </TouchableOpacity>
-      </View>
+        {queuedReports.length > 0 && (
+          <View style={styles.queueBox}>
+            <View style={styles.topRow}>
+              <Text style={styles.queueTitle}>Waiting to Sync ({queuedReports.length})</Text>
+              <TouchableOpacity onPress={onRetrySync} style={styles.syncBtn}>
+                <Text style={styles.syncText}>Sync Now</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
 
-      <Text style={styles.gpsCaption}>{gpsStatus}</Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity onPress={lockGps} style={styles.locBtn}>
+            <Text style={styles.locBtnText}>Use GPS Location</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => pickPhoto(false)} style={styles.photoBtn}>
+            <Text style={styles.photoBtnText}>Camera</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => pickPhoto(true)} style={styles.photoBtn}>
+            <Text style={styles.photoBtnText}>Gallery</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.gpsCaption}>{gpsStatus}</Text>
 
-      {photoUri && <Image source={{ uri: photoUri }} style={styles.preview} />}
-
-      <Text style={[styles.label, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-        Street / Junction Name
-      </Text>
-      <TextInput
-        value={locationName}
-        onChangeText={setLocationName}
-        placeholder="e.g. Milan Subway West Entry"
-        placeholderTextColor="#64748B"
-        style={[
-          styles.input,
-          {
-            backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-            borderColor: isDark ? '#1E293B' : '#CBD5E1',
-            color: isDark ? '#F8FAFC' : '#0F172A',
-          },
-        ]}
-      />
-
-      <Text style={[styles.label, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-        Observed Water Depth ({depthCm} cm)
-      </Text>
-      <View style={styles.depthRow}>
-        {DEPTH_PRESETS.map((p) => {
-          const active = depthCm === p.cm;
-          return (
+        {photoUri && (
+          <View style={{ marginBottom: 12 }}>
+            <Image source={{ uri: photoUri }} style={styles.preview} />
             <TouchableOpacity
-              key={p.cm}
-              onPress={() => setDepthCm(p.cm)}
-              style={[
-                styles.depthBtn,
-                {
-                  borderColor: active ? p.color : isDark ? '#1E293B' : '#CBD5E1',
-                  backgroundColor: active
-                    ? 'rgba(249, 115, 22, 0.16)'
-                    : isDark
-                    ? '#0F172A'
-                    : '#FFFFFF',
-                },
-              ]}
+              onPress={() => {
+                setPhotoUri(null);
+                setPhotoBase64(null);
+              }}
             >
-              <Text style={[styles.depthLabel, { color: active ? p.color : '#94A3B8' }]}>
-                {p.label}
+              <Text style={{ color: URBAN_PALETTE.coral, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                Remove Photo
               </Text>
             </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <Text style={[styles.label, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-        Situation Note
-      </Text>
-      <TextInput
-        value={description}
-        onChangeText={setDescription}
-        placeholder="e.g. Fast current near drain cover, sedans stalled"
-        placeholderTextColor="#64748B"
-        multiline
-        numberOfLines={3}
-        style={[
-          styles.input,
-          styles.textArea,
-          {
-            backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-            borderColor: isDark ? '#1E293B' : '#CBD5E1',
-            color: isDark ? '#F8FAFC' : '#0F172A',
-          },
-        ]}
-      />
-
-      <View style={styles.switchRow}>
-        <Text style={[styles.switchLabel, { color: isDark ? '#E2E8F0' : '#1E293B' }]}>
-          Vehicles stalled / Road blocked
-        </Text>
-        <Switch value={vehicleStuck} onValueChange={setVehicleStuck} />
-      </View>
-
-      <TouchableOpacity
-        onPress={handleSubmit}
-        disabled={submitting}
-        style={styles.submitBtn}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#020617" />
-        ) : (
-          <Text style={styles.submitText}>Submit Anonymous Flood Report</Text>
+          </View>
         )}
-      </TouchableOpacity>
-    </ScrollView>
+
+        <Text style={styles.label}>Street / Junction Name *</Text>
+        <TextInput
+          value={locationName}
+          onChangeText={setLocationName}
+          placeholder="e.g. Milan Subway West Approach"
+          placeholderTextColor={URBAN_PALETTE.textSecondary}
+          style={styles.input}
+        />
+
+        <Text style={styles.label}>Condition Category</Text>
+        <View style={styles.catWrap}>
+          {HAZARD_CATEGORIES.map((c) => {
+            const active = hazardType === c.value;
+            return (
+              <TouchableOpacity
+                key={c.value}
+                onPress={() => setHazardType(c.value)}
+                style={[styles.catChip, active && { backgroundColor: URBAN_PALETTE.teal, borderColor: URBAN_PALETTE.teal }]}
+              >
+                <Text style={[styles.catText, active && { color: '#FFFFFF' }]}>{c.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.switchRow}>
+          <Text style={styles.label}>I don’t know depth</Text>
+          <Switch value={depthUnknown} onValueChange={setDepthUnknown} />
+        </View>
+
+        {!depthUnknown && (
+          <View style={styles.depthRow}>
+            {DEPTH_PRESETS.map((p) => {
+              const active = depthCm === p.cm;
+              return (
+                <TouchableOpacity
+                  key={p.cm}
+                  onPress={() => setDepthCm(p.cm)}
+                  style={[styles.depthBtn, active && { borderColor: URBAN_PALETTE.teal, backgroundColor: '#E6F4F4' }]}
+                >
+                  <Text style={[styles.depthLabel, active && { color: URBAN_PALETTE.teal }]}>{p.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        <Text style={styles.label}>Description</Text>
+        <TextInput
+          value={description}
+          onChangeText={setDescription}
+          placeholder="Describe lane blockage or visible surface conditions..."
+          placeholderTextColor={URBAN_PALETTE.textSecondary}
+          multiline
+          maxLength={500}
+          style={[styles.input, styles.textArea]}
+        />
+
+        <View style={styles.switchRow}>
+          <Text style={styles.label}>Vehicles stalled / Blocked</Text>
+          <Switch value={vehicleStuck} onValueChange={setVehicleStuck} />
+        </View>
+
+        <TouchableOpacity onPress={handleSubmit} disabled={submitting} style={styles.submitBtn}>
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.submitText}>Submit Anonymous Report</Text>
+          )}
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { padding: 18, paddingBottom: 40 },
-  title: { fontSize: 20, fontWeight: '800' },
-  subtitle: { fontSize: 12, marginTop: 4, lineHeight: 18, marginBottom: 14 },
-  queueBox: {
-    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    marginBottom: 14,
-  },
-  queueHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  queueTitle: { color: '#FDE68A', fontSize: 12, fontWeight: '700' },
-  syncBtn: { backgroundColor: '#38BDF8', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  syncBtnText: { color: '#020617', fontSize: 11, fontWeight: '800' },
-  queueItem: { color: '#FEF3C7', fontSize: 11, marginTop: 2 },
-  actionRow: { flexDirection: 'row', gap: 10 },
-  gpsBtn: {
-    flex: 1,
-    backgroundColor: 'rgba(16, 185, 129, 0.18)',
-    borderColor: '#10B981',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  gpsBtnText: { color: '#34D399', fontWeight: '700', fontSize: 13 },
-  camBtn: {
-    flex: 1,
-    backgroundColor: 'rgba(56, 189, 248, 0.16)',
-    borderColor: '#38BDF8',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  camBtnText: { color: '#38BDF8', fontWeight: '700', fontSize: 13 },
-  gpsCaption: { color: '#34D399', fontSize: 11, fontWeight: '600', marginTop: 8, marginBottom: 14 },
-  preview: { width: '100%', height: 150, borderRadius: 14, marginBottom: 14 },
-  label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
-  input: {
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    marginBottom: 14,
-  },
-  textArea: { height: 76, textAlignVertical: 'top' },
+  content: { padding: 16, paddingBottom: 40 },
+  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  title: { fontSize: 20, fontWeight: '800', color: URBAN_PALETTE.navy },
+  subtitle: { fontSize: 12, color: URBAN_PALETTE.textSecondary, marginTop: 2 },
+  closeBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: URBAN_PALETTE.border },
+  closeText: { fontSize: 12, fontWeight: '700', color: URBAN_PALETTE.navy },
+  queueBox: { backgroundColor: '#FDF5E6', borderColor: '#D69A35', borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 12 },
+  queueTitle: { color: '#85580A', fontSize: 12, fontWeight: '700' },
+  syncBtn: { backgroundColor: URBAN_PALETTE.teal, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  syncText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  actionRow: { flexDirection: 'row', gap: 8 },
+  locBtn: { flex: 1.3, backgroundColor: '#E6F4F4', borderColor: URBAN_PALETTE.teal, borderWidth: 1, borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
+  locBtnText: { color: URBAN_PALETTE.teal, fontWeight: '700', fontSize: 12 },
+  photoBtn: { flex: 0.9, backgroundColor: '#FFFFFF', borderColor: URBAN_PALETTE.border, borderWidth: 1, borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
+  photoBtnText: { color: URBAN_PALETTE.navy, fontWeight: '700', fontSize: 12 },
+  gpsCaption: { fontSize: 12, color: URBAN_PALETTE.teal, fontWeight: '600', marginTop: 6, marginBottom: 12 },
+  preview: { width: '100%', height: 140, borderRadius: 12 },
+  label: { fontSize: 13, fontWeight: '700', color: URBAN_PALETTE.navy, marginBottom: 6 },
+  input: { backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: URBAN_PALETTE.border, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: URBAN_PALETTE.textMain, marginBottom: 12 },
+  textArea: { height: 80, textAlignVertical: 'top' },
+  catWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  catChip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: URBAN_PALETTE.border, backgroundColor: '#FFFFFF' },
+  catText: { fontSize: 12, fontWeight: '600', color: URBAN_PALETTE.navy },
   depthRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  depthBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  depthLabel: { fontSize: 11, fontWeight: '700' },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 20,
-  },
-  switchLabel: { fontSize: 13, fontWeight: '600' },
-  submitBtn: {
-    backgroundColor: '#F59E0B',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  submitText: { color: '#020617', fontWeight: '800', fontSize: 14 },
+  depthBtn: { flex: 1, borderWidth: 1, borderColor: URBAN_PALETTE.border, borderRadius: 10, paddingVertical: 10, alignItems: 'center', backgroundColor: '#FFFFFF' },
+  depthLabel: { fontSize: 11, fontWeight: '700', color: URBAN_PALETTE.textSecondary },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  submitBtn: { backgroundColor: URBAN_PALETTE.teal, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
+  submitText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
 });

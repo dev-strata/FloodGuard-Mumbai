@@ -1,0 +1,669 @@
+'use client';
+
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  FlaskConical,
+  HelpCircle,
+  Hospital,
+  Info,
+  Layers,
+  MapPin,
+  Radio,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { SEVERITY_COLORS, URBAN_PALETTE, type SeverityLevel } from '@shared/constants';
+import type {
+  EvidenceStatus,
+  OperationalStatus,
+  RiskCategory,
+  TelemetryCondition,
+  TelemetryStatus,
+} from '@shared/types';
+
+export type BadgeTone =
+  | 'live'
+  | 'cached'
+  | 'stale'
+  | 'offline'
+  | 'simulated'
+  | 'modelled'
+  | 'reported'
+  | 'corroborated'
+  | 'verified'
+  | 'rejected'
+  | 'resolved'
+  | 'unknown'
+  | 'unavailable'
+  | 'accessible'
+  | 'restricted'
+  | 'isolated';
+
+const TONE_MAP: Record<
+  BadgeTone,
+  { label: string; bg: string; text: string; border: string; icon: React.ReactNode }
+> = {
+  live: {
+    label: 'LIVE MODEL',
+    bg: 'bg-[#E6F4F4]',
+    text: 'text-[#115256]',
+    border: 'border-[#176B70]/30',
+    icon: <Radio className="w-3.5 h-3.5 shrink-0" />,
+  },
+  cached: {
+    label: 'CACHED',
+    bg: 'bg-[#EBF3FA]',
+    text: 'text-[#102A43]',
+    border: 'border-[#102A43]/20',
+    icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+  },
+  stale: {
+    label: 'STALE DATA',
+    bg: 'bg-[#FDF5E6]',
+    text: 'text-[#85580A]',
+    border: 'border-[#D69A35]/40',
+    icon: <AlertTriangle className="w-3.5 h-3.5 shrink-0" />,
+  },
+  offline: {
+    label: 'OFFLINE BASELINE',
+    bg: 'bg-[#FDF5E6]',
+    text: 'text-[#85580A]',
+    border: 'border-[#D69A35]/45',
+    icon: <WifiOff className="w-3.5 h-3.5 shrink-0" />,
+  },
+  simulated: {
+    label: 'SIMULATED',
+    bg: 'bg-[#F3E8FF]',
+    text: 'text-[#5B21B6]',
+    border: 'border-[#6D28D9]/35',
+    icon: <FlaskConical className="w-3.5 h-3.5 shrink-0" />,
+  },
+  modelled: {
+    label: 'MODELLED',
+    bg: 'bg-[#F1F5F9]',
+    text: 'text-[#102A43]',
+    border: 'border-[#DCE4E9]',
+    icon: <Layers className="w-3.5 h-3.5 shrink-0" />,
+  },
+  reported: {
+    label: 'REPORTED',
+    bg: 'bg-[#FDF5E6]',
+    text: 'text-[#85580A]',
+    border: 'border-[#D69A35]/40',
+    icon: <MapPin className="w-3.5 h-3.5 shrink-0" />,
+  },
+  corroborated: {
+    label: 'CORROBORATED',
+    bg: 'bg-[#FEF3C7]',
+    text: 'text-[#92400E]',
+    border: 'border-[#D97706]/40',
+    icon: <Users className="w-3.5 h-3.5 shrink-0" />,
+  },
+  verified: {
+    label: 'OPERATOR VERIFIED',
+    bg: 'bg-[#FCEBE9]',
+    text: 'text-[#8A2E25]',
+    border: 'border-[#C65B50]/45',
+    icon: <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />,
+  },
+  rejected: {
+    label: 'DISMISSED',
+    bg: 'bg-[#F1F5F9]',
+    text: 'text-[#627586]',
+    border: 'border-[#DCE4E9]',
+    icon: <X className="w-3.5 h-3.5 shrink-0" />,
+  },
+  resolved: {
+    label: 'OP. RESOLVED',
+    bg: 'bg-[#E6F4F4]',
+    text: 'text-[#115256]',
+    border: 'border-[#176B70]/35',
+    icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" />,
+  },
+  unknown: {
+    label: 'UNKNOWN',
+    bg: 'bg-[#F1F5F9]',
+    text: 'text-[#52606D]',
+    border: 'border-[#CBD5E1]',
+    icon: <HelpCircle className="w-3.5 h-3.5 shrink-0" />,
+  },
+  unavailable: {
+    label: 'UNAVAILABLE',
+    bg: 'bg-[#F1F5F9]',
+    text: 'text-[#52606D]',
+    border: 'border-[#CBD5E1]',
+    icon: <AlertCircle className="w-3.5 h-3.5 shrink-0" />,
+  },
+  accessible: {
+    label: 'MODELLED ACCESSIBLE',
+    bg: 'bg-[#E6F4F4]',
+    text: 'text-[#115256]',
+    border: 'border-[#176B70]/30',
+    icon: <Hospital className="w-3.5 h-3.5 shrink-0" />,
+  },
+  restricted: {
+    label: 'POTENTIALLY RESTRICTED',
+    bg: 'bg-[#FDF5E6]',
+    text: 'text-[#85580A]',
+    border: 'border-[#D69A35]/40',
+    icon: <AlertTriangle className="w-3.5 h-3.5 shrink-0" />,
+  },
+  isolated: {
+    label: 'NO CLEAR GRAPH ROUTE',
+    bg: 'bg-[#FCEBE9]',
+    text: 'text-[#8A2E25]',
+    border: 'border-[#C65B50]/45',
+    icon: <ShieldAlert className="w-3.5 h-3.5 shrink-0" />,
+  },
+};
+
+export function telemetryToBadgeTone(
+  status?: TelemetryStatus | null,
+  offlineMode = false
+): BadgeTone {
+  if (offlineMode) return 'offline';
+  switch (status) {
+    case 'live':
+      return 'live';
+    case 'cached':
+      return 'cached';
+    case 'stale':
+    case 'invalid_timestamp':
+      return 'stale';
+    case 'simulated':
+      return 'simulated';
+    case 'offline':
+      return 'offline';
+    default:
+      return 'unavailable';
+  }
+}
+
+export function evidenceToBadgeTone(ev?: EvidenceStatus | null): BadgeTone {
+  switch (ev) {
+    case 'verified':
+      return 'verified';
+    case 'corroborated':
+      return 'corroborated';
+    case 'reported':
+      return 'reported';
+    case 'rejected':
+      return 'rejected';
+    case 'predicted_risk':
+    default:
+      return 'modelled';
+  }
+}
+
+export function StatusBadge({
+  tone,
+  label,
+  className = '',
+}: {
+  tone: BadgeTone;
+  label?: string;
+  className?: string;
+}) {
+  const cfg = TONE_MAP[tone] || TONE_MAP.unknown;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-semibold tracking-tight ${cfg.bg} ${cfg.text} ${cfg.border} ${className}`}
+    >
+      {cfg.icon}
+      <span>{label || cfg.label}</span>
+    </span>
+  );
+}
+
+export function RiskIndicator({
+  score,
+  category,
+  severity,
+  compact = false,
+}: {
+  score: number;
+  category: RiskCategory;
+  severity: SeverityLevel;
+  compact?: boolean;
+}) {
+  const sev = SEVERITY_COLORS[severity] || SEVERITY_COLORS.caution;
+  const catLabels: Record<RiskCategory, string> = {
+    low: 'Low Modelled Risk',
+    moderate: 'Moderate Modelled Risk',
+    high: 'Elevated Modelled Risk',
+    severe: 'High Modelled Risk',
+  };
+  return (
+    <div
+      className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 ${compact ? 'text-xs' : 'text-sm'}`}
+      style={{
+        backgroundColor: sev.lightBg,
+        color: sev.lightText,
+        borderColor: sev.border,
+      }}
+    >
+      <span
+        className="w-2.5 h-2.5 rounded-full shrink-0"
+        style={{ backgroundColor: sev.hex }}
+        aria-hidden="true"
+      />
+      <span className="font-semibold">{catLabels[category] || sev.label}</span>
+      <span className="font-mono font-bold tabular-nums">{score.toFixed(0)}/100</span>
+    </div>
+  );
+}
+
+export function FreshnessIndicator({
+  telemetry,
+  offlineMode,
+}: {
+  telemetry: TelemetryCondition | null;
+  offlineMode: boolean;
+}) {
+  const tone = telemetryToBadgeTone(telemetry?.provenance?.status, offlineMode);
+  const age = telemetry?.provenance?.ageMinutes;
+  const sourceLabel = telemetry?.provenance?.source || 'No feed loaded';
+  const label =
+    tone === 'live'
+      ? `LIVE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
+      : tone === 'cached'
+      ? `CACHED • ${age ?? 0}m ago`
+      : tone === 'stale'
+      ? `STALE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
+      : tone === 'simulated'
+      ? 'SIMULATED SCENARIO'
+      : tone === 'offline'
+      ? 'OFFLINE BASELINE'
+      : 'UNAVAILABLE';
+
+  return (
+    <div className="inline-flex items-center gap-2" title={`Source: ${sourceLabel}`}>
+      <StatusBadge tone={tone} label={label} />
+    </div>
+  );
+}
+
+export function MetricCard({
+  label,
+  value,
+  subtext,
+  tone = 'default',
+  icon,
+}: {
+  label: string;
+  value: string;
+  subtext?: string;
+  tone?: 'default' | 'teal' | 'amber' | 'coral' | 'simulated' | 'muted';
+  icon?: React.ReactNode;
+}) {
+  const toneStyles: Record<string, string> = {
+    default: 'bg-white border-[#DCE4E9] text-[#172B3A]',
+    teal: 'bg-[#E6F4F4] border-[#176B70]/25 text-[#102A43]',
+    amber: 'bg-[#FDF5E6] border-[#D69A35]/35 text-[#172B3A]',
+    coral: 'bg-[#FCEBE9] border-[#C65B50]/35 text-[#8A2E25]',
+    simulated: 'bg-[#F3E8FF] border-[#6D28D9]/30 text-[#4C1D95]',
+    muted: 'bg-[#F8FAFB] border-[#DCE4E9] text-[#52606D]',
+  };
+  return (
+    <div className={`rounded-xl border p-4 ${toneStyles[tone]}`}>
+      <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#627586]">
+        <span>{label}</span>
+        {icon}
+      </div>
+      <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums tracking-tight">
+        {value}
+      </div>
+      {subtext && <p className="mt-1 text-xs text-[#627586] leading-snug">{subtext}</p>}
+    </div>
+  );
+}
+
+export function SectionHeader({
+  title,
+  subtitle,
+  action,
+}: {
+  title: string;
+  subtitle?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="text-lg font-semibold text-[#102A43] tracking-tight">{title}</h2>
+        {subtitle && <p className="text-sm text-[#627586] mt-0.5">{subtitle}</p>}
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-8 text-center">
+      <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#F3F6F8] text-[#627586]">
+        {icon || <Info className="w-5 h-5" />}
+      </div>
+      <h3 className="text-sm font-semibold text-[#102A43]">{title}</h3>
+      <p className="mx-auto mt-1 max-w-md text-sm text-[#627586] leading-relaxed">
+        {description}
+      </p>
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function LoadingSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label="Loading content">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div
+          key={i}
+          className="h-20 rounded-xl border border-[#DCE4E9] bg-white p-4 animate-pulse"
+        >
+          <div className="h-3.5 w-1/3 rounded bg-[#E2E8F0]" />
+          <div className="mt-3 h-3 w-3/4 rounded bg-[#F1F5F9]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ErrorBanner({
+  title = 'Unable to load latest data',
+  message,
+  staleNote,
+  onRetry,
+}: {
+  title?: string;
+  message: string;
+  staleNote?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="rounded-xl border border-[#C65B50]/40 bg-[#FCEBE9] px-4 py-3 text-sm text-[#8A2E25] flex flex-wrap items-center justify-between gap-3"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          <div className="font-semibold">{title}</div>
+          <div className="text-xs mt-0.5">{message}</div>
+          {staleNote && <div className="text-xs font-medium mt-1">{staleNote}</div>}
+        </div>
+      </div>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#C65B50]/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#8A2E25] hover:bg-[#FFF5F4] min-h-[36px]"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function OfflineBanner({
+  offlineMode,
+  isOfflineSnapshot,
+  cachedAt,
+  queuedCount = 0,
+  onRetrySync,
+  onToggleLive,
+}: {
+  offlineMode: boolean;
+  isOfflineSnapshot: boolean;
+  cachedAt?: string | null;
+  queuedCount?: number;
+  onRetrySync?: () => void;
+  onToggleLive?: () => void;
+}) {
+  if (!offlineMode && !isOfflineSnapshot && queuedCount === 0) return null;
+  return (
+    <div className="rounded-xl border border-[#D69A35]/45 bg-[#FDF5E6] px-4 py-3 text-sm text-[#85580A] flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-start gap-2.5">
+        <WifiOff className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          <div className="font-semibold">
+            {offlineMode
+              ? 'Offline Demo / Cached Fallback Active'
+              : isOfflineSnapshot
+              ? 'Using Offline Monsoon Fallback Snapshot (Live weather unavailable)'
+              : 'Pending Offline Reports Ready to Sync'}
+          </div>
+          <p className="text-xs mt-0.5">
+            {cachedAt ? `Snapshot time: ${cachedAt}. ` : ''}
+            {queuedCount > 0
+              ? `${queuedCount} report(s) saved locally waiting for server confirmation.`
+              : 'No queued local submissions.'}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        {queuedCount > 0 && onRetrySync && (
+          <button
+            type="button"
+            onClick={onRetrySync}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#176B70] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115256] min-h-[36px]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Sync Queue</span>
+          </button>
+        )}
+        {offlineMode && onToggleLive && (
+          <button
+            type="button"
+            onClick={onToggleLive}
+            className="rounded-lg border border-[#D69A35]/50 bg-white px-3 py-1.5 text-xs font-semibold text-[#85580A] hover:bg-[#FEF3C7] min-h-[36px]"
+          >
+            Return to Live Attempt
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function InfoTooltip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="More explanation"
+        className="p-0.5 text-[#627586] hover:text-[#102A43] rounded"
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+      </button>
+      {open && (
+        <span className="absolute z-40 bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-60 rounded-lg border border-[#DCE4E9] bg-[#102A43] p-2.5 text-xs text-white shadow-lg leading-relaxed">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  destructive = false,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#102A43]/45 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-xl"
+      >
+        <h3 className="text-base font-semibold text-[#102A43]">{title}</h3>
+        <p className="mt-2 text-sm text-[#627586] leading-relaxed">{message}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-[#DCE4E9] bg-white px-4 py-2 text-sm font-medium text-[#172B3A] hover:bg-[#F3F6F8] min-h-[40px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold text-white min-h-[40px] ${
+              destructive
+                ? 'bg-[#C65B50] hover:bg-[#A8483E]'
+                : 'bg-[#176B70] hover:bg-[#115256]'
+            }`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function MapLegendPanel({
+  showEmergency = false,
+  showSimulated = false,
+}: {
+  showEmergency?: boolean;
+  showSimulated?: boolean;
+}) {
+  return (
+    <div className="rounded-xl border border-[#DCE4E9] bg-white/95 backdrop-blur p-3 text-xs text-[#172B3A] shadow-sm space-y-2">
+      <div className="font-semibold text-[#102A43] flex items-center justify-between gap-2">
+        <span>Map Symbol Guide</span>
+        <span className="text-[11px] font-normal text-[#627586]">Not probability</span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        <div className="flex items-center gap-2">
+          <span className="w-6 border-t-2 border-dashed border-[#176B70]" aria-hidden="true" />
+          <span>Modelled corridor (Low 0–24)</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="w-6 border-t-2 border-dashed border-[#D69A35]" aria-hidden="true" />
+          <span>Moderate / Elevated (25–74)</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="w-6 border-t-2 border-dashed border-[#C65B50]" aria-hidden="true" />
+          <span>High modelled risk (75–100)</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="w-3.5 h-3.5 rounded-full border-2 border-[#D69A35] bg-white shrink-0"
+            aria-hidden="true"
+          />
+          <span>Reported hazard (unverified)</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="w-3.5 h-3.5 rounded-full bg-[#D97706] border border-white ring-1 ring-[#D97706] shrink-0"
+            aria-hidden="true"
+          />
+          <span>Multi-report corroborated</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="w-3.5 h-3.5 rounded-sm bg-[#C65B50] border border-white shrink-0"
+            aria-hidden="true"
+          />
+          <span>Operator-verified incident</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="w-3.5 h-3.5 rounded-full shrink-0"
+            style={{ backgroundColor: URBAN_PALETTE.unknown }}
+            aria-hidden="true"
+          />
+          <span>Drainage capacity unknown</span>
+        </div>
+        {showEmergency && (
+          <div className="flex items-center gap-2">
+            <Hospital className="w-3.5 h-3.5 text-[#176B70] shrink-0" />
+            <span>Hospital graph screening</span>
+          </div>
+        )}
+        {showSimulated && (
+          <div className="flex items-center gap-2">
+            <span
+              className="w-3.5 h-3.5 rounded-sm border border-[#6D28D9] bg-[#F3E8FF] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="text-[#5B21B6] font-medium">Simulated overlay (demo)</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ToastNotice({
+  message,
+  tone = 'info',
+  onDismiss,
+}: {
+  message: string | null;
+  tone?: 'info' | 'success' | 'error';
+  onDismiss: () => void;
+}) {
+  if (!message) return null;
+  const cls =
+    tone === 'error'
+      ? 'bg-[#8A2E25] text-white'
+      : tone === 'success'
+      ? 'bg-[#176B70] text-white'
+      : 'bg-[#102A43] text-white';
+  return (
+    <div
+      role="status"
+      className={`fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:max-w-md z-50 rounded-xl px-4 py-3 text-sm font-medium shadow-lg flex items-center justify-between gap-3 ${cls}`}
+    >
+      <span>{message}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss message"
+        className="p-1 rounded hover:bg-white/15"
+      >
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}

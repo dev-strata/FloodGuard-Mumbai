@@ -19,7 +19,7 @@ import {
 
 function MobileMapInner() {
   const sp = useSearchParams();
-  const theme = sp.get('theme') === 'light' ? 'light' : 'dark';
+  const theme = sp.get('theme') === 'dark' ? 'dark' : 'light';
   const offlineMode = sp.get('offline') === 'true';
   const vehicle = (sp.get('vehicle') as VehicleType) || 'sedan';
   const oLat = Number(sp.get('oLat') || 0);
@@ -52,6 +52,7 @@ function MobileMapInner() {
             destLng: dLng,
             vehicleType: vehicle,
             offlineMode,
+            allowSimulated: false,
           });
           setRouteResult(r);
         }
@@ -63,7 +64,7 @@ function MobileMapInner() {
   }, [offlineMode, vehicle, oLat, oLng, dLat, dLng]);
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-slate-950">
+    <div className="w-screen h-screen overflow-hidden bg-[#F3F6F8]">
       <MapCanvas
         theme={theme}
         role="citizen"
@@ -75,6 +76,7 @@ function MobileMapInner() {
         pickMode={null}
         originCoord={oLat && oLng ? { lat: oLat, lng: oLng } : null}
         destCoord={dLat && dLng ? { lat: dLat, lng: dLng } : null}
+        showQuickControls={false}
         onMapClick={() => {}}
       />
     </div>
@@ -83,7 +85,7 @@ function MobileMapInner() {
 
 export default function MobileMapPage() {
   return (
-    <Suspense fallback={<div className="w-screen h-screen bg-slate-950" />}>
+    <Suspense fallback={<div className="w-screen h-screen bg-[#F3F6F8]" />}>
       <MobileMapInner />
     </Suspense>
   );

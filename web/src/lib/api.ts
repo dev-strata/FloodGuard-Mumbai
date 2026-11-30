@@ -1,4 +1,6 @@
 import type {
+  AuditLogEntry,
+  AuditLogResponse,
   CitizenFloodReport,
   CivicPlaybookResponse,
   CreateReportPayload,
@@ -170,11 +172,35 @@ export async function fetchAdminReports(): Promise<{
 export async function submitCitizenReport(
   payload: CreateReportPayload
 ): Promise<CitizenFloodReport> {
-  const data = await fetchJson<{ report: CitizenFloodReport }>(`${API_BASE_URL}/api/reports`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  const data = await fetchJson<{ report: CitizenFloodReport; deduplicated?: boolean }>(
+    `${API_BASE_URL}/api/reports`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
   return data.report;
+}
+
+export async function submitCitizenReportWithMeta(
+  payload: CreateReportPayload
+): Promise<{ report: CitizenFloodReport; trackingToken: string; deduplicated: boolean }> {
+  return fetchJson<{ report: CitizenFloodReport; trackingToken: string; deduplicated: boolean }>(
+    `${API_BASE_URL}/api/reports`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function trackCitizenReports(tokens: string[]): Promise<CitizenFloodReport[]> {
+  const validTokens = tokens.filter(Boolean).slice(0, 25);
+  if (validTokens.length === 0) return [];
+  const data = await fetchJson<{ reports: CitizenFloodReport[] }>(
+    `${API_BASE_URL}/api/reports/track?tokens=${encodeURIComponent(validTokens.join(','))}`
+  );
+  return data.reports;
 }
 
 export async function upvoteCitizenReport(reportId: string): Promise<CitizenFloodReport> {
@@ -306,4 +332,31 @@ export async function fetchFloodArchive(): Promise<{
 
 export async function fetchEvaluationMetrics(): Promise<EvaluationMetricsResponse> {
   return fetchJson<EvaluationMetricsResponse>(`${API_BASE_URL}/api/memory/evaluation`);
+}
+
+export async function fetchAuditLog(limit = 60): Promise<AuditLogResponse> {
+  return fetchJson<AuditLogResponse>(`${API_BASE_URL}/api/audit-log?limit=${limit}`);
+}
+
+export async function recordPlaybookAssessment(payload: {
+  actionId: string;
+  ward: string;
+  targetLocation: string;
+  decision: 'reviewed' | 'simulated' | 'deferred';
+  notes: string;
+}): Promise<{ entry: AuditLogEntry }> {
+  return fetchJson<{ entry: AuditLogEntry }>(`${API_BASE_URL}/api/audit-log/assessment`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchBackendHealth(): Promise<{
+  status: string;
+  operatorAuthConfigured: boolean;
+  nodes: number;
+  edges: number;
+  persistence?: { degraded?: boolean; lastError?: string | null };
+}> {
+  return fetchJson(`${API_BASE_URL}/health`);
 }

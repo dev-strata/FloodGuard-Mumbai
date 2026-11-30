@@ -3,12 +3,14 @@ from __future__ import annotations
 import base64
 import binascii
 import math
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.services.audit import audit_store
 from app.services.hydrology import classify_severity, haversine_m
 from app.services.storage_utils import (
     DatabasePersistenceError,
@@ -26,6 +28,14 @@ MAX_IMAGE_BYTES = 300 * 1024
 
 class DuplicateReportError(Exception):
     """Raised when a near-identical report was just submitted at the same spot."""
+
+
+class SelfConfirmationError(Exception):
+    """Raised when a reporter attempts to confirm their own flood submission."""
+
+
+class DuplicateConfirmationError(Exception):
+    """Raised when a device attempts to confirm the same flood report more than once."""
 
 
 def _strip_jpeg_app_markers(raw: bytes) -> bytes:
@@ -146,9 +156,12 @@ class CitizenReportStore:
     """
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._client = None
         self._local_path = Path(settings.data_dir) / "local_reports.json"
+        self._confirmations_path = Path(settings.data_dir) / "local_confirmations.json"
         self._memory_reports: list[dict[str, Any]] = []
+        self._confirmations: dict[str, list[str]] = {}
         self._init_supabase()
         self._load_or_seed_local()
 
@@ -176,10 +189,18 @@ class CitizenReportStore:
             return "K/W" if lng < 72.865 else "S"
         return "P/N" if lat < 19.20 else "R/N"
 
-    def _normalize_record(self, record: dict[str, Any], *, include_operator_details: bool = True) -> dict[str, Any]:
+    def _normalize_record(
+        self,
+        record: dict[str, Any],
+        *,
+        include_operator_details: bool = True,
+        preserve_creator_hash: bool = False,
+    ) -> dict[str, Any]:
         clean = dict(record)
-        for pii_k in ("reporterName", "contactNumber", "reporter_name", "contact_number"):
+        for pii_k in ("reporterName", "contactNumber", "reporter_name", "contact_number", "creator_token_hash"):
             clean.pop(pii_k, None)
+        if not preserve_creator_hash:
+            clean.pop("creatorTokenHash", None)
 
         raw_ev = str(clean.get("evidenceStatus") or ("verified" if clean.get("verified") else "reported"))
         op_status = str(clean.get("operationalStatus") or "active")
@@ -201,6 +222,12 @@ class CitizenReportStore:
         clean["evidenceStatus"] = raw_ev
         clean["operationalStatus"] = op_status
         clean["verified"] = raw_ev == "verified"
+        depth_unknown = bool(clean.get("depthUnknown", clean.get("reportedDepthCm") is None))
+        clean["depthUnknown"] = depth_unknown
+        if depth_unknown:
+            clean["reportedDepthCm"] = None
+        else:
+            clean["reportedDepthCm"] = float(clean.get("reportedDepthCm", 0.0))
         has_photo = bool(clean.get("photoUrl"))
         clean["hasPhoto"] = has_photo
 
@@ -222,17 +249,29 @@ class CitizenReportStore:
 
         return clean
 
-    def _row_to_report(self, row: dict[str, Any], *, include_operator_details: bool = True) -> dict[str, Any]:
+    def _row_to_report(
+        self,
+        row: dict[str, Any],
+        *,
+        include_operator_details: bool = True,
+        preserve_creator_hash: bool = False,
+    ) -> dict[str, Any]:
+        raw_depth = row.get("reported_depth_cm")
+        depth_unknown = bool(row.get("depth_unknown", raw_depth is None))
+        parsed_depth = None if (depth_unknown or raw_depth is None) else float(raw_depth)
         record = {
             "id": str(row["id"]),
             "clientReportId": row.get("client_report_id"),
+            "creatorTokenHash": row.get("creator_token_hash"),
             "lat": float(row["lat"]),
             "lng": float(row["lng"]),
             "locationName": row["location_name"],
             "ward": row.get("ward", "Mumbai"),
             "hazardType": row.get("hazard_type", "waterlogging"),
-            "reportedDepthCm": float(row["reported_depth_cm"]),
-            "severity": row.get("severity") or classify_severity(float(row["reported_depth_cm"])),
+            "reportedDepthCm": parsed_depth,
+            "depthUnknown": depth_unknown,
+            "severity": row.get("severity")
+            or ("caution" if depth_unknown else classify_severity(float(parsed_depth or 0.0))),
             "description": row.get("description", ""),
             "vehicleStuck": bool(row.get("vehicle_stuck", False)),
             "photoUrl": row.get("photo_url"),
@@ -248,12 +287,22 @@ class CitizenReportStore:
             "createdAt": row["created_at"],
             "expiresAt": row["expires_at"],
         }
-        return self._normalize_record(record, include_operator_details=include_operator_details)
+        return self._normalize_record(
+            record,
+            include_operator_details=include_operator_details,
+            preserve_creator_hash=preserve_creator_hash,
+        )
 
     def _load_or_seed_local(self) -> None:
+        raw_conf = atomic_read_json(self._confirmations_path, {})
+        if isinstance(raw_conf, dict):
+            self._confirmations = {str(k): list(v) for k, v in raw_conf.items() if isinstance(v, list)}
         raw = atomic_read_json(self._local_path, None)
         if isinstance(raw, list):
-            self._memory_reports = [self._normalize_record(r, include_operator_details=True) for r in raw]
+            self._memory_reports = [
+                self._normalize_record(r, include_operator_details=True, preserve_creator_hash=True)
+                for r in raw
+            ]
             return
 
         now = datetime.now(IST)
@@ -342,8 +391,12 @@ class CitizenReportStore:
     def _persist_local(self) -> None:
         atomic_write_json(
             self._local_path,
-            [self._normalize_record(r, include_operator_details=True) for r in self._memory_reports],
+            [
+                self._normalize_record(r, include_operator_details=True, preserve_creator_hash=True)
+                for r in self._memory_reports
+            ],
         )
+        atomic_write_json(self._confirmations_path, self._confirmations)
 
     def list_active_reports(
         self,
@@ -358,7 +411,7 @@ class CitizenReportStore:
                     self._client.table("flood_reports")
                     .select(
                         "id, client_report_id, lat, lng, location_name, ward, hazard_type, "
-                        "reported_depth_cm, severity, description, vehicle_stuck, photo_url, "
+                        "reported_depth_cm, depth_unknown, severity, description, vehicle_stuck, photo_url, "
                         "upvotes, evidence_status, operational_status, corroboration_reason, operator_notes, "
                         "verified_at, resolved_at, status_history, verified, created_at, expires_at"
                     )
@@ -397,14 +450,60 @@ class CitizenReportStore:
                 active.append(clean)
         return sorted(active, key=lambda x: x["createdAt"], reverse=True)
 
-    def create_report(self, payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    def track_reports_by_ids(self, report_ids: list[str]) -> list[dict[str, Any]]:
+        """Public sanitised report tracking across active, resolved, and rejected reports owned by caller."""
+        clean_ids = [rid.strip() for rid in report_ids if rid and rid.strip()][:25]
+        if not clean_ids:
+            return []
+
+        rows_out: list[dict[str, Any]] = []
+        if self._client is not None:
+            try:
+                res = (
+                    self._client.table("flood_reports")
+                    .select(
+                        "id, location_name, ward, hazard_type, reported_depth_cm, depth_unknown, severity, "
+                        "upvotes, evidence_status, operational_status, corroboration_reason, "
+                        "verified_at, resolved_at, created_at, expires_at, verified"
+                    )
+                    .in_("id", clean_ids)
+                    .execute()
+                )
+                for row in (res.data or []):
+                    norm = self._row_to_report(row, include_operator_details=False)
+                    rows_out.append(norm)
+                return rows_out
+            except Exception as exc:
+                persistence_health.record_db_failure("reports.track_reports_by_ids", exc, is_write=False)
+
+        id_set = set(clean_ids)
+        for r in self._memory_reports:
+            if r.get("id") in id_set:
+                rows_out.append(self._normalize_record(r, include_operator_details=False))
+        return rows_out
+
+    def create_report(
+        self,
+        payload: dict[str, Any],
+        *,
+        creator_token_hash: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(IST)
         client_report_id = (str(payload.get("clientReportId") or "").strip()) or None
         lat = float(payload["lat"])
         lng = float(payload["lng"])
-        depth_cm = round(float(payload["reportedDepthCm"]), 1)
-        if not (math.isfinite(lat) and math.isfinite(lng) and math.isfinite(depth_cm)):
-            raise ValueError("Report coordinates and depth must be finite numbers.")
+        depth_unknown = bool(payload.get("depthUnknown", False))
+        raw_depth = payload.get("reportedDepthCm")
+        if depth_unknown:
+            depth_cm: float | None = None
+        else:
+            parsed_d = round(float(0.0 if raw_depth is None else raw_depth), 1)
+            if not math.isfinite(parsed_d):
+                raise ValueError("Report depth must be a finite number.")
+            depth_cm = parsed_d
+
+        if not (math.isfinite(lat) and math.isfinite(lng)):
+            raise ValueError("Report coordinates must be finite numbers.")
 
         hazard_type = str(payload.get("hazardType") or "waterlogging").strip().lower()
         if hazard_type not in ALLOWED_HAZARD_TYPES:
@@ -426,28 +525,39 @@ class CitizenReportStore:
             except Exception as exc:
                 persistence_health.record_db_failure("reports.lookup_client_id", exc, is_write=False)
 
-        if client_report_id:
-            for existing in self._memory_reports:
-                if existing.get("clientReportId") == client_report_id:
-                    return self._normalize_record(existing, include_operator_details=True), True
+        with self._lock:
+            if client_report_id:
+                for existing in self._memory_reports:
+                    if existing.get("clientReportId") == client_report_id:
+                        return self._normalize_record(existing, include_operator_details=True), True
 
-        for existing in self.list_active_reports():
-            try:
-                created = datetime.fromisoformat(existing["createdAt"])
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=IST)
-                age_s = (now - created).total_seconds()
-            except Exception:
-                age_s = 9999
-            if age_s <= 300:
-                dist = haversine_m(lat, lng, float(existing["lat"]), float(existing["lng"]))
-                if dist <= 75.0 and abs(float(existing["reportedDepthCm"]) - depth_cm) <= 5.0:
-                    raise DuplicateReportError(
-                        "A nearly identical report was already filed at this location within the last 5 minutes."
+            for existing in self.list_active_reports():
+                try:
+                    created = datetime.fromisoformat(existing["createdAt"])
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=IST)
+                    age_s = (now - created).total_seconds()
+                except Exception:
+                    age_s = 9999
+                if age_s <= 300:
+                    dist = haversine_m(lat, lng, float(existing["lat"]), float(existing["lng"]))
+                    ex_unknown = bool(existing.get("depthUnknown", False))
+                    ex_depth = existing.get("reportedDepthCm")
+                    both_unknown = depth_unknown and ex_unknown
+                    close_depth = (
+                        not depth_unknown
+                        and not ex_unknown
+                        and depth_cm is not None
+                        and ex_depth is not None
+                        and abs(float(ex_depth) - depth_cm) <= 5.0
                     )
+                    if dist <= 75.0 and (both_unknown or close_depth):
+                        raise DuplicateReportError(
+                            "A nearly identical report was already filed at this location within the last 5 minutes."
+                        )
 
         ward = self._infer_ward(lat, lng)
-        severity = classify_severity(depth_cm)
+        severity = "caution" if depth_unknown else classify_severity(float(depth_cm or 0.0))
         report_id = str(uuid.uuid4())
         photo_url = sanitize_uploaded_image_base64(payload.get("photoBase64"))
 
@@ -455,12 +565,14 @@ class CitizenReportStore:
         record = {
             "id": report_id,
             "clientReportId": client_report_id,
+            "creatorTokenHash": creator_token_hash,
             "lat": lat,
             "lng": lng,
             "locationName": str(payload.get("locationName") or "Citizen Reported Spot").strip()[:140],
             "ward": ward,
             "hazardType": hazard_type,
             "reportedDepthCm": depth_cm,
+            "depthUnknown": depth_unknown,
             "severity": severity,
             "description": str(payload.get("description") or "Citizen waterlogging hazard report.").strip()[:500],
             "vehicleStuck": bool(payload.get("vehicleStuck", False)),
@@ -488,6 +600,7 @@ class CitizenReportStore:
                         {
                             "id": report_id,
                             "client_report_id": client_report_id,
+                            "creator_token_hash": creator_token_hash,
                             "lat": lat,
                             "lng": lng,
                             "geom": f"SRID=4326;POINT({lng} {lat})",
@@ -495,6 +608,7 @@ class CitizenReportStore:
                             "ward": ward,
                             "hazard_type": hazard_type,
                             "reported_depth_cm": depth_cm,
+                            "depth_unknown": depth_unknown,
                             "severity": severity,
                             "description": record["description"],
                             "vehicle_stuck": record["vehicleStuck"],
@@ -512,14 +626,17 @@ class CitizenReportStore:
                 )
                 rows = ins.data or []
                 if rows:
-                    record = self._row_to_report(rows[0], include_operator_details=True)
+                    record = self._row_to_report(
+                        rows[0], include_operator_details=True, preserve_creator_hash=True
+                    )
                     record["persistenceStatus"] = "supabase_postgres"
             except Exception as exc:
                 persistence_health.record_db_failure("reports.create_report", exc, is_write=True)
                 record["persistenceStatus"] = "degraded_local_fallback"
 
-        self._memory_reports.insert(0, record)
-        self._persist_local()
+        with self._lock:
+            self._memory_reports.insert(0, record)
+            self._persist_local()
         return self._normalize_record(record, include_operator_details=True), False
 
     def transition_status(
@@ -661,34 +778,59 @@ class CitizenReportStore:
                 )
                 r["statusHistory"] = hist
                 self._persist_local()
+                if actor != "multi_report_matcher":
+                    audit_store.record_entry(
+                        action=f"report_{target_status}",
+                        target_id=report_id,
+                        operator_role=actor,
+                        notes=operator_notes or corroboration_reason or "",
+                    )
                 return self._normalize_record(r, include_operator_details=True)
         return None
 
-    def upvote_report(self, report_id: str) -> dict[str, Any] | None:
+    def upvote_report(self, report_id: str, *, voter_hash: str) -> dict[str, Any] | None:
+        if not voter_hash:
+            raise SelfConfirmationError("Anonymous device identity required to confirm observations.")
+
         if self._client is not None:
             try:
-                existing = self._client.table("flood_reports").select("*").eq("id", report_id).limit(1).execute()
-                rows = existing.data or []
-                if not rows:
-                    return None
-                next_votes = int(rows[0].get("upvotes", 1)) + 1
-                upd = (
-                    self._client.table("flood_reports")
-                    .update({"upvotes": next_votes})
-                    .eq("id", report_id)
-                    .execute()
-                )
-                if upd.data:
-                    return self._row_to_report(upd.data[0], include_operator_details=False)
+                rpc_res = self._client.rpc(
+                    "confirm_flood_report_atomic",
+                    {"p_report_id": report_id, "p_voter_hash": voter_hash},
+                ).execute()
+                row = rpc_res.data
+                if isinstance(row, list) and row:
+                    row = row[0]
+                if isinstance(row, dict):
+                    return self._row_to_report(row, include_operator_details=False)
             except Exception as exc:
+                msg = str(exc)
+                if "REPORT_NOT_FOUND" in msg:
+                    return None
+                if "SELF_CONFIRM_FORBIDDEN" in msg:
+                    raise SelfConfirmationError("Cannot confirm your own flood submission.") from exc
+                if "ALREADY_CONFIRMED" in msg or "duplicate key" in msg.lower():
+                    raise DuplicateConfirmationError(
+                        "You have already confirmed this observation."
+                    ) from exc
                 persistence_health.record_db_failure("reports.upvote_report", exc, is_write=True)
-                raise DatabasePersistenceError("Failed to persist report upvote to PostgreSQL.") from exc
+                raise DatabasePersistenceError(
+                    "Failed to persist report confirmation atomically to PostgreSQL."
+                ) from exc
 
-        for r in self._memory_reports:
-            if r["id"] == report_id:
-                r["upvotes"] = int(r.get("upvotes", 1)) + 1
-                self._persist_local()
-                return self._normalize_record(r, include_operator_details=False)
+        with self._lock:
+            for r in self._memory_reports:
+                if r["id"] == report_id:
+                    creator_hash = r.get("creatorTokenHash")
+                    if creator_hash and creator_hash == voter_hash:
+                        raise SelfConfirmationError("Cannot confirm your own flood submission.")
+                    voters = self._confirmations.setdefault(report_id, [])
+                    if voter_hash in voters:
+                        raise DuplicateConfirmationError("You have already confirmed this observation.")
+                    voters.append(voter_hash)
+                    r["upvotes"] = int(r.get("upvotes", 1)) + 1
+                    self._persist_local()
+                    return self._normalize_record(r, include_operator_details=False)
         return None
 
 

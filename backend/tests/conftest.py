@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.audit import audit_store  # noqa: E402
 from app.services.incidents import incident_store  # noqa: E402
 from app.services.memory import HISTORICAL_REFERENCE_EVENTS, memory_store  # noqa: E402
 from app.services.security import report_rate_limiter  # noqa: E402
@@ -40,6 +41,10 @@ def isolated_client(tmp_path: Path):
     orig_i_path = incident_store._local_path
     orig_i_mem = list(incident_store._incidents)
 
+    orig_a_client = audit_store._client
+    orig_a_path = audit_store._local_path
+    orig_a_mem = list(audit_store._entries)
+
     orig_m_client = memory_store._client
     orig_m_path = memory_store._local_path
     orig_m_snaps = list(memory_store._snapshots)
@@ -64,6 +69,10 @@ def isolated_client(tmp_path: Path):
     incident_store._client = None
     incident_store._local_path = tmp_path / "test_incidents.json"
     incident_store._incidents = []
+
+    audit_store._client = None
+    audit_store._local_path = tmp_path / "test_audit.json"
+    audit_store._entries = []
 
     memory_store._client = None
     memory_store._local_path = tmp_path / "test_memory.json"
@@ -93,6 +102,10 @@ def isolated_client(tmp_path: Path):
     incident_store._client = orig_i_client
     incident_store._local_path = orig_i_path
     incident_store._incidents = orig_i_mem
+
+    audit_store._client = orig_a_client
+    audit_store._local_path = orig_a_path
+    audit_store._entries = orig_a_mem
 
     memory_store._client = orig_m_client
     memory_store._local_path = orig_m_path

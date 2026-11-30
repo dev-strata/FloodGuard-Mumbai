@@ -2,50 +2,85 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --fg-navy: #102a43;
+  --fg-teal: #176b70;
+  --fg-teal-2: #2b8586;
+  --fg-amber: #d69a35;
+  --fg-coral: #c65b50;
+  --fg-mist: #f3f6f8;
+  --fg-surface: #ffffff;
+  --fg-ink: #172b3a;
+  --fg-muted: #627586;
+  --fg-border: #dce4e9;
+  --fg-unknown: #7c8995;
+  --fg-sim: #6d28d9;
+}
+
 html,
 body {
-  height: 100%;
+  min-height: 100%;
   width: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  background-color: var(--fg-mist);
+  color: var(--fg-ink);
   -webkit-font-smoothing: antialiased;
 }
 
-/* Custom sleek scrollbar for floating translucent drawers */
-.glass-scroll::-webkit-scrollbar {
-  width: 5px;
-}
-.glass-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.glass-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
-  border-radius: 999px;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Custom range slider aesthetic */
-input[type='range'].hud-slider {
+/* Custom subtle scrollbar */
+.urban-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.urban-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.urban-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+.urban-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Accessible range input */
+input[type='range'].urban-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.25);
+  background: #dce4e9;
   outline: none;
 }
-input[type='range'].hud-slider::-webkit-slider-thumb {
+input[type='range'].urban-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #38bdf8;
-  border: 2px solid #0f172a;
+  background: var(--fg-teal);
+  border: 2px solid #ffffff;
   cursor: pointer;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+  box-shadow: 0 1px 4px rgba(16, 42, 67, 0.25);
 }
 
 .maplibregl-ctrl-bottom-right,
 .maplibregl-ctrl-bottom-left {
   z-index: 5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

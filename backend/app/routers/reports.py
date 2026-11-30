@@ -2,14 +2,28 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config import settings
-from app.services.security import rate_limit_reports, require_operator
+from app.services.security import (
+    DEVICE_COOKIE_NAME,
+    create_report_tracking_token,
+    is_development_env,
+    mint_device_cookie_token,
+    rate_limit_reports,
+    require_operator,
+    verify_device_cookie_token,
+    verify_report_tracking_token,
+)
 from app.services.sensors import sensor_store
 from app.services.storage_utils import DatabasePersistenceError
-from app.services.supabase_db import DuplicateReportError, report_store
+from app.services.supabase_db import (
+    DuplicateConfirmationError,
+    DuplicateReportError,
+    SelfConfirmationError,
+    report_store,
+)
 from app.services.verification import (
     evaluate_corroboration_for_reports,
     evaluate_simulated_sensor_correlations,
@@ -26,7 +40,8 @@ class CreateReportBody(BaseModel):
     lng: float = Field(..., ge=settings.mumbai_min_lng, le=settings.mumbai_max_lng)
     locationName: str = Field(..., min_length=2, max_length=140)
     hazardType: Literal["waterlogging", "drain_overflow", "subway_flood", "road_closure"] = "waterlogging"
-    reportedDepthCm: float = Field(..., ge=0.0, le=250.0)
+    reportedDepthCm: float | None = Field(default=0.0, ge=0.0, le=250.0)
+    depthUnknown: bool = False
     description: str = Field(default="", max_length=500)
     vehicleStuck: bool = False
     photoBase64: str | None = Field(default=None, max_length=450000)
@@ -49,15 +64,75 @@ class TransitionReportBody(BaseModel):
         return v.replace("<", "").replace(">", "").strip()
 
 
+def _ensure_device_cookie(
+    response: Response, fg_device_token: str | None
+) -> str:
+    """Verify existing anonymous signed device cookie or mint a new HttpOnly one."""
+    if fg_device_token:
+        hashed = verify_device_cookie_token(fg_device_token)
+        if hashed:
+            return hashed
+    cookie_val, hashed = mint_device_cookie_token()
+    response.set_cookie(
+        key=DEVICE_COOKIE_NAME,
+        value=cookie_val,
+        max_age=86400 * 30,
+        httponly=True,
+        samesite="lax",
+        secure=not is_development_env(),
+        path="/",
+    )
+    return hashed
+
+
 @router.get("/reports")
-async def list_public_reports(include_simulated: bool = Query(default=False)):
-    """Public sanitised report feed: omits operator_notes, internal history, clientReportId, and raw photo URLs."""
+async def list_public_reports(
+    response: Response,
+    include_simulated: bool = Query(default=False),
+    fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
+):
+    """Public sanitised report feed: omits operator_notes, internal history, clientReportId, creator hashes, and raw photo URLs."""
+    _ensure_device_cookie(response, fg_device_token)
     reports = report_store.list_active_reports(include_closed=False, include_operator_details=False)
     out: dict = {"reports": reports}
     if include_simulated:
         sensors = sensor_store.list_active_sensors()
         out["simulatedCorrelations"] = evaluate_simulated_sensor_correlations(reports, sensors)
     return out
+
+
+@router.get("/reports/track")
+async def track_citizen_reports(
+    tokens: str | None = Query(default=None, max_length=4000),
+    ids: str | None = Query(default=None, max_length=1500),
+):
+    """
+    Receipt-bound report tracking endpoint.
+    Requires HMAC-signed trackingToken receipts returned at report submission time;
+    rejects raw report ID enumeration (`?ids=...`) with HTTP 403 to prevent IDOR.
+    """
+    if ids is not None and not tokens:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Signed tracking tokens are required; report IDs alone cannot access report tracking.",
+        )
+    if not tokens:
+        return {"reports": []}
+
+    raw_tokens = [s.strip() for s in tokens.split(",") if s.strip()][:25]
+    verified_ids: list[str] = []
+    for tok in raw_tokens:
+        rid = verify_report_tracking_token(tok)
+        if rid:
+            verified_ids.append(rid)
+
+    if raw_tokens and not verified_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or forged report tracking tokens.",
+        )
+
+    return {"reports": report_store.track_reports_by_ids(verified_ids)}
 
 
 @router.get("/reports/admin", dependencies=[Depends(require_operator)])
@@ -72,9 +147,16 @@ async def list_admin_reports(include_closed: bool = Query(default=False)):
 
 
 @router.post("/reports", dependencies=[Depends(rate_limit_reports)])
-async def create_report(body: CreateReportBody):
+async def create_report(
+    body: CreateReportBody,
+    response: Response,
+    fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
+):
+    creator_hash = _ensure_device_cookie(response, fg_device_token)
     try:
-        record, deduplicated = report_store.create_report(body.model_dump())
+        record, deduplicated = report_store.create_report(
+            body.model_dump(), creator_token_hash=creator_hash
+        )
     except DuplicateReportError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -104,7 +186,8 @@ async def create_report(body: CreateReportBody):
 
     sanitized = report_store._normalize_record(record, include_operator_details=False)
     sanitized["clientReportId"] = record.get("clientReportId")
-    return {"report": sanitized, "deduplicated": deduplicated}
+    tracking_token = create_report_tracking_token(record["id"])
+    return {"report": sanitized, "trackingToken": tracking_token, "deduplicated": deduplicated}
 
 
 @router.post("/reports/{report_id}/transition", dependencies=[Depends(require_operator)])
@@ -127,9 +210,22 @@ async def transition_report_status(report_id: str, body: TransitionReportBody):
 
 
 @router.post("/reports/{report_id}/upvote", dependencies=[Depends(rate_limit_reports)])
-async def upvote_report(report_id: str):
+async def upvote_report(
+    report_id: str,
+    fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
+):
+    voter_hash = verify_device_cookie_token(fg_device_token)
+    if not voter_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Signed anonymous device cookie required before confirming an observation.",
+        )
     try:
-        updated = report_store.upvote_report(report_id)
+        updated = report_store.upvote_report(report_id, voter_hash=voter_hash)
+    except SelfConfirmationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except DuplicateConfirmationError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except DatabasePersistenceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if not updated:

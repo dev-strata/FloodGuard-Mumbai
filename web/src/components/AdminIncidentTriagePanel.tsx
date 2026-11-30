@@ -131,8 +131,10 @@ export default function AdminIncidentTriagePanel({
         ward: rep.ward,
         lat: rep.lat,
         lng: rep.lng,
-        severity: rep.reportedDepthCm >= 45 ? 'severe' : 'high',
-        triggerReason: rep.corroborationReason || `Citizen depth ${rep.reportedDepthCm} cm`,
+        severity: (rep.reportedDepthCm ?? 0) >= 45 ? 'severe' : 'high',
+        triggerReason:
+          rep.corroborationReason ||
+          (rep.reportedDepthCm !== null ? `Citizen depth ${rep.reportedDepthCm} cm` : 'Citizen report (depth unknown)'),
         evidenceClassification:
           rep.evidenceStatus === 'verified' || rep.evidenceStatus === 'corroborated'
             ? rep.evidenceStatus

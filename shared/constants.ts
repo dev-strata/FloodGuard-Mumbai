@@ -88,40 +88,73 @@ export const VEHICLE_PROFILES: Record<VehicleType, VehicleProfile> = {
   },
 };
 
+export const URBAN_PALETTE = {
+  navy: '#102A43',
+  teal: '#176B70',
+  tealSecondary: '#2B8586',
+  amber: '#D69A35',
+  coral: '#C65B50',
+  mist: '#F3F6F8',
+  surface: '#FFFFFF',
+  textMain: '#172B3A',
+  textSecondary: '#627586',
+  border: '#DCE4E9',
+  unknown: '#7C8995',
+  simulated: '#6D28D9',
+  simulatedBg: '#F3E8FF',
+} as const;
+
 export const SEVERITY_COLORS: Record<
   SeverityLevel,
-  { hex: string; bg: string; text: string; border: string; label: string; range: string }
+  {
+    hex: string;
+    bg: string;
+    text: string;
+    lightText: string;
+    lightBg: string;
+    border: string;
+    label: string;
+    range: string;
+  }
 > = {
   safe: {
-    hex: '#10B981',
-    bg: 'rgba(16, 185, 129, 0.14)',
-    text: '#34D399',
-    border: 'rgba(16, 185, 129, 0.35)',
-    label: 'Low Risk',
+    hex: '#176B70',
+    bg: 'rgba(23, 107, 112, 0.12)',
+    text: '#176B70',
+    lightText: '#115256',
+    lightBg: '#E6F4F4',
+    border: 'rgba(23, 107, 112, 0.30)',
+    label: 'Low Modelled Risk',
     range: '0–24 / 100',
   },
   caution: {
-    hex: '#F59E0B',
-    bg: 'rgba(245, 158, 11, 0.15)',
-    text: '#FBBF24',
-    border: 'rgba(245, 158, 11, 0.4)',
-    label: 'Moderate Risk',
+    hex: '#D69A35',
+    bg: 'rgba(214, 154, 53, 0.14)',
+    text: '#9A670F',
+    lightText: '#85580A',
+    lightBg: '#FDF5E6',
+    border: 'rgba(214, 154, 53, 0.36)',
+    label: 'Moderate Modelled Risk',
     range: '25–49 / 100',
   },
   deep: {
-    hex: '#F97316',
-    bg: 'rgba(249, 115, 22, 0.16)',
-    text: '#FB923C',
-    border: 'rgba(249, 115, 22, 0.42)',
-    label: 'High Risk',
+    hex: '#D97706',
+    bg: 'rgba(217, 119, 6, 0.14)',
+    text: '#B45309',
+    lightText: '#92400E',
+    lightBg: '#FEF3C7',
+    border: 'rgba(217, 119, 6, 0.38)',
+    label: 'Elevated Modelled Risk',
     range: '50–74 / 100',
   },
   critical: {
-    hex: '#EF4444',
-    bg: 'rgba(239, 68, 68, 0.18)',
-    text: '#F87171',
-    border: 'rgba(239, 68, 68, 0.48)',
-    label: 'Severe Risk',
+    hex: '#C65B50',
+    bg: 'rgba(198, 91, 80, 0.15)',
+    text: '#9E382E',
+    lightText: '#8A2E25',
+    lightBg: '#FCEBE9',
+    border: 'rgba(198, 91, 80, 0.40)',
+    label: 'High Modelled Risk',
     range: '75–100 / 100',
   },
 };
@@ -147,13 +180,21 @@ export interface MumbaiLandmark {
 }
 
 export const MUMBAI_QUICK_ORIGINS: MumbaiLandmark[] = [
-  { id: 'csmt', name: 'CSMT Railway Terminus', area: 'Fort', lat: 18.9398, lng: 72.8355, ward: 'A' },
-  { id: 'dadar', name: 'Dadar TT Circle', area: 'Dadar East', lat: 19.0178, lng: 72.8478, ward: 'F/S' },
-  { id: 'bkc', name: 'Bandra Kurla Complex', area: 'BKC', lat: 19.0653, lng: 72.8682, ward: 'H/E' },
-  { id: 'andheri', name: 'Andheri Station West', area: 'Andheri', lat: 19.1197, lng: 72.8464, ward: 'K/W' },
+  { id: 'csmt', name: 'CSMT Railway Terminus', area: 'Fort / South Mumbai', lat: 18.9398, lng: 72.8355, ward: 'A' },
+  { id: 'dadar', name: 'Dadar TT / Hindmata', area: 'Dadar East', lat: 19.0178, lng: 72.8478, ward: 'F/S' },
+  { id: 'sion', name: 'Sion Circle / King’s Circle', area: 'Sion / Matunga', lat: 19.0434, lng: 72.8617, ward: 'F/N' },
+  { id: 'worli', name: 'Worli Sea Face / Lower Parel', area: 'Worli', lat: 19.0070, lng: 72.8155, ward: 'G/S' },
+  { id: 'bandra', name: 'Bandra West / Linking Rd', area: 'Bandra West', lat: 19.0544, lng: 72.8350, ward: 'H/W' },
+  { id: 'santacruz', name: 'Milan Subway / Santacruz W', area: 'Santacruz West', lat: 19.0837, lng: 72.8407, ward: 'H/W' },
+  { id: 'bkc', name: 'Bandra Kurla Complex', area: 'BKC / Mithi Basin', lat: 19.0653, lng: 72.8682, ward: 'H/E' },
+  { id: 'kurla', name: 'Kurla LBS / Bail Bazar', area: 'Kurla West', lat: 19.0726, lng: 72.8794, ward: 'L' },
+  { id: 'andheri', name: 'Andheri Subway / Station W', area: 'Andheri West', lat: 19.1197, lng: 72.8464, ward: 'K/W' },
   { id: 'powai', name: 'IIT Bombay / Powai', area: 'Powai', lat: 19.1334, lng: 72.9133, ward: 'S' },
-  { id: 'borivali', name: 'Borivali Station', area: 'Borivali', lat: 19.2291, lng: 72.8573, ward: 'R/C' },
+  { id: 'malad', name: 'Malad Subway / SV Road', area: 'Malad West', lat: 19.1860, lng: 72.8484, ward: 'P/N' },
+  { id: 'borivali', name: 'Borivali Station / IC Colony', area: 'Borivali', lat: 19.2291, lng: 72.8573, ward: 'R/C' },
 ];
+
+export const MUMBAI_NEIGHBOURHOODS = MUMBAI_QUICK_ORIGINS;
 
 export const MUMBAI_HOSPITALS_META = [
   { id: 'kem', name: 'KEM Hospital', ward: 'F/S', lat: 19.0016, lng: 72.8415, beds: 2250, traumaLevel: 'Level-1' },

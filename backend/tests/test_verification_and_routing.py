@@ -335,3 +335,44 @@ def test_missing_drainage_increases_exposure_cost():
     }
     hydro_missing = dict(hydro_known, drainage_capacity_known=False)
     assert compute_edge_hazard_cost(edge, hydro_missing) > compute_edge_hazard_cost(edge, hydro_known)
+
+
+def test_resolve_corridor_evidence_distinguishes_unknown_depth_from_zero():
+    from app.services.verification import resolve_corridor_evidence
+
+    ev_unknown = resolve_corridor_evidence(
+        19.0178,
+        72.8478,
+        [
+            {
+                "id": "r-unk",
+                "lat": 19.0178,
+                "lng": 72.8478,
+                "evidenceStatus": "reported",
+                "operationalStatus": "active",
+                "depthUnknown": True,
+                "reportedDepthCm": None,
+            }
+        ],
+        [],
+    )
+    assert ev_unknown["evidence_status"] == "reported"
+    assert ev_unknown["citizen_reported_depth_cm"] is None
+
+    ev_zero = resolve_corridor_evidence(
+        19.0178,
+        72.8478,
+        [
+            {
+                "id": "r-zero",
+                "lat": 19.0178,
+                "lng": 72.8478,
+                "evidenceStatus": "reported",
+                "operationalStatus": "active",
+                "depthUnknown": False,
+                "reportedDepthCm": 0.0,
+            }
+        ],
+        [],
+    )
+    assert ev_zero["citizen_reported_depth_cm"] == 0.0

@@ -176,6 +176,68 @@ def test_operator_permission_matrix_and_rls_schema_hardening(isolated_client):
         assert "on public.flood_reports from anon, authenticated;" in sql
         assert "revoke all on public.incidents from anon, authenticated;" in sql
 
+    for sql_002 in (
+        Path(__file__).resolve().parent.parent / "supabase_schema.sql",
+        Path(__file__).resolve().parent.parent / "migrations" / "002_verification_hardening.sql",
+    ):
+        sql2 = sql_002.read_text(encoding="utf-8").lower()
+        assert "depth_unknown" in sql2
+        assert "report_confirmations" in sql2
+        assert "confirm_flood_report_atomic" in sql2
+        assert "revoke all on public.report_confirmations from anon, authenticated;" in sql2
+
+
+def test_concurrent_audit_writes_and_atomic_upvotes(isolated_client):
+    import concurrent.futures
+    from app.services.audit import audit_store
+    from app.services.supabase_db import DuplicateConfirmationError
+
+    # 1. Concurrent audit entries must never drop writes under lock
+    before_audit = len(audit_store.list_entries(limit=200))
+    def _write_audit(idx: int):
+        return audit_store.record_entry(
+            action="concurrent_test",
+            target_id=f"tgt-{idx}",
+            operator_role="civic_operator",
+            notes=f"Concurrent thread note {idx}",
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_write_audit, range(20)))
+    assert len(results) == 20
+    after_audit = len(audit_store.list_entries(limit=200))
+    assert after_audit == before_audit + 20
+
+    # 2. Concurrent same-voter upvote attempts on one report only increment once (atomic lock + unique key)
+    created = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "concurrent-upvote-target",
+            "lat": 19.041,
+            "lng": 72.851,
+            "locationName": "Sion Junction Concurrent Test",
+            "hazardType": "waterlogging",
+            "reportedDepthCm": 25.0,
+            "description": "Concurrency verification",
+        },
+    ).json()["report"]
+    base_upvotes = created["upvotes"]
+
+    def _try_same_voter(_i: int):
+        try:
+            report_store.upvote_report(created["id"], voter_hash="same_voter_hash_1234567890")
+            return "ok"
+        except DuplicateConfirmationError:
+            return "dup"
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(_try_same_voter, range(6)))
+
+    assert outcomes.count("ok") == 1
+    assert outcomes.count("dup") == 5
+    refreshed = next(r for r in report_store.list_active_reports() if r["id"] == created["id"])
+    assert refreshed["upvotes"] == base_upvotes + 1
+
 
 def test_offline_queue_client_report_id_reconciliation(isolated_client):
     before_count = len(isolated_client.get("/api/reports").json()["reports"])

@@ -3,248 +3,171 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  Shield,
   Ambulance,
-  Building2,
   ArrowRight,
-  Waves,
+  Building2,
   CloudRain,
-  Sun,
-  Moon,
-  CheckCircle2,
+  Lock,
+  Shield,
+  Waves,
 } from 'lucide-react';
 import type { TelemetryCondition } from '@shared/types';
 import { fetchTelemetry } from '@/lib/api';
+import { FreshnessIndicator } from '@/components/ui/Primitives';
 
-interface PersonaCard {
-  id: 'citizen' | 'dispatch' | 'admin';
-  href: string;
-  title: string;
-  subtitle: string;
-  badge: string;
-  accent: string;
-  borderHover: string;
-  btnClass: string;
-  icon: React.ReactNode;
-  highlights: string[];
-}
-
-const PERSONA_CARDS: PersonaCard[] = [
-  {
-    id: 'citizen',
-    href: '/citizen',
-    title: 'Citizen Navigation',
-    subtitle: 'Safe commuter routing & live street hazard reporting',
-    badge: 'PUBLIC PORTAL',
-    accent: 'text-sky-400 bg-sky-500/15 border-sky-500/30',
-    borderHover: 'hover:border-sky-500/60',
-    btnClass: 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-sky-500/25',
-    icon: <Shield className="w-6 h-6 text-sky-400" />,
-    highlights: [
-      'Vehicle-clearance safe routing (2W, Sedan, SUV)',
-      'Real-time flooded subway & underpass avoidance',
-      'Anonymous citizen flood reporting with GPS pin',
-    ],
-  },
-  {
-    id: 'dispatch',
-    href: '/dispatch',
-    title: '108 Emergency Dispatch (Govt)',
-    subtitle: 'Medical isolation corridors & ALS ambulance staging',
-    badge: 'EMERGENCY OPS',
-    accent: 'text-red-400 bg-red-500/15 border-red-500/30',
-    borderHover: 'hover:border-red-500/60',
-    btnClass: 'bg-red-500 hover:bg-red-400 text-white shadow-red-500/25',
-    icon: <Ambulance className="w-6 h-6 text-red-400" />,
-    highlights: [
-      'Medical access screening across Mumbai wards',
-      'Live hospital approach reachability & ETA status',
-      'Candidate ambulance staging pins (Simulated)',
-    ],
-  },
-  {
-    id: 'admin',
-    href: '/admin',
-    title: 'BMC Civic Command',
-    subtitle: 'Municipal ward directives, pumps & coastal outfalls',
-    badge: 'CIVIC ADMIN',
-    accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
-    borderHover: 'hover:border-amber-500/60',
-    btnClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/25',
-    icon: <Building2 className="w-6 h-6 text-amber-400" />,
-    highlights: [
-      'Incident triage workflow & evidence verification',
-      'Rule-backed recommended ward directives (Simulated)',
-      'What-if scenario compare & flood memory evaluation',
-    ],
-  },
-];
-
-export default function RoleGatewayPage() {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+export default function FloodGuardLandingPage() {
   const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [theme]);
-
-  useEffect(() => {
-    fetchTelemetry({})
-      .then(setTelemetry)
-      .catch(() => {
-        // Backend may still be booting; gateway renders cleanly regardless
-      });
+    fetchTelemetry({}).then(setTelemetry).catch(() => {});
   }, []);
 
-  const isDark = theme === 'dark';
-
   return (
-    <main
-      className={`h-screen w-screen overflow-y-auto relative flex flex-col justify-between px-6 py-8 transition-colors ${
-        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
-      }`}
-    >
-      {/* Ambient Gradient Mesh */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 -left-32 w-[520px] h-[520px] rounded-full bg-sky-500/10 blur-3xl" />
-        <div className="absolute -bottom-40 -right-32 w-[520px] h-[520px] rounded-full bg-red-500/10 blur-3xl" />
-      </div>
-
-      {/* Top Bar */}
-      <header className="relative z-10 max-w-6xl w-full mx-auto flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <span className="relative flex h-3 w-3">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-          </span>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight leading-none">
-              FloodGuard <span className="text-sky-400">Mumbai</span>
-            </h1>
-            <p className="text-[11px] opacity-60 uppercase tracking-widest mt-1">
-              PS-03 Predictive Hydrology &amp; Emergency Gateway
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {telemetry && (
-            <div
-              className={`hidden sm:flex items-center gap-4 px-4 py-2 rounded-full border font-mono text-xs ${
-                isDark
-                  ? 'bg-slate-900/80 border-slate-800'
-                  : 'bg-white border-slate-200 shadow-sm'
-              }`}
-            >
-              <span className="text-[10px] font-mono uppercase opacity-70">
-                {telemetry.provenance?.status || 'offline'}
-              </span>
-              <span className="flex items-center gap-1.5 text-sky-400 font-semibold">
-                <CloudRain className="w-3.5 h-3.5" />
-                {telemetry.rainfallMmHr.toFixed(1)} mm/hr
-              </span>
-              <span
-                className={`flex items-center gap-1.5 font-semibold ${
-                  telemetry.tidalLockActive ? 'text-red-400' : 'text-amber-400'
-                }`}
-              >
-                <Waves className="w-3.5 h-3.5" />
-                {telemetry.tideHeightM.toFixed(2)}m Tide
-              </span>
+    <div className="min-h-screen bg-[#F3F6F8] text-[#172B3A] flex flex-col justify-between">
+      {/* Top Identity Header */}
+      <header className="border-b border-[#DCE4E9] bg-white">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#102A43] text-white">
+              <Shield className="w-5 h-5" />
+            </span>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-[#102A43] leading-none">
+                FloodGuard <span className="text-[#176B70]">Mumbai</span>
+              </h1>
+              <p className="text-xs font-medium text-[#627586] mt-1">
+                PREDICT → OBSERVE → VERIFY → RESPOND → LEARN
+              </p>
             </div>
-          )}
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            aria-label="Toggle Dark or Light Mode"
-            className={`p-2.5 rounded-xl border transition-colors ${
-              isDark
-                ? 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
-                : 'bg-white border-slate-200 text-slate-700 hover:text-slate-950 shadow-sm'
-            }`}
-          >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <FreshnessIndicator telemetry={telemetry} offlineMode={false} />
+            {telemetry && (
+              <div className="hidden sm:flex items-center gap-4 rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-1.5 font-mono text-xs tabular-nums">
+                <span className="inline-flex items-center gap-1.5 text-[#176B70] font-semibold">
+                  <CloudRain className="w-3.5 h-3.5" />
+                  {telemetry.rainfallMmHr.toFixed(1)} mm/hr
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[#102A43] font-semibold">
+                  <Waves className="w-3.5 h-3.5 text-[#627586]" />
+                  {telemetry.tideHeightM.toFixed(2)} m MSL context
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Center Gateway Hero + 3 Persona Cards */}
-      <section className="relative z-10 max-w-6xl w-full mx-auto my-auto py-8">
-        <div className="max-w-2xl mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/25 text-sky-400 text-xs font-semibold mb-4">
-            Role-Separated Flood Intelligence • Greater Mumbai
+      {/* Main Content */}
+      <main className="mx-auto max-w-6xl w-full px-4 sm:px-6 py-10 space-y-8">
+        <section className="max-w-3xl space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#176B70]/25 bg-[#E6F4F4] px-3 py-1 text-xs font-semibold text-[#115256]">
+            Citizen-Powered Urban Flood Intelligence Network
           </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-            Select Your Command Persona
+          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#102A43]">
+            Know before you go. Report what you see. Help your community respond.
           </h2>
-          <p className="text-sm sm:text-base opacity-70 mt-2.5 leading-relaxed">
-            Heuristic urban waterlogging screening tailored for Mumbai commuters,
-            emergency access screening, and authenticated BMC municipal operations.
+          <p className="text-base text-[#627586] leading-relaxed">
+            Inspect Greater Mumbai heuristic flood screening, compare lower-exposure travel routes, track anonymous street observations from reported to verified states, and coordinate emergency or civic assessments through one connected backend.
           </p>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {PERSONA_CARDS.map((card) => (
-            <div
-              key={card.id}
-              className={`rounded-3xl border backdrop-blur-xl p-6 flex flex-col justify-between transition-all shadow-2xl ${
-                isDark
-                  ? `bg-slate-900/75 border-slate-800/90 ${card.borderHover}`
-                  : `bg-white/90 border-slate-200 ${card.borderHover}`
-              }`}
+        {/* Workspace Entry Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Primary Public Citizen Card */}
+          <div className="lg:col-span-6 rounded-2xl border-2 border-[#176B70] bg-white p-6 shadow-sm flex flex-col justify-between space-y-6">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-xl bg-[#E6F4F4] text-[#176B70]">
+                  <Shield className="w-6 h-6" />
+                </div>
+                <span className="rounded-full bg-[#E6F4F4] px-3 py-1 text-xs font-semibold text-[#115256]">
+                  PUBLIC ACCESS
+                </span>
+              </div>
+              <h3 className="text-xl font-bold text-[#102A43]">Citizen Flood Intelligence</h3>
+              <p className="text-sm text-[#627586] leading-relaxed">
+                Everyday monsoon guidance for Mumbai residents, commuters, and families — check local risk freshness, compare journey exposure, view nearby observations, and submit or track anonymous reports.
+              </p>
+              <ul className="space-y-1.5 text-sm text-[#172B3A]">
+                <li>• Neighbourhood situation summary &amp; short-term weather outlook</li>
+                <li>• Travel exposure comparison (Fastest vs. Lower Exposure)</li>
+                <li>• Community feed, confirmation &amp; offline-ready report queue</li>
+                <li>• Categorised advisories, Mumbai helplines &amp; safety help</li>
+              </ul>
+            </div>
+
+            <Link
+              href="/citizen"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#176B70] px-5 py-3 text-sm font-semibold text-white hover:bg-[#115256] transition-colors"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-5">
-                  <div
-                    className={`p-3 rounded-2xl border ${
-                      isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-50 border-slate-200'
-                    }`}
-                  >
-                    {card.icon}
+              <span>Open Citizen Platform</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+
+          {/* Authorised Operator Workspaces */}
+          <div className="lg:col-span-6 grid grid-cols-1 gap-5">
+            <div className="rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-sm flex flex-col justify-between space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="p-2 rounded-xl bg-[#FCEBE9] text-[#C65B50]">
+                    <Ambulance className="w-5 h-5" />
                   </div>
-                  <span
-                    className={`font-mono text-[10px] font-bold px-2.5 py-1 rounded-full border ${card.accent}`}
-                  >
-                    {card.badge}
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE4E9] bg-[#F8FAFB] px-2.5 py-1 text-[11px] font-semibold text-[#627586]">
+                    <Lock className="w-3 h-3" /> Authorised Sign-In Required
                   </span>
                 </div>
-
-                <h3 className="text-lg font-bold tracking-tight">{card.title}</h3>
-                <p className="text-xs opacity-70 mt-1 leading-relaxed">{card.subtitle}</p>
-
-                <ul className="mt-5 space-y-2.5">
-                  {card.highlights.map((item) => (
-                    <li key={item} className="flex items-start gap-2 text-xs opacity-85">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+                <h3 className="text-lg font-bold text-[#102A43]">Emergency / Responder Ops</h3>
+                <p className="text-xs text-[#627586] leading-relaxed">
+                  Authorised incident intake queue, hospital graph reachability screening, operational route exposure comparison, situation layers, and immutable activity logs.
+                </p>
               </div>
-
               <Link
-                href={card.href}
-                className={`mt-7 w-full py-3 px-4 rounded-2xl font-semibold text-xs flex items-center justify-center gap-2 shadow-lg transition-all ${card.btnClass}`}
+                href="/dispatch"
+                className="inline-flex items-center justify-between rounded-xl border border-[#102A43] bg-white px-4 py-2.5 text-sm font-semibold text-[#102A43] hover:bg-[#102A43] hover:text-white transition-colors"
               >
-                <span>{card.id === 'admin' ? 'Operator Sign-In' : 'Open Workspace'}</span>
+                <span>Open Emergency Operations</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Footer Note */}
-      <footer className="relative z-10 max-w-6xl w-full mx-auto text-[11px] opacity-55 flex flex-wrap items-center justify-between gap-2">
-        <span>Powered by Open-Meteo, OpenStreetMap, NetworkX Hydrology &amp; PostGIS</span>
-        <span className="font-mono">Greater Mumbai Coastal Urban Basin Model</span>
+            <div className="rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-sm flex flex-col justify-between space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="p-2 rounded-xl bg-[#FDF5E6] text-[#9A670F]">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE4E9] bg-[#F8FAFB] px-2.5 py-1 text-[11px] font-semibold text-[#627586]">
+                    <Lock className="w-3 h-3" /> Authorised Sign-In Required
+                  </span>
+                </div>
+                <h3 className="text-lg font-bold text-[#102A43]">Civic Operations &amp; Evidence Review</h3>
+                <p className="text-xs text-[#627586] leading-relaxed">
+                  Ward screening overview, report verification vs. operational status management, simulated playbook assessments, What-If scenario comparison, flood memory &amp; audit logs.
+                </p>
+              </div>
+              <Link
+                href="/admin"
+                className="inline-flex items-center justify-between rounded-xl border border-[#102A43] bg-white px-4 py-2.5 text-sm font-semibold text-[#102A43] hover:bg-[#102A43] hover:text-white transition-colors"
+              >
+                <span>Open Civic Operations</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer className="border-t border-[#DCE4E9] bg-white px-4 sm:px-6 py-4">
+        <div className="mx-auto max-w-6xl flex flex-wrap items-center justify-between gap-2 text-xs text-[#627586]">
+          <span>
+            FloodGuard Mumbai (PS-03) — Research Prototype • Heuristic Risk Index v2.1 • Arterial Graph 1,183 nodes
+          </span>
+          <span>Not an official BMC or 108 dispatch system</span>
+        </div>
       </footer>
-    </main>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { URBAN_PALETTE } from '../lib/constants';
 
 interface OfflineBannerProps {
   offlineMode: boolean;
@@ -34,12 +35,17 @@ export default function OfflineBanner({
   return (
     <View style={styles.banner}>
       <TouchableOpacity onPress={onToggleOffline} activeOpacity={0.85} style={styles.leftRow}>
-        <View style={[styles.dot, !isOfflineSnapshot && { backgroundColor: '#38BDF8' }]} />
+        <View
+          style={[
+            styles.dot,
+            !isOfflineSnapshot && { backgroundColor: URBAN_PALETTE.teal },
+          ]}
+        />
         <Text style={styles.text}>
           {isOfflineSnapshot
-            ? `Offline Fallback Active${timeStr ? ` (captured ${timeStr} IST)` : ''}`
-            : 'Pending Offline Reports Ready to Sync'}
-          {queuedCount > 0 ? ` • ${queuedCount} queued report(s)` : ''}
+            ? `Offline Baseline Active${timeStr ? ` (snapshot ${timeStr} IST)` : ''}`
+            : 'Pending Offline Reports Ready'}
+          {queuedCount > 0 ? ` • ${queuedCount} waiting to sync` : ''}
         </Text>
       </TouchableOpacity>
       {queuedCount > 0 && onRetrySync && (
@@ -57,22 +63,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    backgroundColor: 'rgba(245, 158, 11, 0.18)',
-    borderColor: 'rgba(245, 158, 11, 0.5)',
+    backgroundColor: '#FDF5E6',
+    borderColor: '#D69A35',
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 8,
+    paddingVertical: 10,
+    marginBottom: 10,
   },
   leftRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FBBF24' },
-  text: { color: '#FDE68A', fontSize: 11, fontWeight: '600', flex: 1 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#D69A35' },
+  text: { color: '#85580A', fontSize: 12, fontWeight: '600', flex: 1 },
   syncBtn: {
-    backgroundColor: '#38BDF8',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    backgroundColor: URBAN_PALETTE.teal,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 8,
   },
-  syncText: { color: '#020617', fontSize: 10, fontWeight: '800' },
+  syncText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
 });

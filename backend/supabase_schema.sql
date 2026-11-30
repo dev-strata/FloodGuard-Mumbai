@@ -6,13 +6,19 @@ create extension if not exists postgis;
 create table if not exists public.flood_reports (
   id uuid primary key default gen_random_uuid(),
   client_report_id text unique,
+  creator_token_hash text,
   lat double precision not null check (lat >= 18.85 and lat <= 19.35),
   lng double precision not null check (lng >= 72.70 and lng <= 73.05),
   geom geography(Point, 4326),
   location_name text not null,
   ward text default 'Mumbai',
   hazard_type text not null default 'waterlogging',
-  reported_depth_cm double precision not null check (reported_depth_cm >= 0 and reported_depth_cm <= 250),
+  reported_depth_cm double precision check (reported_depth_cm is null or (reported_depth_cm >= 0 and reported_depth_cm <= 250)),
+  depth_unknown boolean not null default false,
+  constraint flood_reports_depth_consistency check (
+    (depth_unknown = true and reported_depth_cm is null)
+    or (depth_unknown = false and reported_depth_cm is not null)
+  ),
   severity text not null default 'caution',
   description text default '',
   vehicle_stuck boolean not null default false,
@@ -160,12 +166,22 @@ revoke insert, update, delete on public.flood_archive_events from anon, authenti
 revoke all on public.incident_outcomes from anon, authenticated;
 revoke all on public.operator_audit_log from anon, authenticated;
 
+create table if not exists public.report_confirmations (
+  report_id uuid not null references public.flood_reports(id) on delete cascade,
+  voter_hash text not null,
+  created_at timestamptz not null default now(),
+  primary key (report_id, voter_hash)
+);
+
+alter table public.report_confirmations enable row level security;
+revoke all on public.report_confirmations from anon, authenticated;
+
 create or replace view public.public_flood_reports_view
 with (security_invoker = false) as
 select
   id, lat, lng, location_name, ward, hazard_type, reported_depth_cm, severity,
   description, vehicle_stuck, upvotes, evidence_status, operational_status,
-  verified, created_at, expires_at
+  verified, created_at, expires_at, depth_unknown
 from public.flood_reports
 where expires_at > now() and evidence_status <> 'rejected' and operational_status = 'active';
 
@@ -260,6 +276,53 @@ $$;
 
 revoke all on function public.transition_flood_report_atomic(uuid, text, text, text, text, text) from anon, authenticated;
 
+create or replace function public.confirm_flood_report_atomic(
+  p_report_id uuid,
+  p_voter_hash text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rec public.flood_reports%rowtype;
+begin
+  if p_voter_hash is null or length(trim(p_voter_hash)) < 16 then
+    raise exception 'INVALID_VOTER_TOKEN';
+  end if;
+
+  select * into v_rec
+  from public.flood_reports
+  where id = p_report_id
+  for update;
+
+  if not found then
+    raise exception 'REPORT_NOT_FOUND';
+  end if;
+
+  if v_rec.creator_token_hash is not null and v_rec.creator_token_hash = p_voter_hash then
+    raise exception 'SELF_CONFIRM_FORBIDDEN';
+  end if;
+
+  begin
+    insert into public.report_confirmations (report_id, voter_hash)
+    values (p_report_id, p_voter_hash);
+  exception when unique_violation then
+    raise exception 'ALREADY_CONFIRMED';
+  end;
+
+  update public.flood_reports
+  set upvotes = upvotes + 1
+  where id = p_report_id
+  returning * into v_rec;
+
+  return to_jsonb(v_rec);
+end;
+$$;
+
+revoke all on function public.confirm_flood_report_atomic(uuid, text) from anon, authenticated;
+
 do $$
 begin
   if not exists (
@@ -275,6 +338,7 @@ grant usage on schema public to service_role;
 
 grant select, insert, update, delete on
   public.flood_reports,
+  public.report_confirmations,
   public.operator_audit_log,
   public.simulated_sensor_readings,
   public.incidents,

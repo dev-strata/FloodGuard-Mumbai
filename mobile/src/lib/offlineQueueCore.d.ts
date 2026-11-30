@@ -22,6 +22,7 @@ export interface QueuedFloodReport {
 export interface ReconciledReportEntry {
   clientReportId: string;
   serverId: string;
+  trackingToken?: string;
   evidenceStatus: EvidenceStatus;
   operationalStatus: OperationalStatus;
   deduplicated: boolean;
@@ -30,6 +31,7 @@ export interface ReconciledReportEntry {
 
 export interface SubmitReportSyncResult {
   report: CitizenFloodReport;
+  trackingToken?: string;
   deduplicated?: boolean;
 }
 

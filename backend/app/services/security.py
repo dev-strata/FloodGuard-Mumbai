@@ -13,6 +13,7 @@ from fastapi import Cookie, Header, HTTPException, Request, status
 from app.config import settings
 
 OPERATOR_COOKIE_NAME = "fg_operator_session"
+DEVICE_COOKIE_NAME = "fg_device_token"
 _DEV_EPHEMERAL_SESSION_SECRET = secrets.token_hex(32)
 
 
@@ -82,6 +83,62 @@ def verify_operator_session_token(cookie_value: str | None) -> dict | None:
         return payload
     except Exception:
         return None
+
+
+def _effective_signing_key() -> str:
+    return (
+        settings.operator_session_secret.strip()
+        or settings.operator_passcode.strip()
+        or _DEV_EPHEMERAL_SESSION_SECRET
+    )
+
+
+def create_report_tracking_token(report_id: str) -> str:
+    """Mint an HMAC-SHA256 receipt token binding caller ownership to a specific report ID."""
+    key = _effective_signing_key()
+    sig = hmac.new(key.encode("utf-8"), f"track:{report_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{report_id}.{sig}"
+
+
+def verify_report_tracking_token(token: str) -> str | None:
+    """Verify server-signed report tracking receipt and return report_id if authentic."""
+    if not token or "." not in token:
+        return None
+    report_id, sig = token.strip().split(".", 1)
+    if not report_id or not sig:
+        return None
+    key = _effective_signing_key()
+    expected = hmac.new(key.encode("utf-8"), f"track:{report_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return report_id
+
+
+def mint_device_cookie_token() -> tuple[str, str]:
+    """Return (signed_cookie_value, irreversible_device_hash) for anonymous anti-abuse checks."""
+    device_id = secrets.token_hex(16)
+    key = _effective_signing_key()
+    sig = hmac.new(key.encode("utf-8"), f"dev:{device_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{device_id}.{sig}", hash_device_id(device_id)
+
+
+def hash_device_id(device_id: str) -> str:
+    key = _effective_signing_key()
+    return hmac.new(key.encode("utf-8"), f"hash:{device_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_device_cookie_token(cookie_value: str | None) -> str | None:
+    """Verify signed anonymous device token cookie and return its irreversible voter/creator hash."""
+    if not cookie_value or "." not in cookie_value:
+        return None
+    device_id, sig = cookie_value.strip().split(".", 1)
+    if not device_id or not sig:
+        return None
+    key = _effective_signing_key()
+    expected = hmac.new(key.encode("utf-8"), f"dev:{device_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return hash_device_id(device_id)
 
 
 def _allowed_origin_set() -> set[str]:

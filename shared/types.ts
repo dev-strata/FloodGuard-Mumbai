@@ -520,7 +520,8 @@ export interface CitizenFloodReport {
   locationName: string;
   ward: string;
   hazardType: HazardType;
-  reportedDepthCm: number;
+  reportedDepthCm: number | null;
+  depthUnknown?: boolean;
   severity: SeverityLevel;
   description: string;
   vehicleStuck: boolean;
@@ -546,10 +547,37 @@ export interface CreateReportPayload {
   lng: number;
   locationName: string;
   hazardType?: HazardType;
-  reportedDepthCm: number;
+  reportedDepthCm?: number;
+  depthUnknown?: boolean;
   description: string;
   vehicleStuck: boolean;
   photoBase64?: string | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  action: string;
+  targetId: string | null;
+  operatorRole: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface AuditLogResponse {
+  entries: AuditLogEntry[];
+  securitySummary: {
+    appEnv: string;
+    operatorAuthConfigured: boolean;
+    expectedWorkers: number;
+    reportRateLimitPerMin: number;
+    persistence: {
+      degraded: boolean;
+      supabaseConfigured: boolean;
+      dbReadFailures: number;
+      dbWriteFailures: number;
+      lastError?: string | null;
+    };
+  };
 }
 
 export interface SimulatedSensorReading {

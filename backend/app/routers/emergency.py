@@ -6,6 +6,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from pydantic import BaseModel
 
 from app.config import settings
+from app.services.audit import audit_store
 from app.services.emergency import compute_civic_playbook, compute_medical_isolation
 from app.services.hydrology import evaluate_graph_hydrology
 from app.services.security import (
@@ -18,6 +19,7 @@ from app.services.security import (
     verify_operator_token,
 )
 from app.services.sensors import sensor_store
+from app.services.storage_utils import DatabasePersistenceError, persistence_health
 from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
@@ -140,3 +142,43 @@ async def get_civic_playbook(
     reports = report_store.list_active_reports(include_operator_details=True)
     sensors = sensor_store.list_active_sensors() if include_simulated else []
     return compute_civic_playbook(hotspots, telemetry, reports, sensors=sensors)
+
+
+class AssessmentLogBody(BaseModel):
+    actionId: str
+    ward: str = "Mumbai"
+    targetLocation: str
+    decision: str = "reviewed"
+    notes: str = ""
+
+
+@router.get("/audit-log", dependencies=[Depends(require_operator)])
+async def get_audit_log(limit: int = Query(default=60, ge=1, le=200)):
+    supa_configured = bool(
+        settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key)
+    )
+    return {
+        "entries": audit_store.list_entries(limit=limit),
+        "securitySummary": {
+            "appEnv": settings.app_env,
+            "operatorAuthConfigured": is_operator_auth_configured(),
+            "expectedWorkers": settings.expected_workers,
+            "reportRateLimitPerMin": settings.report_rate_limit_per_min,
+            "persistence": persistence_health.snapshot(supabase_configured=supa_configured),
+        },
+    }
+
+
+@router.post("/audit-log/assessment", dependencies=[Depends(require_operator)])
+async def record_playbook_assessment(body: AssessmentLogBody):
+    try:
+        entry = audit_store.record_entry(
+            action=f"playbook_{body.decision.strip()[:30]}",
+            target_id=body.actionId.strip()[:120],
+            operator_role="civic_operator",
+            notes=f"Ward {body.ward} ({body.targetLocation}): {body.notes or 'Operator assessment recorded'}",
+            strict_db=False,
+        )
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    return {"entry": entry}

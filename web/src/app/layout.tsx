@@ -2,15 +2,15 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'FloodGuard Mumbai — Predictive Waterlogging & Emergency Response',
+  title: 'FloodGuard Mumbai — Citizen Urban Flood Intelligence & Response',
   description:
-    'Real-time Tidal-Lock Hydrology, Vehicle-Clearance Safe Routing & Emergency Medical Isolation Command Centre for Greater Mumbai.',
+    'Know before you go. Report what you see. Help your community respond. Citizen-first urban waterlogging intelligence, exposure routing, and verified incident assessment for Greater Mumbai.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <body className="font-sans bg-slate-950 text-slate-100 antialiased selection:bg-sky-500/30">
+    <html lang="en">
+      <body className="font-sans bg-[#F3F6F8] text-[#172B3A] antialiased selection:bg-[#176B70]/15 selection:text-[#102A43]">
         {children}
       </body>
     </html>

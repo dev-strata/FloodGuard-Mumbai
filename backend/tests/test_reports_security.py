@@ -252,3 +252,72 @@ def test_operator_cookie_auth_csrf_cors_and_prod_fail_closed(isolated_client):
         headers={"Origin": "https://evil.example.com", "Access-Control-Request-Method": "GET"},
     )
     assert bad_cors.headers.get("access-control-allow-origin") != "https://evil.example.com"
+
+
+def test_operator_session_expiry_and_invalid_cookie_rejected(isolated_client, monkeypatch):
+    from app.services import security as sec_mod
+
+    login = isolated_client.post("/api/auth/operator-login", json={"passcode": settings.operator_passcode})
+    assert login.status_code == 200
+    cookie_val = login.cookies.get(OPERATOR_COOKIE_NAME)
+    assert cookie_val
+
+    # Tampered cookie must fail verification and be rejected on protected routes
+    isolated_client.cookies.set(OPERATOR_COOKIE_NAME, cookie_val + "tamper")
+    assert isolated_client.get("/api/auth/operator-session").json()["authenticated"] is False
+    assert isolated_client.get("/api/incidents").status_code == 401
+
+    # Expired cookie past TTL must also fail
+    isolated_client.cookies.set(OPERATOR_COOKIE_NAME, cookie_val)
+    assert isolated_client.get("/api/incidents").status_code == 200
+    future = sec_mod.time.time() + float(sec_mod.settings.operator_session_ttl_seconds + 60)
+    monkeypatch.setattr(sec_mod.time, "time", lambda: future)
+    assert isolated_client.get("/api/auth/operator-session").json()["authenticated"] is False
+    assert isolated_client.get("/api/incidents").status_code == 401
+
+
+def test_upvote_self_confirm_duplicate_and_rate_limit(isolated_client):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    # Unauthenticated client without fg_device_token cookie cannot upvote
+    assert isolated_client.post("/api/reports/rep-seed-hindmata/upvote").status_code == 403
+
+    # Creator client submits report -> receives signed fg_device_token cookie -> self-confirm MUST be rejected (403)
+    create_res = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "creator-upvote-test-1",
+            "lat": 19.0182,
+            "lng": 72.8471,
+            "locationName": "Hindmata Flyover North",
+            "hazardType": "waterlogging",
+            "reportedDepthCm": 22.0,
+            "description": "Self upvote test",
+        },
+    )
+    assert create_res.status_code == 200
+    rep_id = create_res.json()["report"]["id"]
+    assert "fg_device_token" in isolated_client.cookies
+    self_up = isolated_client.post(f"/api/reports/{rep_id}/upvote")
+    assert self_up.status_code == 403
+
+    # Second distinct citizen session obtains cookie via GET /api/reports -> 1st upvote succeeds, 2nd returns 409
+    with TestClient(app) as peer_client:
+        assert peer_client.get("/api/reports").status_code == 200
+        assert "fg_device_token" in peer_client.cookies
+        up1 = peer_client.post(f"/api/reports/{rep_id}/upvote")
+        assert up1.status_code == 200
+        assert up1.json()["report"]["upvotes"] == 2
+
+        up_dup = peer_client.post(f"/api/reports/{rep_id}/upvote")
+        assert up_dup.status_code == 409
+
+        # Flooding upvote endpoint beyond rate limit must trigger 429
+        hit_429 = False
+        for _ in range(settings.report_rate_limit_per_min + 2):
+            r = peer_client.post("/api/reports/rep-seed-hindmata/upvote")
+            if r.status_code == 429:
+                hit_429 = True
+                break
+        assert hit_429 is True

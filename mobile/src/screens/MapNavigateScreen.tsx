@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -11,74 +11,49 @@ import * as Location from 'expo-location';
 import { WebView } from 'react-native-webview';
 import {
   MUMBAI_HOSPITALS_META,
-  MUMBAI_QUICK_ORIGINS,
-  SEVERITY_COLORS,
+  MUMBAI_NEIGHBOURHOODS,
+  URBAN_PALETTE,
   type VehicleType,
 } from '../lib/constants';
 import type { HotspotStatus, RouteResponse, TelemetryCondition } from '../../../shared/types';
-import { calculateMobileRoute, fetchMobileHotspots, WEB_MAP_URL } from '../lib/api';
-import {
-  loadCachedHotspots,
-  loadCachedRoute,
-  saveCachedHotspots,
-  saveCachedRoute,
-} from '../lib/offlineCache';
+import { calculateMobileRoute, WEB_MAP_URL } from '../lib/api';
+import { loadCachedRoute, saveCachedRoute } from '../lib/offlineCache';
 import VehicleSelector from '../components/VehicleSelector';
 import RouteSummaryCard from '../components/RouteSummaryCard';
 import OfflineBanner from '../components/OfflineBanner';
 
 interface MapNavigateScreenProps {
-  isDark: boolean;
   offlineMode: boolean;
   onToggleOffline: () => void;
+  telemetry: TelemetryCondition | null;
+  hotspots: HotspotStatus[];
+  cachedAt: string | null;
   queuedCount: number;
   onRetrySync: () => Promise<void>;
 }
 
 export default function MapNavigateScreen({
-  isDark,
   offlineMode,
   onToggleOffline,
+  telemetry,
+  hotspots,
+  cachedAt,
   queuedCount,
   onRetrySync,
 }: MapNavigateScreenProps) {
   const [vehicle, setVehicle] = useState<VehicleType>('sedan');
   const [origin, setOrigin] = useState({
-    name: MUMBAI_QUICK_ORIGINS[0].name,
-    lat: MUMBAI_QUICK_ORIGINS[0].lat,
-    lng: MUMBAI_QUICK_ORIGINS[0].lng,
+    name: MUMBAI_NEIGHBOURHOODS[0].name,
+    lat: MUMBAI_NEIGHBOURHOODS[0].lat,
+    lng: MUMBAI_NEIGHBOURHOODS[0].lng,
   });
   const [destIdx, setDestIdx] = useState(6);
-  const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
-  const [hotspots, setHotspots] = useState<HotspotStatus[]>([]);
-  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [route, setRoute] = useState<RouteResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [mapLoadError, setMapLoadError] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'collapsed' | 'medium' | 'expanded'>('medium');
 
   const dest = MUMBAI_HOSPITALS_META[destIdx] || MUMBAI_HOSPITALS_META[0];
-
-  const loadHotspots = useCallback(async () => {
-    try {
-      if (offlineMode) {
-        throw new Error('Offline mode active');
-      }
-      const res = await fetchMobileHotspots(false);
-      setTelemetry(res.telemetry);
-      setHotspots(res.hotspots);
-      const savedTs = await saveCachedHotspots(res);
-      setCachedAt(savedTs);
-    } catch {
-      const snap = await loadCachedHotspots();
-      setTelemetry(snap.data.telemetry);
-      setHotspots(snap.data.hotspots);
-      setCachedAt(snap.cachedAt);
-    }
-  }, [offlineMode]);
-
-  useEffect(() => {
-    loadHotspots();
-  }, [loadHotspots]);
 
   const useCurrentGps = async () => {
     try {
@@ -91,7 +66,7 @@ export default function MapNavigateScreen({
         lng: loc.coords.longitude,
       });
     } catch {
-      // Fallback to CSMT origin
+      // keep existing neighbourhood selection
     }
   };
 
@@ -105,6 +80,7 @@ export default function MapNavigateScreen({
         destLng: dest.lng,
         vehicleType: vehicle,
         offlineMode,
+        allowSimulated: false,
       });
       setRoute(res);
       await saveCachedRoute(res);
@@ -116,53 +92,29 @@ export default function MapNavigateScreen({
     }
   };
 
-  const mapUri = `${WEB_MAP_URL}?theme=${isDark ? 'dark' : 'light'}&offline=${offlineMode}&vehicle=${vehicle}&oLat=${origin.lat}&oLng=${origin.lng}&dLat=${dest.lat}&dLng=${dest.lng}`;
-  const criticalSpots = hotspots.filter((h) => h.severity === 'critical' || h.severity === 'deep');
-  const showOfflineMapFallback = mapLoadError;
+  const mapUri = `${WEB_MAP_URL}?theme=light&offline=${offlineMode}&vehicle=${vehicle}&oLat=${origin.lat}&oLng=${origin.lng}&dLat=${dest.lat}&dLng=${dest.lng}`;
+  const mapFlex = sheetMode === 'collapsed' ? 2.2 : sheetMode === 'medium' ? 1.05 : 0.45;
+  const sheetFlex = sheetMode === 'collapsed' ? 0.55 : sheetMode === 'medium' ? 1.0 : 1.8;
 
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
-      {/* Live MapLibre View OR Clean Offline Risk Summary Fallback Card */}
-      <View style={styles.mapFrame}>
-        {showOfflineMapFallback ? (
-          <ScrollView
-            style={[
-              styles.fallbackCard,
-              { backgroundColor: isDark ? '#0F172A' : '#E2E8F0' },
-            ]}
-            contentContainerStyle={styles.fallbackContent}
-          >
+    <View style={styles.container}>
+      <View style={[styles.mapFrame, { flex: mapFlex }]}>
+        {mapLoadError ? (
+          <ScrollView style={styles.fallbackCard} contentContainerStyle={styles.fallbackContent}>
             <View style={styles.fallbackHeader}>
-              <Text style={styles.fallbackTitle}>Offline Hotspot &amp; Risk Summary</Text>
-              <TouchableOpacity
-                onPress={() => setMapLoadError(false)}
-                style={styles.retryMapBtn}
-              >
+              <Text style={styles.fallbackTitle}>Offline Risk Summary Snapshot</Text>
+              <TouchableOpacity onPress={() => setMapLoadError(false)} style={styles.retryMapBtn}>
                 <Text style={styles.retryMapText}>Retry Map</Text>
               </TouchableOpacity>
             </View>
             <Text style={styles.fallbackMeta}>
-              Map tiles unavailable offline. Showing cached Mumbai basin risk snapshot
-              {cachedAt
-                ? ` (${new Date(cachedAt).toLocaleString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    day: '2-digit',
-                    month: 'short',
-                  })})`
-                : ''}
-              .
+              Map tiles unavailable offline. Showing cached arterial hotspots.
             </Text>
             {hotspots.slice(0, 4).map((h) => (
               <View key={h.id} style={styles.fallbackRow}>
-                <View style={styles.alertTop}>
-                  <Text style={styles.fallbackSpot}>
-                    {h.name} ({h.ward})
-                  </Text>
-                  <Text style={{ color: SEVERITY_COLORS[h.severity].text, fontSize: 11, fontWeight: '800' }}>
-                    Risk {h.riskScore.toFixed(0)}/100
-                  </Text>
-                </View>
+                <Text style={styles.fallbackSpot}>
+                  {h.name} (Ward {h.ward}) — {h.riskScore.toFixed(0)}/100
+                </Text>
                 <Text style={styles.fallbackAction}>{h.recommendedAction}</Text>
               </View>
             ))}
@@ -179,185 +131,145 @@ export default function MapNavigateScreen({
         )}
       </View>
 
-      {/* Bottom Interactive Navigation Sheet */}
-      <ScrollView
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: isDark ? 'rgba(2, 6, 23, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-            borderColor: isDark ? 'rgba(51, 65, 85, 0.8)' : '#E2E8F0',
-          },
-        ]}
-        contentContainerStyle={styles.sheetContent}
-      >
-        <OfflineBanner
-          offlineMode={offlineMode}
-          onToggleOffline={onToggleOffline}
-          sourceLabel={telemetry?.source}
-          cachedAt={cachedAt}
-          queuedCount={queuedCount}
-          onRetrySync={onRetrySync}
-        />
-
-        {telemetry && (
-          <View style={styles.telemetryStrip}>
-            <Text style={styles.metricText}>
-              RAIN {telemetry.rainfallMmHr.toFixed(0)} mm/hr
-            </Text>
-            <Text
-              style={[
-                styles.metricText,
-                { color: telemetry.tidalLockActive ? '#F87171' : '#FBBF24' },
-              ]}
-            >
-              TIDE {telemetry.tideHeightM.toFixed(2)}m {telemetry.tidalLockActive ? '• LOCK' : ''}
-            </Text>
-          </View>
-        )}
-
-        <VehicleSelector selected={vehicle} onSelect={setVehicle} isDark={isDark} />
-
-        <View style={styles.routeControls}>
-          <TouchableOpacity
-            onPress={useCurrentGps}
-            style={[
-              styles.locBtn,
-              {
-                backgroundColor: isDark ? '#0F172A' : '#F1F5F9',
-                borderColor: isDark ? '#1E293B' : '#CBD5E1',
-              },
-            ]}
-          >
-            <Text style={[styles.locLabel, { color: '#34D399' }]}>FROM (TAP FOR GPS)</Text>
-            <Text numberOfLines={1} style={[styles.locValue, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-              {origin.name}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setDestIdx((i) => (i + 1) % MUMBAI_HOSPITALS_META.length)}
-            style={[
-              styles.locBtn,
-              {
-                backgroundColor: isDark ? '#0F172A' : '#F1F5F9',
-                borderColor: isDark ? '#1E293B' : '#CBD5E1',
-              },
-            ]}
-          >
-            <Text style={[styles.locLabel, { color: '#38BDF8' }]}>TO (TAP TO CYCLE HOSPITAL)</Text>
-            <Text numberOfLines={1} style={[styles.locValue, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-              {dest.name} ({dest.ward})
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <TouchableOpacity
-          onPress={handleComputeRoute}
-          disabled={loading}
-          activeOpacity={0.88}
-          style={styles.navBtn}
-        >
-          {loading ? (
-            <ActivityIndicator color="#020617" />
-          ) : (
-            <Text style={styles.navBtnText}>Compute Vehicle-Safe Route</Text>
-          )}
-        </TouchableOpacity>
-
-        {route && <RouteSummaryCard route={route} isDark={isDark} />}
-
-        {criticalSpots.length > 0 && (
-          <View style={styles.alertsWrap}>
-            <Text style={[styles.alertsHeader, { color: isDark ? '#94A3B8' : '#475569' }]}>
-              PROACTIVE WATERLOGGING ALERTS ({criticalSpots.length})
-            </Text>
-            {criticalSpots.slice(0, 3).map((spot) => (
-              <View
-                key={spot.id}
+      <View style={[styles.sheetWrap, { flex: sheetFlex }]}>
+        {/* Drag / Height Mode Header */}
+        <View style={styles.sheetHandleRow}>
+          <Text style={styles.sheetHeading}>Journey Exposure Planner</Text>
+          <View style={styles.sheetModeBtns}>
+            {(['collapsed', 'medium', 'expanded'] as const).map((m) => (
+              <TouchableOpacity
+                key={m}
+                onPress={() => setSheetMode(m)}
                 style={[
-                  styles.alertRow,
-                  {
-                    backgroundColor: isDark ? 'rgba(15, 23, 42, 0.8)' : '#FEF2F2',
-                    borderColor: SEVERITY_COLORS[spot.severity].border,
-                  },
+                  styles.modeChip,
+                  sheetMode === m && { backgroundColor: URBAN_PALETTE.navy, borderColor: URBAN_PALETTE.navy },
                 ]}
               >
-                <View style={styles.alertTop}>
-                  <Text style={[styles.alertName, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-                    {spot.name}
-                  </Text>
-                  <Text
-                    style={[styles.alertDepth, { color: SEVERITY_COLORS[spot.severity].text }]}
-                  >
-                    Risk {spot.riskScore.toFixed(0)}/100
-                  </Text>
-                </View>
-                <Text style={[styles.alertHint, { color: isDark ? '#CBD5E1' : '#475569' }]}>
-                  {spot.recommendedAction}
+                <Text style={[styles.modeText, sheetMode === m && { color: '#FFFFFF' }]}>
+                  {m === 'collapsed' ? 'Map' : m === 'medium' ? 'Split' : 'Full'}
                 </Text>
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
-        )}
-      </ScrollView>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.sheetContent}>
+          <OfflineBanner
+            offlineMode={offlineMode}
+            onToggleOffline={onToggleOffline}
+            sourceLabel={telemetry?.source}
+            cachedAt={cachedAt}
+            queuedCount={queuedCount}
+            onRetrySync={onRetrySync}
+          />
+
+          <VehicleSelector selected={vehicle} onSelect={setVehicle} />
+
+          <View style={styles.routeControls}>
+            <TouchableOpacity onPress={useCurrentGps} style={styles.locBtn}>
+              <Text style={styles.locLabel}>ORIGIN (TAP FOR GPS)</Text>
+              <Text numberOfLines={1} style={styles.locValue}>
+                {origin.name}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setDestIdx((i) => (i + 1) % MUMBAI_HOSPITALS_META.length)}
+              style={styles.locBtn}
+            >
+              <Text style={styles.locLabelDest}>DESTINATION (TAP TO CYCLE)</Text>
+              <Text numberOfLines={1} style={styles.locValue}>
+                {dest.name} ({dest.ward})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            onPress={handleComputeRoute}
+            disabled={loading}
+            activeOpacity={0.88}
+            style={styles.navBtn}
+          >
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.navBtnText}>Compare Route Candidates</Text>
+            )}
+          </TouchableOpacity>
+
+          {route && <RouteSummaryCard route={route} />}
+        </ScrollView>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  mapFrame: { flex: 1.05, minHeight: 240 },
-  webview: { flex: 1, backgroundColor: '#020617' },
-  fallbackCard: { flex: 1, padding: 14 },
-  fallbackContent: { paddingBottom: 24, gap: 8 },
+  container: { flex: 1, backgroundColor: URBAN_PALETTE.mist },
+  mapFrame: { minHeight: 150 },
+  webview: { flex: 1, backgroundColor: URBAN_PALETTE.mist },
+  fallbackCard: { flex: 1, padding: 14, backgroundColor: URBAN_PALETTE.mist },
+  fallbackContent: { paddingBottom: 20, gap: 8 },
   fallbackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  fallbackTitle: { color: '#38BDF8', fontSize: 13, fontWeight: '800' },
-  retryMapBtn: { backgroundColor: '#1E293B', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  retryMapText: { color: '#F8FAFC', fontSize: 10, fontWeight: '700' },
-  fallbackMeta: { color: '#94A3B8', fontSize: 11 },
+  fallbackTitle: { color: URBAN_PALETTE.navy, fontSize: 14, fontWeight: '800' },
+  retryMapBtn: { backgroundColor: URBAN_PALETTE.navy, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  retryMapText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  fallbackMeta: { color: URBAN_PALETTE.textSecondary, fontSize: 12 },
   fallbackRow: {
-    backgroundColor: 'rgba(2, 6, 23, 0.6)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
-    padding: 9,
+    padding: 10,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: URBAN_PALETTE.border,
   },
-  fallbackSpot: { color: '#F8FAFC', fontSize: 12, fontWeight: '700', flex: 1 },
-  fallbackAction: { color: '#CBD5E1', fontSize: 11, marginTop: 2 },
-  sheet: {
-    flex: 1,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+  fallbackSpot: { color: URBAN_PALETTE.navy, fontSize: 13, fontWeight: '700' },
+  fallbackAction: { color: URBAN_PALETTE.textSecondary, fontSize: 12, marginTop: 2 },
+  sheetWrap: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     borderTopWidth: 1,
-    marginTop: -18,
+    borderColor: URBAN_PALETTE.border,
+    marginTop: -12,
   },
-  sheetContent: { padding: 14, paddingBottom: 26 },
-  telemetryStrip: {
+  sheetHandleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: URBAN_PALETTE.border,
   },
-  metricText: { fontSize: 12, fontWeight: '700', color: '#38BDF8', fontVariant: ['tabular-nums'] },
+  sheetHeading: { fontSize: 14, fontWeight: '800', color: URBAN_PALETTE.navy },
+  sheetModeBtns: { flexDirection: 'row', gap: 6 },
+  modeChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: URBAN_PALETTE.border,
+    backgroundColor: URBAN_PALETTE.mist,
+  },
+  modeText: { fontSize: 11, fontWeight: '700', color: URBAN_PALETTE.textSecondary },
+  sheetContent: { padding: 14, paddingBottom: 26 },
   routeControls: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  locBtn: { flex: 1, borderRadius: 12, borderWidth: 1, padding: 9 },
-  locLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
-  locValue: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+  locBtn: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: URBAN_PALETTE.border,
+    backgroundColor: URBAN_PALETTE.mist,
+    padding: 10,
+  },
+  locLabel: { fontSize: 10, fontWeight: '800', color: URBAN_PALETTE.teal },
+  locLabelDest: { fontSize: 10, fontWeight: '800', color: URBAN_PALETTE.navy },
+  locValue: { fontSize: 13, fontWeight: '600', color: URBAN_PALETTE.navy, marginTop: 2 },
   navBtn: {
-    backgroundColor: '#22D3EE',
-    borderRadius: 14,
+    backgroundColor: URBAN_PALETTE.teal,
+    borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
   },
-  navBtnText: { color: '#020617', fontWeight: '800', fontSize: 13 },
-  alertsWrap: { marginTop: 14, gap: 8 },
-  alertsHeader: { fontSize: 10, fontWeight: '700', letterSpacing: 1 },
-  alertRow: { borderRadius: 12, borderWidth: 1, padding: 10 },
-  alertTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  alertName: { fontSize: 12, fontWeight: '700', flex: 1 },
-  alertDepth: { fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  alertHint: { fontSize: 11, marginTop: 3 },
+  navBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
 });

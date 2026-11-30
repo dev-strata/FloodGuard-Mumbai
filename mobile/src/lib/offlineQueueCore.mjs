@@ -119,6 +119,9 @@ export function createOfflineReportQueueManager(storage, options = {}) {
           const rec = {
             clientReportId: item.clientReportId,
             serverId: reportObj.id,
+            ...(rawResult && typeof rawResult.trackingToken === 'string'
+              ? { trackingToken: rawResult.trackingToken }
+              : {}),
             evidenceStatus: reportObj.evidenceStatus || 'reported',
             operationalStatus: reportObj.operationalStatus || 'active',
             deduplicated: Boolean(rawResult && rawResult.deduplicated),

@@ -97,7 +97,7 @@ export default function LiveReportFeed({
                     className="font-mono text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0"
                     style={{ backgroundColor: sev.bg, color: sev.text }}
                   >
-                    {r.reportedDepthCm.toFixed(0)} cm
+                    {r.depthUnknown || r.reportedDepthCm === null ? 'Unknown' : `${r.reportedDepthCm.toFixed(0)} cm`}
                   </span>
                 </div>
                 <p className="text-[11px] opacity-75 mt-1 line-clamp-2">{r.description}</p>

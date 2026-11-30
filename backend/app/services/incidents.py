@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.services.audit import audit_store
 from app.services.memory import memory_store
 from app.services.storage_utils import (
     DatabasePersistenceError,
@@ -73,6 +74,13 @@ class IncidentStore:
                     "notes": notes[:400],
                 }
             ).execute()
+        else:
+            audit_store.record_entry(
+                action=action,
+                target_id=target_id,
+                operator_role=actor,
+                notes=notes[:400],
+            )
 
     @staticmethod
     def _row_to_incident(row: dict[str, Any]) -> dict[str, Any]:
@@ -233,6 +241,8 @@ class IncidentStore:
 
         self._incidents.insert(0, record)
         self._persist_local()
+        if self._client is None:
+            self._log_audit("incident_create", inc_id, actor, record["title"])
         return record
 
     def transition_incident(
@@ -312,6 +322,12 @@ class IncidentStore:
                 raise DatabasePersistenceError("Failed to persist incident transition to PostgreSQL.") from exc
         else:
             self._persist_local()
+            self._log_audit(
+                f"incident_{target_status}",
+                incident_id,
+                actor,
+                operator_notes or inc["assignedTask"],
+            )
 
         # Record outcome ONLY when NOT simulated; incident resolution alone never marks a road clear
         if target_status in ("resolved", "rejected") and observed_flood_outcome is not None and not inc.get("isSimulated", False):
