@@ -78,8 +78,8 @@ def _ensure_device_cookie(
         value=cookie_val,
         max_age=86400 * 30,
         httponly=True,
-        samesite="lax",
-        secure=not is_development_env(),
+        samesite="none",
+        secure=True,
         path="/",
     )
     return hashed

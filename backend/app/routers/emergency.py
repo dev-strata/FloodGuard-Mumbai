@@ -36,8 +36,8 @@ def _set_operator_cookie(response: Response, session_token: str) -> None:
         value=session_token,
         max_age=settings.operator_session_ttl_seconds,
         httponly=True,
-        samesite="lax",
-        secure=not is_development_env(),
+        samesite="none",
+        secure=True,
         path="/",
     )
 
