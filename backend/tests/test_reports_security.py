@@ -321,3 +321,204 @@ def test_upvote_self_confirm_duplicate_and_rate_limit(isolated_client):
                 hit_429 = True
                 break
         assert hit_429 is True
+
+
+def test_auth_audit_events_rate_limiting_and_health_contract(isolated_client):
+    from app.services.security import auth_rate_limiter
+
+    auth_rate_limiter.reset()
+    # 1. Invalid login records audit event without leaking secret and eventually hits 429 rate limit
+    bad_attempt = isolated_client.post("/api/auth/operator-login", json={"passcode": "wrong-secret-xyz"})
+    assert bad_attempt.status_code == 401
+
+    hit_429 = False
+    for _ in range(settings.auth_rate_limit_per_min + 2):
+        r = isolated_client.post("/api/auth/operator-login", json={"passcode": "wrong-secret-xyz"})
+        if r.status_code == 429:
+            hit_429 = True
+            break
+    assert hit_429 is True
+
+    # 2. Reset auth rate limiter and authenticate cleanly -> logs operator_login_succeeded & logout
+    auth_rate_limiter.reset()
+    good_login = isolated_client.post("/api/auth/operator-login", json={"passcode": settings.operator_passcode})
+    assert good_login.status_code == 200
+    audit_after_login = isolated_client.get("/api/audit-log").json()
+    actions = [e["action"] for e in audit_after_login["entries"]]
+    assert "operator_login_succeeded" in actions
+    assert "operator_login_failed" in actions
+    for entry in audit_after_login["entries"]:
+        assert settings.operator_passcode not in entry["notes"]
+        assert "wrong-secret-xyz" not in entry["notes"]
+
+    # Persistence snapshot includes explicit boolean supabaseConfigured
+    assert "supabaseConfigured" in audit_after_login["securitySummary"]["persistence"]
+    assert audit_after_login["securitySummary"]["persistence"]["supabaseConfigured"] is False
+
+    # Logout logs operator_logout and clears cookie
+    logout = isolated_client.post("/api/auth/operator-logout", headers={"Origin": "http://localhost:3000"})
+    assert logout.status_code == 200
+    assert isolated_client.get("/api/auth/operator-session").json()["authenticated"] is False
+
+    # 3. Lightweight /health returns real graph counts and persistence flags
+    health = isolated_client.get("/health").json()
+    assert health["status"] == "ok"
+    assert health["degraded"] is False
+    assert health["graphLoaded"] is True
+    assert health["nodes"] == 1183
+    assert health["edges"] == 1968
+    assert health["dbReadFailures"] == 0
+
+
+def test_omitted_depth_defaults_to_none_not_zero(isolated_client):
+    resp = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "omitted-depth-check-1",
+            "lat": 19.0180,
+            "lng": 72.8475,
+            "locationName": "Dadar Omitted Depth Spot",
+            "hazardType": "waterlogging",
+            "depthUnknown": True,
+            "description": "Depth omitted cleanly",
+        },
+    )
+    assert resp.status_code == 200
+    rep = resp.json()["report"]
+    assert rep["depthUnknown"] is True
+    assert rep["reportedDepthCm"] is None
+
+    # Omitting BOTH reportedDepthCm and depthUnknown MUST normalize to depthUnknown=True, reportedDepthCm=None (never 0.0)
+    resp_both_omitted = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "omitted-both-depth-check-2",
+            "lat": 19.0290,
+            "lng": 72.8510,
+            "locationName": "Matunga Omitted Depth Spot",
+            "hazardType": "waterlogging",
+            "description": "Both depth fields omitted",
+        },
+    )
+    assert resp_both_omitted.status_code == 200
+    rep2 = resp_both_omitted.json()["report"]
+    assert rep2["depthUnknown"] is True
+    assert rep2["reportedDepthCm"] is None
+
+    # Conflicting payload (depthUnknown=True AND reportedDepthCm supplied) MUST be rejected with 422
+    conflict = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "conflicting-depth-check-3",
+            "lat": 19.0350,
+            "lng": 72.8520,
+            "locationName": "Sion Conflicting Spot",
+            "reportedDepthCm": 25.0,
+            "depthUnknown": True,
+            "description": "Contradictory",
+        },
+    )
+    assert conflict.status_code == 422
+
+
+def test_upvote_rejects_expired_resolved_and_rejected_reports(isolated_client):
+    from datetime import datetime, timedelta
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.supabase_db import IST, report_store
+
+    c_res = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "ineligible-upvote-res-1",
+            "lat": 19.0800,
+            "lng": 72.8410,
+            "locationName": "Santacruz Resolved Spot",
+            "reportedDepthCm": 20.0,
+            "description": "Wait resolve",
+        },
+    ).json()["report"]
+
+    c_rej = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "ineligible-upvote-rej-2",
+            "lat": 19.0920,
+            "lng": 72.8430,
+            "locationName": "Vile Parle Rejected Spot",
+            "reportedDepthCm": 15.0,
+            "description": "Wait reject",
+        },
+    ).json()["report"]
+
+    c_exp = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "ineligible-upvote-exp-3",
+            "lat": 19.1050,
+            "lng": 72.8450,
+            "locationName": "Andheri Expired Spot",
+            "reportedDepthCm": 18.0,
+            "description": "Wait expire",
+        },
+    ).json()["report"]
+
+    # Operator resolves first report and dismisses second
+    isolated_client.post(
+        f"/api/reports/{c_res['id']}/transition",
+        headers={"X-Operator-Token": settings.operator_passcode},
+        json={"targetStatus": "resolved", "operatorNotes": "Cleared"},
+    )
+    isolated_client.post(
+        f"/api/reports/{c_rej['id']}/transition",
+        headers={"X-Operator-Token": settings.operator_passcode},
+        json={"targetStatus": "rejected", "operatorNotes": "False report"},
+    )
+    # Expire third report in memory store
+    for r in report_store._memory_reports:
+        if r["id"] == c_exp["id"]:
+            r["expiresAt"] = (datetime.now(IST) - timedelta(minutes=10)).isoformat()
+
+    with TestClient(app) as peer:
+        assert peer.get("/api/reports").status_code == 200
+        assert peer.post(f"/api/reports/{c_res['id']}/upvote").status_code == 409
+        assert peer.post(f"/api/reports/{c_rej['id']}/upvote").status_code == 409
+        assert peer.post(f"/api/reports/{c_exp['id']}/upvote").status_code == 409
+
+
+def test_auto_corroboration_failure_does_not_mask_reported_state(isolated_client, monkeypatch):
+    # Create first report normally
+    r1 = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "auto-corr-fail-1",
+            "lat": 19.0706,
+            "lng": 72.8369,
+            "locationName": "Khar Subway Corroboration Base",
+            "reportedDepthCm": 30.0,
+            "description": "Witness 1",
+        },
+    )
+    assert r1.status_code == 200
+
+    # Simulate transition RPC failure during second nearby report auto-corroboration
+    from app.services.storage_utils import DatabasePersistenceError
+    orig_transition = report_store.transition_status
+    def _failing_corrob(*_args, **_kwargs):
+        raise DatabasePersistenceError("Simulated corroboration RPC outage")
+    monkeypatch.setattr(report_store, "transition_status", _failing_corrob)
+
+    r2 = isolated_client.post(
+        "/api/reports",
+        json={
+            "clientReportId": "auto-corr-fail-2",
+            "lat": 19.0725,
+            "lng": 72.8375,
+            "locationName": "Khar Subway Corroboration Peer",
+            "reportedDepthCm": 35.0,
+            "description": "Witness 2",
+        },
+    )
+    assert r2.status_code == 200
+    assert r2.json()["report"]["evidenceStatus"] == "reported"
+    monkeypatch.setattr(report_store, "transition_status", orig_transition)

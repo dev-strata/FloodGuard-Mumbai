@@ -245,8 +245,14 @@ class SlidingWindowRateLimiter:
     Requires single-worker deployment (EXPECTED_WORKERS=1) unless backed by Redis.
     """
 
-    def __init__(self, max_requests_per_min: int) -> None:
+    def __init__(
+        self,
+        max_requests_per_min: int,
+        *,
+        detail: str = "Rate limit exceeded. Please wait before trying again.",
+    ) -> None:
         self.max_requests = max(1, max_requests_per_min)
+        self.detail = detail
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def reset(self) -> None:
@@ -261,13 +267,38 @@ class SlidingWindowRateLimiter:
         if len(q) >= self.max_requests:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded for hazard reports. Please wait before submitting again.",
+                detail=self.detail,
             )
         q.append(now)
 
 
-report_rate_limiter = SlidingWindowRateLimiter(settings.report_rate_limit_per_min)
+report_rate_limiter = SlidingWindowRateLimiter(
+    settings.report_rate_limit_per_min,
+    detail="Rate limit exceeded for hazard reports. Please wait before submitting again.",
+)
+auth_rate_limiter = SlidingWindowRateLimiter(
+    settings.auth_rate_limit_per_min,
+    detail="Too many authentication attempts. Wait 60 seconds before trying again.",
+)
 
 
 def rate_limit_reports(request: Request) -> None:
     report_rate_limiter.check(resolve_client_ip(request))
+
+
+def rate_limit_auth(request: Request) -> None:
+    auth_rate_limiter.check(resolve_client_ip(request))
+
+
+def cookie_security_params(request: Request) -> dict[str, object]:
+    """
+    Cross-site HTTPS (e.g. Vercel -> Render) requires SameSite=None; Secure=True.
+    In local HTTP development (localhost/127.0.0.1 without HTTPS), fall back to
+    SameSite=Lax; Secure=False so browsers accept session/device cookies over HTTP.
+    """
+    fwd_proto = (request.headers.get("x-forwarded-proto") or "").strip().lower()
+    is_https = request.url.scheme == "https" or fwd_proto == "https"
+    host = (request.url.hostname or "").strip().lower()
+    if is_development_env() and not is_https and host in ("localhost", "127.0.0.1", "testserver", ""):
+        return {"samesite": "lax", "secure": False}
+    return {"samesite": "none", "secure": True}

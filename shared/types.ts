@@ -573,10 +573,41 @@ export interface AuditLogResponse {
     persistence: {
       degraded: boolean;
       supabaseConfigured: boolean;
+      mode?: 'supabase_postgres' | 'local_json_fallback';
       dbReadFailures: number;
       dbWriteFailures: number;
+      localFallbackWrites?: number;
       lastError?: string | null;
+      lastErrorOperation?: string | null;
+      lastErrorAt?: string | null;
     };
+  };
+}
+
+export interface SystemHealthStatus {
+  status: 'ok' | 'degraded';
+  degraded: boolean;
+  service: string;
+  appEnv: string;
+  operatorAuthConfigured: boolean;
+  expectedWorkers: number;
+  nodes: number;
+  edges: number;
+  graphLoaded?: boolean;
+  dbReadFailures?: number;
+  dbWriteFailures?: number;
+  hotspots: number;
+  hospitals: number;
+  persistence: {
+    supabaseConfigured?: boolean;
+    mode: 'supabase_postgres' | 'local_json_fallback';
+    degraded: boolean;
+    dbWriteFailures: number;
+    dbReadFailures: number;
+    localFallbackWrites: number;
+    lastError?: string | null;
+    lastErrorOperation: string | null;
+    lastErrorAt: string | null;
   };
 }
 

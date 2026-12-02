@@ -73,21 +73,25 @@ In `backend/app/services/routing.py`:
 
 ## 6. Security, Privacy & Database Hardening
 
-- **Operator Auth (`backend/app/services/security.py`)**:
-  - `POST /api/auth/operator-login` validates `OPERATOR_PASSCODE` with `hmac.compare_digest` and sets an `HttpOnly`, `SameSite=Lax`, HMAC-SHA256 signed cookie (`fg_operator_session`, `Secure` when `APP_ENV=production`).
+- **Operator Auth (`backend/app/services/security.py`, `emergency.py`)**:
+  - `POST /api/auth/operator-login` is IP-rate-limited (`AUTH_RATE_LIMIT_PER_MIN=10`), validates `OPERATOR_PASSCODE` with `hmac.compare_digest`, records non-secret auth audit events (`operator_login_succeeded`, `operator_login_failed`, `operator_logout`), and sets an `HttpOnly` HMAC-SHA256 signed cookie (`fg_operator_session`, `SameSite=None; Secure` for cross-site HTTPS production and `SameSite=Lax` for local HTTP development).
+  - *Cross-origin browser caveat*: Privacy shields blocking third-party cookies across separate origins (`vercel.app` -> `onrender.com`) can reject `SameSite=None; Secure` cookies unless same-site custom domain routing (e.g. `app.<domain>` + `api.<domain>`) or permissive site settings are used.
   - No fallback demo passcode exists in web, mobile, scripts, or default `Settings`.
   - When `APP_ENV=production` and either `OPERATOR_PASSCODE` or `OPERATOR_SESSION_SECRET` is unset, operator login and protected endpoints fail closed (`HTTP 503`).
   - Mutating cookie-authenticated requests enforce `Origin`/`Referer` matching against `CORS_ALLOWED_ORIGINS` (or explicit `X-CSRF-Protection: 1` for non-browser programmatic calls).
-- **Citizen Privacy & Image Sanitization**:
+- **Citizen Privacy, Tracking Receipts & Upvote Anti-Abuse (`reports.py`, `supabase_db.py`)**:
   - PII fields (`reporterName`, `contactNumber`, client IPs) are absent from API payloads and database schemas.
+  - Anonymous report tracking requires server-signed HMAC-SHA256 `trackingToken` receipts (`GET /api/reports/track?tokens=...`); raw `?ids=` enumeration is rejected with `HTTP 403`.
+  - Anonymous `I can confirm` upvotes use a signed `HttpOnly` `fg_device_token` cookie, reject self-confirmation (`HTTP 403`), enforce Postgres unique `(report_id, voter_hash)` pairs (`HTTP 409`), rate-limit bursts (`HTTP 429`), and update counts atomically via `confirm_flood_report_atomic(...)`. Note: anonymous browser/cookie device tokens remain clearable if a user resets cookies/browsers; full identity enforcement requires user accounts.
   - Uploaded JPEG (`APP1–APP15` EXIF/XMP/IPTC segments) and PNG (`eXIf`, `tEXt`, `zTXt`, `iTXt`, `tIME`) ancillary metadata are stripped in-memory (`sanitize_uploaded_image_base64`).
 - **Rate Limiting & Proxies**:
   - In-memory sliding-window limiter assumes **`EXPECTED_WORKERS=1`** (logged clearly on startup; a multi-worker deployment must swap in Redis/external rate limiting).
   - `X-Forwarded-For` is honoured only when `request.client.host` is listed in `TRUSTED_PROXIES`.
-- **PostgreSQL / Supabase Hardening (`backend/migrations/001_research_alignment_hardening.sql`)**:
-  - `SUPABASE_SERVICE_ROLE_KEY` is used exclusively by the backend.
-  - Direct `SELECT`/`INSERT`/`UPDATE`/`DELETE` on raw `flood_reports`, `simulated_sensors`, `incidents`, and `operator_audit_log` are revoked from `anon` and `authenticated`; public callers read via sanitised `security_barrier` views (`public_flood_reports_view`, `public_simulated_sensors_view`, `public_incidents_view`).
-  - Atomic report transitions run via Postgres RPC `transition_flood_report_atomic(...)` (with explicit Postgres UPDATE + audit fallback when RPC is unavailable in mock/custom DBs), failing closed with HTTP `503` if Postgres persistence fails during operator mutations.
+- **PostgreSQL / Supabase Hardening (`001_research_alignment_hardening.sql` & `002_verification_hardening.sql`)**:
+  - `SUPABASE_SERVICE_ROLE_KEY` is used exclusively by the backend (`service_role` bypasses RLS by design, so all authorization is enforced in FastAPI dependencies).
+  - Direct `SELECT`/`INSERT`/`UPDATE`/`DELETE` on raw `flood_reports`, `report_confirmations`, `simulated_sensors`, `incidents`, and `operator_audit_log` are revoked from `anon` and `authenticated`; public callers read via sanitised `security_barrier` views (`public_flood_reports_view`, `public_simulated_sensors_view`, `public_incidents_view`).
+  - `depth_unknown boolean` explicitly distinguishes omitted estimates (`reported_depth_cm IS NULL`) from genuine `0.0 cm` observations (`depth_unknown = false`).
+  - Atomic report transitions run via Postgres RPC `transition_flood_report_atomic(...)`, failing closed (`HTTP 503`) if Postgres persistence fails during operator mutations in production.
   - `incident_outcomes` uses nullable `ON DELETE SET NULL` foreign keys so cleanup preserves historical evaluation integrity.
 
 ---

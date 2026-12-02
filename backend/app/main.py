@@ -11,8 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import emergency, incidents, memory, reports, risk, routing, sensors
+from app.services.audit import audit_store
+from app.services.incidents import incident_store
+from app.services.memory import memory_store
 from app.services.security import is_operator_auth_configured
-from app.services.storage_utils import persistence_health
+from app.services.sensors import sensor_store
+from app.services.storage_utils import is_production_env, persistence_health
+from app.services.supabase_db import report_store
 
 logger = logging.getLogger("floodguard.app")
 
@@ -36,9 +41,14 @@ async def lifespan(app: FastAPI):
             f"Missing {graph_path}. Run 'python scripts/build_mumbai_graph.py' first."
         )
 
-    if settings.app_env.strip().lower() != "development" and not is_operator_auth_configured():
+    if is_production_env() and not is_operator_auth_configured():
         logger.warning(
             "Operator auth is DISABLED (fail-closed): set OPERATOR_PASSCODE and OPERATOR_SESSION_SECRET in backend/.env."
+        )
+
+    if is_production_env() and not (settings.supabase_url.strip() and settings.supabase_service_role_key.strip()):
+        logger.error(
+            "Privileged Supabase database client DISABLED in production: set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
         )
 
     app.state.road_graph = nx.read_graphml(graph_path)
@@ -80,18 +90,28 @@ app.include_router(memory.router)
 @app.get("/health")
 async def health():
     supa_configured = bool(
-        settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key)
+        settings.supabase_url.strip()
+        and settings.supabase_service_role_key.strip()
+        and report_store._client is not None
+        and audit_store._client is not None
+        and incident_store._client is not None
+        and sensor_store._client is not None
+        and memory_store._client is not None
     )
     pers = persistence_health.snapshot(supabase_configured=supa_configured)
     overall_status = "degraded" if pers["degraded"] else "ok"
     return {
         "status": overall_status,
+        "degraded": bool(pers["degraded"]),
         "service": "floodguard-mumbai-backend",
         "appEnv": settings.app_env,
         "operatorAuthConfigured": is_operator_auth_configured(),
         "expectedWorkers": settings.expected_workers,
         "nodes": app.state.road_graph.number_of_nodes(),
         "edges": app.state.road_graph.number_of_edges(),
+        "graphLoaded": app.state.road_graph.number_of_nodes() > 0,
+        "dbReadFailures": pers["dbReadFailures"],
+        "dbWriteFailures": pers["dbWriteFailures"],
         "hotspots": len(app.state.hotspots),
         "hospitals": len(app.state.hospitals),
         "persistence": pers,

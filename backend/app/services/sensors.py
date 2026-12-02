@@ -10,6 +10,8 @@ from app.services.storage_utils import (
     DatabasePersistenceError,
     atomic_read_json,
     atomic_write_json,
+    init_supabase_client,
+    is_production_env,
     persistence_health,
 )
 
@@ -31,15 +33,7 @@ class SimulatedSensorStore:
         self._load_local()
 
     def _init_supabase(self) -> None:
-        if settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key):
-            try:
-                from supabase import create_client
-
-                key = settings.supabase_service_role_key or settings.supabase_anon_key
-                self._client = create_client(settings.supabase_url, key)
-            except Exception as exc:
-                persistence_health.record_db_failure("sensors.init_supabase", exc, is_write=False)
-                self._client = None
+        self._client = init_supabase_client("sensors")
 
     def _load_local(self) -> None:
         data = atomic_read_json(self._local_path, [])
@@ -177,6 +171,11 @@ class SimulatedSensorStore:
                 persistence_health.record_db_failure("sensors.ingest_reading", exc, is_write=True)
                 raise DatabasePersistenceError("Failed to persist simulated sensor reading to PostgreSQL.") from exc
 
+        if is_production_env():
+            exc = RuntimeError("PostgreSQL simulated sensor client unavailable in production.")
+            persistence_health.record_db_failure("sensors.ingest_reading", exc, is_write=True)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
+
         self._memory_sensors.insert(0, record)
         self._persist_local()
         return record
@@ -201,6 +200,11 @@ class SimulatedSensorStore:
             except Exception as exc:
                 persistence_health.record_db_failure("sensors.clear", exc, is_write=True)
                 raise DatabasePersistenceError("Failed to clear simulated sensors in PostgreSQL.") from exc
+
+        if is_production_env():
+            exc = RuntimeError("PostgreSQL simulated sensor client unavailable in production.")
+            persistence_health.record_db_failure("sensors.clear", exc, is_write=True)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
 
         count = len(self._memory_sensors)
         self._memory_sensors = []

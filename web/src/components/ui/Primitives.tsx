@@ -25,6 +25,7 @@ import type {
   EvidenceStatus,
   OperationalStatus,
   RiskCategory,
+  SystemHealthStatus,
   TelemetryCondition,
   TelemetryStatus,
 } from '@shared/types';
@@ -264,29 +265,132 @@ export function RiskIndicator({
 export function FreshnessIndicator({
   telemetry,
   offlineMode,
+  health,
+  apiReachable,
+  queuedCount = 0,
 }: {
   telemetry: TelemetryCondition | null;
   offlineMode: boolean;
+  health?: SystemHealthStatus | null;
+  apiReachable?: boolean;
+  queuedCount?: number;
 }) {
-  const tone = telemetryToBadgeTone(telemetry?.provenance?.status, offlineMode);
+  const [open, setOpen] = React.useState(false);
+
+  const hasTelemetry = Boolean(telemetry?.provenance?.status);
+  const apiConnected = apiReachable ?? Boolean(health || hasTelemetry);
+  const weatherTone = telemetryToBadgeTone(telemetry?.provenance?.status, offlineMode);
   const age = telemetry?.provenance?.ageMinutes;
   const sourceLabel = telemetry?.provenance?.source || 'No feed loaded';
-  const label =
-    tone === 'live'
-      ? `LIVE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
-      : tone === 'cached'
-      ? `CACHED • ${age ?? 0}m ago`
-      : tone === 'stale'
-      ? `STALE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
-      : tone === 'simulated'
+
+  const weatherLabel =
+    weatherTone === 'live'
+      ? `Weather LIVE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
+      : weatherTone === 'cached'
+      ? `Weather CACHED • ${age ?? 0}m ago`
+      : weatherTone === 'stale'
+      ? `Weather STALE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
+      : weatherTone === 'simulated'
       ? 'SIMULATED SCENARIO'
-      : tone === 'offline'
+      : weatherTone === 'offline'
       ? 'OFFLINE BASELINE'
-      : 'UNAVAILABLE';
+      : apiConnected
+      ? 'API CONNECTED'
+      : 'API UNREACHABLE';
+
+  const pillTone: BadgeTone =
+    weatherTone !== 'unavailable'
+      ? weatherTone
+      : apiConnected
+      ? health?.degraded
+        ? 'stale'
+        : 'live'
+      : 'unavailable';
+
+  const dbLabel = !health
+    ? 'CHECKING...'
+    : health.persistence.degraded
+    ? `DEGRADED (${health.persistence.dbWriteFailures}w/${health.persistence.dbReadFailures}r err)`
+    : health.persistence.supabaseConfigured || health.persistence.mode === 'supabase_postgres'
+    ? 'SUPABASE POSTGRES'
+    : 'LOCAL JSON FALLBACK';
+
+  const graphLabel = health
+    ? `LOADED (${health.nodes.toLocaleString()} nodes / ${health.edges.toLocaleString()} edges)`
+    : 'PENDING';
 
   return (
-    <div className="inline-flex items-center gap-2" title={`Source: ${sourceLabel}`}>
-      <StatusBadge tone={tone} label={label} />
+    <div className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={`Weather source: ${sourceLabel} • Click for API, Database, Graph & Queue status`}
+        className="focus:outline-none focus:ring-2 focus:ring-[#176B70] rounded-full"
+      >
+        <StatusBadge tone={pillTone} label={weatherLabel} />
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="System connectivity and data freshness"
+          className="absolute right-0 top-full mt-2 w-72 sm:w-80 rounded-xl border border-[#DCE4E9] bg-white p-3.5 text-left text-xs text-[#172B3A] shadow-xl z-50 space-y-2"
+        >
+          <div className="flex items-center justify-between border-b border-[#DCE4E9] pb-1.5">
+            <span className="font-bold text-[#102A43]">System Health &amp; Provenance</span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="text-[#627586] hover:text-[#102A43]"
+              aria-label="Close system health panel"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 font-mono text-[11px]">
+            <div className="flex justify-between gap-2">
+              <span className="text-[#627586]">API:</span>
+              <span className={apiConnected ? 'font-semibold text-[#115256]' : 'font-semibold text-[#8A2E25]'}>
+                {apiConnected ? 'CONNECTED' : 'UNREACHABLE'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-[#627586]">Database:</span>
+              <span
+                className={
+                  health?.persistence?.degraded
+                    ? 'font-semibold text-[#8A2E25]'
+                    : dbLabel.includes('SUPABASE')
+                    ? 'font-semibold text-[#115256]'
+                    : 'font-semibold text-[#85580A]'
+                }
+              >
+                {dbLabel}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-[#627586]">Weather:</span>
+              <span className="font-semibold text-[#102A43] text-right">{weatherLabel}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-[#627586]">Graph:</span>
+              <span className="font-semibold text-[#102A43] text-right">{graphLabel}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-[#627586]">Local Queue:</span>
+              <span className="font-semibold text-[#102A43]">
+                {queuedCount > 0 ? `${queuedCount} pending sync` : offlineMode ? 'OFFLINE SIMULATED' : 'AVAILABLE (0 queued)'}
+              </span>
+            </div>
+          </div>
+          {telemetry?.updatedAt && (
+            <div className="pt-1 border-t border-[#DCE4E9] text-[10px] text-[#627586]">
+              Last fetched: {new Date(telemetry.updatedAt).toLocaleTimeString('en-IN')} IST ({sourceLabel})
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

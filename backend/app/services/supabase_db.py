@@ -16,6 +16,8 @@ from app.services.storage_utils import (
     DatabasePersistenceError,
     atomic_read_json,
     atomic_write_json,
+    init_supabase_client,
+    is_production_env,
     persistence_health,
 )
 
@@ -24,6 +26,7 @@ ALLOWED_HAZARD_TYPES = {"waterlogging", "drain_overflow", "subway_flood", "road_
 ALLOWED_EVIDENCE_STATUSES = {"reported", "corroborated", "verified", "rejected"}
 ALLOWED_OPERATIONAL_STATUSES = {"active", "resolved"}
 MAX_IMAGE_BYTES = 300 * 1024
+_REQUIRED_RPC_ROW_KEYS = ("id", "lat", "lng", "location_name", "created_at", "expires_at")
 
 
 class DuplicateReportError(Exception):
@@ -36,6 +39,34 @@ class SelfConfirmationError(Exception):
 
 class DuplicateConfirmationError(Exception):
     """Raised when a device attempts to confirm the same flood report more than once."""
+
+
+class IneligibleReportError(Exception):
+    """Raised when an operation targets a resolved, rejected, expired, or unowned report."""
+
+
+class InvalidReportIdError(Exception):
+    """Raised when a report identifier is not a valid UUID for PostgreSQL lookups."""
+
+
+def _is_valid_uuid(val: str) -> bool:
+    try:
+        uuid.UUID(str(val).strip())
+        return True
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def _validate_complete_rpc_row(raw_data: Any) -> dict[str, Any]:
+    row = raw_data[0] if isinstance(raw_data, list) and raw_data else raw_data
+    if not isinstance(row, dict):
+        raise DatabasePersistenceError("PostgreSQL RPC returned an unexpected empty or non-object payload.")
+    missing = [k for k in _REQUIRED_RPC_ROW_KEYS if k not in row or row[k] is None]
+    if missing:
+        raise DatabasePersistenceError(
+            f"PostgreSQL RPC returned incomplete flood_reports row (missing {', '.join(missing)})."
+        )
+    return row
 
 
 def _strip_jpeg_app_markers(raw: bytes) -> bytes:
@@ -166,15 +197,7 @@ class CitizenReportStore:
         self._load_or_seed_local()
 
     def _init_supabase(self) -> None:
-        if settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key):
-            try:
-                from supabase import create_client
-
-                key = settings.supabase_service_role_key or settings.supabase_anon_key
-                self._client = create_client(settings.supabase_url, key)
-            except Exception as exc:
-                persistence_health.record_db_failure("reports.init_supabase", exc, is_write=False)
-                self._client = None
+        self._client = init_supabase_client("reports")
 
     def _infer_ward(self, lat: float, lng: float) -> str:
         if lat < 18.95:
@@ -222,12 +245,10 @@ class CitizenReportStore:
         clean["evidenceStatus"] = raw_ev
         clean["operationalStatus"] = op_status
         clean["verified"] = raw_ev == "verified"
-        depth_unknown = bool(clean.get("depthUnknown", clean.get("reportedDepthCm") is None))
+        raw_depth = clean.get("reportedDepthCm")
+        depth_unknown = bool(clean.get("depthUnknown", raw_depth is None)) or (raw_depth is None)
         clean["depthUnknown"] = depth_unknown
-        if depth_unknown:
-            clean["reportedDepthCm"] = None
-        else:
-            clean["reportedDepthCm"] = float(clean.get("reportedDepthCm", 0.0))
+        clean["reportedDepthCm"] = None if depth_unknown else float(raw_depth)
         has_photo = bool(clean.get("photoUrl"))
         clean["hasPhoto"] = has_photo
 
@@ -294,6 +315,10 @@ class CitizenReportStore:
         )
 
     def _load_or_seed_local(self) -> None:
+        if is_production_env():
+            self._memory_reports = []
+            self._confirmations = {}
+            return
         raw_conf = atomic_read_json(self._confirmations_path, {})
         if isinstance(raw_conf, dict):
             self._confirmations = {str(k): list(v) for k, v in raw_conf.items() if isinstance(v, list)}
@@ -428,9 +453,15 @@ class CitizenReportStore:
                     ):
                         continue
                     out.append(item)
+                persistence_health.record_db_success("reports.list_active_reports")
                 return out
             except Exception as exc:
                 persistence_health.record_db_failure("reports.list_active_reports", exc, is_write=False)
+                if is_production_env():
+                    return []
+
+        if is_production_env():
+            return []
 
         now = datetime.now(IST)
         active = []
@@ -458,6 +489,9 @@ class CitizenReportStore:
 
         rows_out: list[dict[str, Any]] = []
         if self._client is not None:
+            uuid_ids = [rid for rid in clean_ids if _is_valid_uuid(rid)]
+            if not uuid_ids:
+                return []
             try:
                 res = (
                     self._client.table("flood_reports")
@@ -466,15 +500,23 @@ class CitizenReportStore:
                         "upvotes, evidence_status, operational_status, corroboration_reason, "
                         "verified_at, resolved_at, created_at, expires_at, verified"
                     )
-                    .in_("id", clean_ids)
+                    .in_("id", uuid_ids)
                     .execute()
                 )
                 for row in (res.data or []):
                     norm = self._row_to_report(row, include_operator_details=False)
                     rows_out.append(norm)
+                persistence_health.record_db_success("reports.track_reports_by_ids")
                 return rows_out
             except Exception as exc:
                 persistence_health.record_db_failure("reports.track_reports_by_ids", exc, is_write=False)
+                if is_production_env():
+                    raise DatabasePersistenceError("Failed to retrieve report tracking status from PostgreSQL.") from exc
+
+        if is_production_env():
+            exc = RuntimeError("PostgreSQL report tracking client unavailable in production.")
+            persistence_health.record_db_failure("reports.track_reports_by_ids", exc, is_write=False)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
 
         id_set = set(clean_ids)
         for r in self._memory_reports:
@@ -494,12 +536,15 @@ class CitizenReportStore:
         lng = float(payload["lng"])
         depth_unknown = bool(payload.get("depthUnknown", False))
         raw_depth = payload.get("reportedDepthCm")
-        if depth_unknown:
+        if depth_unknown and raw_depth is not None:
+            raise ValueError("Conflicting depth fields: reportedDepthCm must be omitted when depthUnknown is true.")
+        if depth_unknown or raw_depth is None:
+            depth_unknown = True
             depth_cm: float | None = None
         else:
-            parsed_d = round(float(0.0 if raw_depth is None else raw_depth), 1)
-            if not math.isfinite(parsed_d):
-                raise ValueError("Report depth must be a finite number.")
+            parsed_d = round(float(raw_depth), 1)
+            if not math.isfinite(parsed_d) or parsed_d < 0.0 or parsed_d > 250.0:
+                raise ValueError("Report depth must be a finite number between 0 and 250 cm.")
             depth_cm = parsed_d
 
         if not (math.isfinite(lat) and math.isfinite(lng)):
@@ -589,8 +634,13 @@ class CitizenReportStore:
             "verified": False,
             "createdAt": now_iso,
             "expiresAt": (now + timedelta(hours=3)).isoformat(),
-            "persistenceStatus": "supabase_postgres" if self._client is not None else "local_json_fallback",
+            "persistenceStatus": "supabase_postgres" if self._client is not None else "LOCAL_ONLY",
         }
+
+        if is_production_env() and self._client is None:
+            exc = RuntimeError("PostgreSQL report store client unavailable in production.")
+            persistence_health.record_db_failure("reports.create_report", exc, is_write=True)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
 
         if self._client is not None:
             try:
@@ -625,13 +675,20 @@ class CitizenReportStore:
                     .execute()
                 )
                 rows = ins.data or []
-                if rows:
-                    record = self._row_to_report(
-                        rows[0], include_operator_details=True, preserve_creator_hash=True
-                    )
-                    record["persistenceStatus"] = "supabase_postgres"
+                if not rows:
+                    raise DatabasePersistenceError("PostgreSQL report insert returned no persisted row.")
+                record = self._row_to_report(
+                    rows[0], include_operator_details=True, preserve_creator_hash=True
+                )
+                record["persistenceStatus"] = "supabase_postgres"
+                persistence_health.record_db_success("reports.create_report")
+                return self._normalize_record(record, include_operator_details=True), False
+            except DatabasePersistenceError:
+                raise
             except Exception as exc:
                 persistence_health.record_db_failure("reports.create_report", exc, is_write=True)
+                if is_production_env():
+                    raise DatabasePersistenceError("Failed to persist citizen report to PostgreSQL.") from exc
                 record["persistenceStatus"] = "degraded_local_fallback"
 
         with self._lock:
@@ -655,8 +712,13 @@ class CitizenReportStore:
         target_ev: str | None = None if is_operational_resolve else target_status
         target_op: str | None = "resolved" if is_operational_resolve else None
 
-        if self._client is not None:
-            # Prefer atomic PL/pgSQL RPC when present; fall back to explicit transactional two-step Postgres UPDATE + audit INSERT
+        if self._client is not None or is_production_env():
+            if not _is_valid_uuid(report_id):
+                raise InvalidReportIdError("Report identifier must be a valid UUID.")
+            if self._client is None:
+                exc = RuntimeError("PostgreSQL report transition client unavailable in production.")
+                persistence_health.record_db_failure("reports.transition_status", exc, is_write=True)
+                raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
             try:
                 rpc_res = self._client.rpc(
                     "transition_flood_report_atomic",
@@ -669,83 +731,22 @@ class CitizenReportStore:
                         "p_corroboration_reason": corroboration_reason,
                     },
                 ).execute()
-                row = rpc_res.data
-                if isinstance(row, list) and row:
-                    row = row[0]
-                if isinstance(row, dict):
-                    return self._row_to_report(row, include_operator_details=True)
+                row = _validate_complete_rpc_row(rpc_res.data)
+                persistence_health.record_db_success("reports.transition_status")
+                return self._row_to_report(row, include_operator_details=True)
+            except DatabasePersistenceError as db_exc:
+                persistence_health.record_db_failure("reports.transition_status", db_exc, is_write=True)
+                raise
             except Exception as rpc_exc:
                 err_msg = str(rpc_exc)
                 if "REPORT_NOT_FOUND" in err_msg:
                     return None
                 if "INVALID_" in err_msg:
                     raise ValueError(err_msg) from rpc_exc
-
-                # Fallback when migration RPC is not yet installed in Postgres: explicit UPDATE + audit log
-                try:
-                    existing_res = (
-                        self._client.table("flood_reports").select("*").eq("id", report_id).limit(1).execute()
-                    )
-                    rows = existing_res.data or []
-                    if not rows:
-                        return None
-                    curr = self._row_to_report(rows[0], include_operator_details=True)
-                    if target_ev == "rejected" or curr["evidenceStatus"] != "rejected":
-                        now_iso = datetime.now(IST).isoformat()
-                        new_ev = target_ev or curr["evidenceStatus"]
-                        new_op = target_op or curr["operationalStatus"]
-                        hist = list(curr.get("statusHistory") or [])
-                        hist.append(
-                            {
-                                "status": target_status,
-                                "timestamp": now_iso,
-                                "actor": actor,
-                                "notes": operator_notes or corroboration_reason or "",
-                            }
-                        )
-                        update_payload: dict[str, Any] = {
-                            "evidence_status": new_ev,
-                            "operational_status": new_op,
-                            "verified": new_ev == "verified",
-                            "status_history": hist,
-                        }
-                        if new_ev == "verified" and not curr.get("verifiedAt"):
-                            update_payload["verified_at"] = now_iso
-                        if new_op == "resolved":
-                            update_payload["resolved_at"] = now_iso
-                        if corroboration_reason:
-                            update_payload["corroboration_reason"] = corroboration_reason
-                        if operator_notes:
-                            update_payload["operator_notes"] = operator_notes.strip()[:400]
-
-                        upd_res = (
-                            self._client.table("flood_reports")
-                            .update(update_payload)
-                            .eq("id", report_id)
-                            .execute()
-                        )
-                        if not upd_res.data:
-                            raise DatabasePersistenceError("PostgreSQL report update returned no updated row.")
-                        self._client.table("operator_audit_log").insert(
-                            {
-                                "action": f"report_{target_status}",
-                                "target_id": report_id,
-                                "operator_role": actor,
-                                "notes": (operator_notes or corroboration_reason or "")[:400],
-                            }
-                        ).execute()
-                        return self._row_to_report(upd_res.data[0], include_operator_details=True)
-                    raise ValueError("Cannot transition a rejected report to another evidence state.")
-                except DatabasePersistenceError as db_exc:
-                    persistence_health.record_db_failure("reports.transition_status", db_exc, is_write=True)
-                    raise
-                except ValueError:
-                    raise
-                except Exception as exc:
-                    persistence_health.record_db_failure("reports.transition_status", exc, is_write=True)
-                    raise DatabasePersistenceError(
-                        "Failed to persist report verification state transition to PostgreSQL."
-                    ) from exc
+                persistence_health.record_db_failure("reports.transition_status", rpc_exc, is_write=True)
+                raise DatabasePersistenceError(
+                    "Failed to persist atomic report transition to PostgreSQL."
+                ) from rpc_exc
 
         now_iso = datetime.now(IST).isoformat()
         for r in self._memory_reports:
@@ -792,35 +793,61 @@ class CitizenReportStore:
         if not voter_hash:
             raise SelfConfirmationError("Anonymous device identity required to confirm observations.")
 
-        if self._client is not None:
+        if self._client is not None or is_production_env():
+            if not _is_valid_uuid(report_id):
+                raise InvalidReportIdError("Report identifier must be a valid UUID.")
+            if self._client is None:
+                exc = RuntimeError("PostgreSQL report confirmation client unavailable in production.")
+                persistence_health.record_db_failure("reports.upvote_report", exc, is_write=True)
+                raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
             try:
                 rpc_res = self._client.rpc(
                     "confirm_flood_report_atomic",
                     {"p_report_id": report_id, "p_voter_hash": voter_hash},
                 ).execute()
-                row = rpc_res.data
-                if isinstance(row, list) and row:
-                    row = row[0]
-                if isinstance(row, dict):
-                    return self._row_to_report(row, include_operator_details=False)
+                row = _validate_complete_rpc_row(rpc_res.data)
+                persistence_health.record_db_success("reports.upvote_report")
+                return self._row_to_report(row, include_operator_details=False)
+            except DatabasePersistenceError as db_exc:
+                persistence_health.record_db_failure("reports.upvote_report", db_exc, is_write=True)
+                raise
             except Exception as exc:
                 msg = str(exc)
                 if "REPORT_NOT_FOUND" in msg:
                     return None
-                if "SELF_CONFIRM_FORBIDDEN" in msg:
+                if "SELF_CONFIRM_FORBIDDEN" in msg or "INVALID_VOTER_TOKEN" in msg:
                     raise SelfConfirmationError("Cannot confirm your own flood submission.") from exc
                 if "ALREADY_CONFIRMED" in msg or "duplicate key" in msg.lower():
                     raise DuplicateConfirmationError(
                         "You have already confirmed this observation."
+                    ) from exc
+                if "REPORT_INELIGIBLE" in msg or "MISSING_CREATOR_HASH" in msg:
+                    raise IneligibleReportError(
+                        "This report cannot be confirmed (dismissed, resolved, expired, or legacy record)."
                     ) from exc
                 persistence_health.record_db_failure("reports.upvote_report", exc, is_write=True)
                 raise DatabasePersistenceError(
                     "Failed to persist report confirmation atomically to PostgreSQL."
                 ) from exc
 
+        now = datetime.now(IST)
         with self._lock:
             for r in self._memory_reports:
                 if r["id"] == report_id:
+                    ev = str(r.get("evidenceStatus", "reported"))
+                    op = str(r.get("operationalStatus", "active"))
+                    if ev == "rejected" or op != "active":
+                        raise IneligibleReportError("Closed or dismissed reports cannot be confirmed.")
+                    try:
+                        exp = datetime.fromisoformat(str(r.get("expiresAt", "")))
+                        if exp.tzinfo is None:
+                            exp = exp.replace(tzinfo=IST)
+                        if exp <= now:
+                            raise IneligibleReportError("Expired reports cannot be confirmed.")
+                    except IneligibleReportError:
+                        raise
+                    except Exception:
+                        pass
                     creator_hash = r.get("creatorTokenHash")
                     if creator_hash and creator_hash == voter_hash:
                         raise SelfConfirmationError("Cannot confirm your own flood submission.")

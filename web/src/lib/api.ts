@@ -20,6 +20,7 @@ import type {
   ScenarioCompareResponse,
   SimulatedCorrelation,
   SimulatedSensorReading,
+  SystemHealthStatus,
   TelemetryCondition,
   TelemetryStatus,
 } from '@shared/types';
@@ -28,6 +29,10 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   'http://localhost:8000';
+
+export async function fetchSystemHealth(): Promise<SystemHealthStatus> {
+  return fetchJson<SystemHealthStatus>(`${API_BASE_URL}/health`);
+}
 
 export interface SimQueryParams {
   rainfallMmHr?: number;

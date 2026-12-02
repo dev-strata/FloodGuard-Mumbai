@@ -13,7 +13,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { TelemetryCondition } from '@shared/types';
+import type { SystemHealthStatus, TelemetryCondition } from '@shared/types';
 import {
   FreshnessIndicator,
   OfflineBanner,
@@ -37,6 +37,8 @@ interface OperatorShellProps {
   authConfigured?: boolean;
   sessionExpiresAt?: string | null;
   telemetry: TelemetryCondition | null;
+  health?: SystemHealthStatus | null;
+  apiReachable?: boolean;
   offlineMode: boolean;
   onToggleOffline: () => void;
   onRefresh: () => void;
@@ -58,6 +60,8 @@ export default function OperatorShell({
   authConfigured = true,
   sessionExpiresAt,
   telemetry,
+  health,
+  apiReachable,
   offlineMode,
   onToggleOffline,
   onRefresh,
@@ -114,7 +118,12 @@ export default function OperatorShell({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <FreshnessIndicator telemetry={telemetry} offlineMode={offlineMode} />
+            <FreshnessIndicator
+              telemetry={telemetry}
+              offlineMode={offlineMode}
+              health={health}
+              apiReachable={apiReachable}
+            />
 
             <button
               type="button"
@@ -276,6 +285,9 @@ export default function OperatorShell({
                   })}
                 </div>
               )}
+              <div className="pt-1 border-t border-[#DCE4E9] text-[11px] text-[#627586]">
+                Note: Strict third-party cookie blockers (e.g. Brave Shields or Safari ITP) may block cross-domain sign-in cookies between separate frontend and API domains unless cookies are allowed for this site.
+              </div>
               <div className="pt-1 border-t border-[#DCE4E9] flex justify-between">
                 <Link href="/citizen" className="text-[#176B70] font-semibold hover:underline">
                   Citizen

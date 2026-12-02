@@ -376,3 +376,52 @@ def test_resolve_corridor_evidence_distinguishes_unknown_depth_from_zero():
         [],
     )
     assert ev_zero["citizen_reported_depth_cm"] == 0.0
+
+
+def test_routing_disconnected_graph_and_vehicle_profiles():
+    dg = nx.MultiDiGraph()
+    dg.add_node("A", x=72.8400, y=19.0100)
+    dg.add_node("B", x=72.8430, y=19.0120)
+    dg.add_node("ISOLATED_SRC", x=72.8500, y=19.0200)
+    dg.add_node("ISOLATED_DST", x=72.8550, y=19.0250)
+    dg.add_edge("A", "B", key=0, length_m=400.0, highway="primary", structure_class="surface", name="Test Road")
+    dg.add_edge("ISOLATED_SRC", "ISOLATED_DST", key=0, length_m=600.0, highway="primary", structure_class="surface", name="Island Road")
+
+    hydro_map = {}
+    for u, v, k, ed in dg.edges(keys=True, data=True):
+        hydro_map[(u, v, k)] = {
+            "risk_score": 25.0,
+            "risk_category": "moderate",
+            "severity": "caution",
+            "evidence_status": "predicted_risk",
+            "data_freshness": "live",
+            "drainage_capacity_known": False,
+            "structure_class": ed["structure_class"],
+            "hand_proxy_m": 2.0,
+            "is_simulated_correlation": False,
+        }
+
+    # Disconnected components MUST degrade gracefully to coverageSupported=False (never crash with NetworkXNoPath)
+    disconn = compute_vehicle_safe_and_standard_routes(
+        dg,
+        hydro_map,
+        origin_lat=19.0100,
+        origin_lng=72.8400,
+        dest_lat=19.0250,
+        dest_lng=72.8550,
+        vehicle_type="ambulance",
+    )
+    assert disconn["coverageSupported"] is False
+    assert disconn["safeRoute"] is None
+    assert disconn["standardRoute"] is None
+
+    # Vehicle profiles must produce distinct ETA / screening thresholds cleanly
+    ped = compute_vehicle_safe_and_standard_routes(
+        dg, hydro_map, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0120, dest_lng=72.8430, vehicle_type="pedestrian"
+    )
+    suv = compute_vehicle_safe_and_standard_routes(
+        dg, hydro_map, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0120, dest_lng=72.8430, vehicle_type="suv"
+    )
+    assert ped["coverageSupported"] is True
+    assert ped["vehicleScreeningMaxRisk"] < suv["vehicleScreeningMaxRisk"]
+    assert ped["standardRoute"]["etaMinutes"] >= suv["standardRoute"]["etaMinutes"]

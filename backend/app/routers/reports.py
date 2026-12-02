@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import settings
 from app.services.security import (
     DEVICE_COOKIE_NAME,
+    cookie_security_params,
     create_report_tracking_token,
     is_development_env,
     mint_device_cookie_token,
@@ -21,6 +23,8 @@ from app.services.storage_utils import DatabasePersistenceError
 from app.services.supabase_db import (
     DuplicateConfirmationError,
     DuplicateReportError,
+    IneligibleReportError,
+    InvalidReportIdError,
     SelfConfirmationError,
     report_store,
 )
@@ -29,6 +33,7 @@ from app.services.verification import (
     evaluate_simulated_sensor_correlations,
 )
 
+logger = logging.getLogger("floodguard.reports")
 router = APIRouter(prefix="/api", tags=["reports"])
 
 
@@ -40,7 +45,7 @@ class CreateReportBody(BaseModel):
     lng: float = Field(..., ge=settings.mumbai_min_lng, le=settings.mumbai_max_lng)
     locationName: str = Field(..., min_length=2, max_length=140)
     hazardType: Literal["waterlogging", "drain_overflow", "subway_flood", "road_closure"] = "waterlogging"
-    reportedDepthCm: float | None = Field(default=0.0, ge=0.0, le=250.0)
+    reportedDepthCm: float | None = Field(default=None, ge=0.0, le=250.0, allow_inf_nan=False)
     depthUnknown: bool = False
     description: str = Field(default="", max_length=500)
     vehicleStuck: bool = False
@@ -50,6 +55,14 @@ class CreateReportBody(BaseModel):
     @classmethod
     def sanitize_text(cls, v: str) -> str:
         return v.replace("<", "").replace(">", "").strip()
+
+    @model_validator(mode="after")
+    def validate_depth_consistency(self) -> "CreateReportBody":
+        if self.depthUnknown and self.reportedDepthCm is not None:
+            raise ValueError(
+                "Conflicting depth fields: reportedDepthCm must be omitted when depthUnknown is true."
+            )
+        return self
 
 
 class TransitionReportBody(BaseModel):
@@ -65,7 +78,7 @@ class TransitionReportBody(BaseModel):
 
 
 def _ensure_device_cookie(
-    response: Response, fg_device_token: str | None
+    request: Request, response: Response, fg_device_token: str | None
 ) -> str:
     """Verify existing anonymous signed device cookie or mint a new HttpOnly one."""
     if fg_device_token:
@@ -73,13 +86,14 @@ def _ensure_device_cookie(
         if hashed:
             return hashed
     cookie_val, hashed = mint_device_cookie_token()
+    sec = cookie_security_params(request)
     response.set_cookie(
         key=DEVICE_COOKIE_NAME,
         value=cookie_val,
         max_age=86400 * 30,
         httponly=True,
-        samesite="none",
-        secure=True,
+        samesite=str(sec["samesite"]),
+        secure=bool(sec["secure"]),
         path="/",
     )
     return hashed
@@ -87,12 +101,13 @@ def _ensure_device_cookie(
 
 @router.get("/reports")
 async def list_public_reports(
+    request: Request,
     response: Response,
     include_simulated: bool = Query(default=False),
     fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
 ):
     """Public sanitised report feed: omits operator_notes, internal history, clientReportId, creator hashes, and raw photo URLs."""
-    _ensure_device_cookie(response, fg_device_token)
+    _ensure_device_cookie(request, response, fg_device_token)
     reports = report_store.list_active_reports(include_closed=False, include_operator_details=False)
     out: dict = {"reports": reports}
     if include_simulated:
@@ -132,7 +147,13 @@ async def track_citizen_reports(
             detail="Invalid or forged report tracking tokens.",
         )
 
-    return {"reports": report_store.track_reports_by_ids(verified_ids)}
+    try:
+        return {"reports": report_store.track_reports_by_ids(verified_ids)}
+    except DatabasePersistenceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Report tracking service is temporarily unavailable.",
+        )
 
 
 @router.get("/reports/admin", dependencies=[Depends(require_operator)])
@@ -149,10 +170,11 @@ async def list_admin_reports(include_closed: bool = Query(default=False)):
 @router.post("/reports", dependencies=[Depends(rate_limit_reports)])
 async def create_report(
     body: CreateReportBody,
+    request: Request,
     response: Response,
     fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
 ):
-    creator_hash = _ensure_device_cookie(response, fg_device_token)
+    creator_hash = _ensure_device_cookie(request, response, fg_device_token)
     try:
         record, deduplicated = report_store.create_report(
             body.model_dump(), creator_token_hash=creator_hash
@@ -161,6 +183,11 @@ async def create_report(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
+        )
+    except DatabasePersistenceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to store citizen report persistently. Please retry.",
         )
     except ValueError as exc:
         raise HTTPException(
@@ -181,8 +208,8 @@ async def create_report(
                 )
                 if updated and rep_id == record["id"]:
                     record = updated
-            except DatabasePersistenceError:
-                pass
+            except (DatabasePersistenceError, InvalidReportIdError) as exc:
+                logger.warning("Automatic corroboration could not update report %s (%s).", rep_id, type(exc).__name__)
 
     sanitized = report_store._normalize_record(record, include_operator_details=False)
     sanitized["clientReportId"] = record.get("clientReportId")
@@ -199,6 +226,8 @@ async def transition_report_status(report_id: str, body: TransitionReportBody):
             actor="civic_operator",
             operator_notes=body.operatorNotes,
         )
+    except InvalidReportIdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except DatabasePersistenceError as exc:
@@ -222,12 +251,17 @@ async def upvote_report(
         )
     try:
         updated = report_store.upvote_report(report_id, voter_hash=voter_hash)
+    except InvalidReportIdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except SelfConfirmationError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-    except DuplicateConfirmationError as exc:
+    except (DuplicateConfirmationError, IneligibleReportError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
-    except DatabasePersistenceError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except DatabasePersistenceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Report confirmation persistence is temporarily unavailable.",
+        )
     if not updated:
         raise HTTPException(status_code=404, detail="Report not found")
     return {"report": updated}

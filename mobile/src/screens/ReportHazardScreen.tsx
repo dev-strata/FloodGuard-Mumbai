@@ -60,7 +60,7 @@ export default function ReportHazardScreen({
   const [locationName, setLocationName] = useState('');
   const [hazardType, setHazardType] = useState<HazardType>('waterlogging');
   const [depthUnknown, setDepthUnknown] = useState(false);
-  const [depthCm, setDepthCm] = useState(25);
+  const [depthCm, setDepthCm] = useState<number | null>(null);
   const [description, setDescription] = useState('');
   const [vehicleStuck, setVehicleStuck] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -115,14 +115,15 @@ export default function ReportHazardScreen({
     }
     setSubmitting(true);
     const clientReportId = generateClientReportId();
+    const isDepthOmitted = depthUnknown || depthCm === null;
     const payload = {
       clientReportId,
       lat,
       lng,
       locationName: cleanName,
       hazardType,
-      reportedDepthCm: depthUnknown ? undefined : depthCm,
-      depthUnknown,
+      reportedDepthCm: isDepthOmitted ? undefined : depthCm,
+      depthUnknown: isDepthOmitted,
       description: description.trim() || 'Citizen-reported waterlogging hazard.',
       vehicleStuck,
       photoBase64,
@@ -229,7 +230,13 @@ export default function ReportHazardScreen({
 
         <View style={styles.switchRow}>
           <Text style={styles.label}>I don’t know depth</Text>
-          <Switch value={depthUnknown} onValueChange={setDepthUnknown} />
+          <Switch
+            value={depthUnknown}
+            onValueChange={(val) => {
+              setDepthUnknown(val);
+              if (val) setDepthCm(null);
+            }}
+          />
         </View>
 
         {!depthUnknown && (
@@ -239,7 +246,7 @@ export default function ReportHazardScreen({
               return (
                 <TouchableOpacity
                   key={p.cm}
-                  onPress={() => setDepthCm(p.cm)}
+                  onPress={() => setDepthCm(active ? null : p.cm)}
                   style={[styles.depthBtn, active && { borderColor: URBAN_PALETTE.teal, backgroundColor: '#E6F4F4' }]}
                 >
                   <Text style={[styles.depthLabel, active && { color: URBAN_PALETTE.teal }]}>{p.label}</Text>

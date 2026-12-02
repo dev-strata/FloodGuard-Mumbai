@@ -162,3 +162,36 @@ def test_risk_api_model_version_provenance_and_explainability(isolated_client):
     assert len(mdata["datasets"]) >= 4
     assert mdata["crs"] == "EPSG:4326"
     assert mdata["metricCrs"] == "EPSG:32643"
+
+
+def test_risk_grid_scenarios_boundaries_and_concurrent_requests(isolated_client):
+    import concurrent.futures
+
+    # Invalid boundary inputs must be rejected with 422 instead of silently clamping nonsense or NaN
+    assert isolated_client.get("/api/risk-grid?rainfall_mm_hr=-10").status_code == 422
+    assert isolated_client.get("/api/risk-grid?rainfall_mm_hr=999").status_code == 422
+    assert isolated_client.get("/api/risk-grid?tide_height_m=9.5").status_code == 422
+    assert isolated_client.get("/api/risk-grid?drainage_efficiency_pct=5").status_code == 422
+    assert isolated_client.get("/api/explain?lat=NaN&lng=72.84").status_code == 422
+
+    # Scenario monotonicity across zero, moderate, high rainfall, duration & drainage efficiency
+    dry = isolated_client.get(
+        "/api/risk-grid?offline_mode=true&rainfall_mm_hr=0&rainfall_duration_hours=1&tide_height_m=2.0&drainage_efficiency_pct=90"
+    ).json()
+    mod = isolated_client.get(
+        "/api/risk-grid?offline_mode=true&rainfall_mm_hr=45&rainfall_duration_hours=3&tide_height_m=3.5&drainage_efficiency_pct=75"
+    ).json()
+    heavy = isolated_client.get(
+        "/api/risk-grid?offline_mode=true&rainfall_mm_hr=120&rainfall_duration_hours=6&tide_height_m=4.8&drainage_efficiency_pct=50"
+    ).json()
+    assert dry["telemetry"]["provenance"]["status"] == "simulated"
+    assert dry["summary"]["avgRiskScore"] < mod["summary"]["avgRiskScore"] < heavy["summary"]["avgRiskScore"]
+
+    # Concurrent safe reads under synthetic scenario parameters
+    def _hit_grid(rain: float) -> tuple[int, float]:
+        r = isolated_client.get(f"/api/risk-grid?offline_mode=true&rainfall_mm_hr={rain}")
+        return r.status_code, r.json()["summary"]["avgRiskScore"]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_hit_grid, [0.0, 25.0, 50.0, 75.0, 100.0, 125.0]))
+    assert all(code == 200 and 0.0 <= score <= 100.0 for code, score in results)

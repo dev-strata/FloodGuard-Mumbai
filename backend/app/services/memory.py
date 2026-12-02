@@ -10,6 +10,8 @@ from app.services.storage_utils import (
     DatabasePersistenceError,
     atomic_read_json,
     atomic_write_json,
+    init_supabase_client,
+    is_production_env,
     persistence_health,
 )
 
@@ -150,15 +152,7 @@ class FloodMemoryStore:
         self._load_or_seed_local()
 
     def _init_supabase(self) -> None:
-        if settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key):
-            try:
-                from supabase import create_client
-
-                key = settings.supabase_service_role_key or settings.supabase_anon_key
-                self._client = create_client(settings.supabase_url, key)
-            except Exception as exc:
-                persistence_health.record_db_failure("memory.init_supabase", exc, is_write=False)
-                self._client = None
+        self._client = init_supabase_client("memory")
 
     @staticmethod
     def _enrich_reference_record(ev: dict[str, Any]) -> dict[str, Any]:
@@ -326,6 +320,11 @@ class FloodMemoryStore:
                 persistence_health.record_db_failure("memory.record_prediction_snapshot", exc, is_write=True)
                 raise DatabasePersistenceError("Failed to persist prediction snapshot to PostgreSQL.") from exc
 
+        if is_production_env():
+            exc = RuntimeError("PostgreSQL memory client unavailable in production.")
+            persistence_health.record_db_failure("memory.record_prediction_snapshot", exc, is_write=True)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
+
         self._snapshots.insert(0, snap)
         self._persist_local()
         return snap
@@ -386,6 +385,11 @@ class FloodMemoryStore:
             except Exception as exc:
                 persistence_health.record_db_failure("memory.record_outcome", exc, is_write=True)
                 raise DatabasePersistenceError("Failed to persist outcome to PostgreSQL.") from exc
+
+        if is_production_env():
+            exc = RuntimeError("PostgreSQL memory client unavailable in production.")
+            persistence_health.record_db_failure("memory.record_outcome", exc, is_write=True)
+            raise DatabasePersistenceError("Database persistence unavailable in production.") from exc
 
         self._outcomes.insert(0, outcome)
 

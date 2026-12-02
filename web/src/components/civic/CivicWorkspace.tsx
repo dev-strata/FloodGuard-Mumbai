@@ -32,6 +32,7 @@ import type {
   ScenarioCompareResponse,
   SimulatedCorrelation,
   SimulatedSensorReading,
+  SystemHealthStatus,
   TelemetryCondition,
 } from '@shared/types';
 import {
@@ -50,6 +51,7 @@ import {
   fetchOperatorSession,
   fetchRiskGrid,
   fetchSimulatedSensors,
+  fetchSystemHealth,
   ingestSimulatedSensor,
   loginOperator,
   logoutOperator,
@@ -125,6 +127,7 @@ export default function CivicWorkspace() {
   const [archiveEvents, setArchiveEvents] = useState<FloodArchiveEvent[]>([]);
   const [evaluation, setEvaluation] = useState<EvaluationMetricsResponse | null>(null);
   const [auditData, setAuditData] = useState<AuditLogResponse | null>(null);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -181,12 +184,16 @@ export default function CivicWorkspace() {
     setLoading(true);
     setBackendError(null);
     try {
-      const sess = await fetchOperatorSession().catch(
-        (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
-          authenticated: false,
-          configured: true,
-        })
-      );
+      const [sess, healthRes] = await Promise.all([
+        fetchOperatorSession().catch(
+          (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
+            authenticated: false,
+            configured: true,
+          })
+        ),
+        fetchSystemHealth().catch(() => null),
+      ]);
+      if (healthRes) setSystemHealth(healthRes);
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
       if (!sess.authenticated) {
@@ -527,6 +534,8 @@ export default function CivicWorkspace() {
       authConfigured={authConfigured}
       sessionExpiresAt={sessionExpiresAt}
       telemetry={telemetry}
+      health={systemHealth}
+      apiReachable={!backendError}
       offlineMode={offlineMode}
       onToggleOffline={() => setOfflineMode((o) => !o)}
       onRefresh={refreshWorld}
@@ -1233,7 +1242,7 @@ export default function CivicWorkspace() {
 
                       <div>
                         <div className="flex justify-between font-medium">
-                          <span>Coastal Sea-Level Context</span>
+                          <span>Coastal Sea-Level Context (Hypothetical Scenario Parameter)</span>
                           <span className="font-mono font-bold tabular-nums">
                             {sim.tideHeightM.toFixed(2)} m
                           </span>
@@ -1486,16 +1495,30 @@ export default function CivicWorkspace() {
                     value={`${auditData.securitySummary.reportRateLimitPerMin}/min`}
                     subtext={`Configured workers: ${auditData.securitySummary.expectedWorkers}`}
                   />
-                  <MetricCard
-                    label="Database Persistence"
-                    value={auditData.securitySummary.persistence.degraded ? 'DEGRADED' : 'HEALTHY'}
-                    tone={auditData.securitySummary.persistence.degraded ? 'coral' : 'teal'}
-                    subtext={
-                      auditData.securitySummary.persistence.supabaseConfigured
-                        ? 'Supabase PostgreSQL mode'
-                        : 'Local JSON fallback'
-                    }
-                  />
+                  {(() => {
+                    const p = auditData.securitySummary.persistence;
+                    const supaActive =
+                      Boolean(p.supabaseConfigured) || p.mode === 'supabase_postgres';
+                    const value = p.degraded
+                      ? 'DEGRADED'
+                      : supaActive
+                      ? 'SUPABASE PG'
+                      : 'LOCAL FALLBACK';
+                    const tone = p.degraded ? 'coral' : supaActive ? 'teal' : 'amber';
+                    const subtext = p.degraded
+                      ? `DB errors: ${p.dbWriteFailures} write / ${p.dbReadFailures} read (${p.lastError || p.lastErrorOperation || 'check backend logs'})`
+                      : supaActive
+                      ? 'Supabase PostgreSQL persistent store'
+                      : 'Local ephemeral JSON fallback (not Supabase)';
+                    return (
+                      <MetricCard
+                        label="Database Persistence"
+                        value={value}
+                        tone={tone}
+                        subtext={subtext}
+                      />
+                    );
+                  })()}
                 </div>
               )}
 

@@ -30,6 +30,7 @@ import type {
   RiskGridResponse,
   RouteResponse,
   SimulatedSensorReading,
+  SystemHealthStatus,
   TelemetryCondition,
 } from '@shared/types';
 import {
@@ -45,6 +46,7 @@ import {
   fetchOperatorSession,
   fetchRiskGrid,
   fetchSimulatedSensors,
+  fetchSystemHealth,
   loginOperator,
   logoutOperator,
   transitionIncident,
@@ -98,6 +100,7 @@ export default function EmergencyWorkspace() {
   const [reports, setReports] = useState<CitizenFloodReport[]>([]);
   const [sensors, setSensors] = useState<SimulatedSensorReading[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -143,12 +146,16 @@ export default function EmergencyWorkspace() {
     setLoading(true);
     setBackendError(null);
     try {
-      const sess = await fetchOperatorSession().catch(
-        (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
-          authenticated: false,
-          configured: true,
-        })
-      );
+      const [sess, healthRes] = await Promise.all([
+        fetchOperatorSession().catch(
+          (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
+            authenticated: false,
+            configured: true,
+          })
+        ),
+        fetchSystemHealth().catch(() => null),
+      ]);
+      if (healthRes) setSystemHealth(healthRes);
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
       if (!sess.authenticated) {
@@ -370,6 +377,8 @@ export default function EmergencyWorkspace() {
       authConfigured={authConfigured}
       sessionExpiresAt={sessionExpiresAt}
       telemetry={telemetry}
+      health={systemHealth}
+      apiReachable={!backendError}
       offlineMode={offlineMode}
       onToggleOffline={() => setOfflineMode((o) => !o)}
       onRefresh={refreshWorld}

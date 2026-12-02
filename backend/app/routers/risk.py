@@ -26,11 +26,11 @@ router = APIRouter(prefix="/api", tags=["risk"])
 
 @router.get("/telemetry")
 async def get_telemetry(
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
 ):
     return await resolve_telemetry(
@@ -63,11 +63,11 @@ def _iter_edges(g: nx.DiGraph | nx.MultiDiGraph):
 @router.get("/risk-grid")
 async def get_risk_grid(
     request: Request,
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
@@ -178,11 +178,11 @@ async def get_risk_grid(
 @router.get("/hotspots")
 async def get_hotspots(
     request: Request,
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
@@ -261,14 +261,14 @@ async def get_hotspots(
 @router.get("/explain")
 async def explain_location(
     request: Request,
-    lat: float = Query(...),
-    lng: float = Query(...),
+    lat: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),
+    lng: float = Query(..., ge=-180.0, le=180.0, allow_inf_nan=False),
     edge_id: str | None = Query(default=None),
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=True),
 ):

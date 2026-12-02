@@ -57,15 +57,17 @@ export default function ReportFloodModal({
   const [locationName, setLocationName] = useState('');
   const [hazardType, setHazardType] = useState<HazardType>('waterlogging');
   const [depthUnknown, setDepthUnknown] = useState(false);
-  const [depthCm, setDepthCm] = useState(25);
+  const [depthCm, setDepthCm] = useState<number | null>(null);
   const [description, setDescription] = useState('');
   const [vehicleStuck, setVehicleStuck] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitStatusText, setSubmitStatusText] = useState<string | null>(null);
   const [locatingGps, setLocatingGps] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (pickedCoord) {
@@ -145,13 +147,21 @@ export default function ReportFloodModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     const loc = locationName.trim();
     if (loc.length < 2) {
       setErrorMsg('Please enter a street, subway, or junction name (minimum 2 characters).');
       return;
     }
+    const isDepthOmitted = depthUnknown || depthCm === null;
+    if (!isDepthOmitted && (depthCm < 0 || depthCm > 250)) {
+      setErrorMsg('Estimated water depth must be between 0 and 250 cm.');
+      return;
+    }
     setErrorMsg(null);
+    submittingRef.current = true;
     setSubmitting(true);
+    setSubmitStatusText(photoBase64 ? 'Uploading photo & verifying report...' : 'Submitting anonymous report...');
     const clientReportId = generateClientId();
     const payload: CreateReportPayload = {
       clientReportId,
@@ -159,8 +169,8 @@ export default function ReportFloodModal({
       lng,
       locationName: loc,
       hazardType,
-      reportedDepthCm: depthUnknown ? undefined : depthCm,
-      depthUnknown,
+      reportedDepthCm: isDepthOmitted ? undefined : depthCm,
+      depthUnknown: isDepthOmitted,
       description: description.trim() || 'Citizen-reported waterlogging condition.',
       vehicleStuck,
       photoBase64,
@@ -190,6 +200,7 @@ export default function ReportFloodModal({
       setDescription('');
       setVehicleStuck(false);
       setDepthUnknown(false);
+      setDepthCm(null);
       clearPhoto();
       onReportCompleted({
         synced: true,
@@ -210,7 +221,6 @@ export default function ReportFloodModal({
             ? 'A similar active report was already submitted nearby in the last 5 minutes. You can confirm it in Community instead.'
             : 'Coordinates must lie inside Greater Mumbai and description/image fields must be valid.'
         );
-        setSubmitting(false);
         return;
       }
 
@@ -219,6 +229,7 @@ export default function ReportFloodModal({
       setDescription('');
       setVehicleStuck(false);
       setDepthUnknown(false);
+      setDepthCm(null);
       clearPhoto();
       onReportCompleted({
         synced: false,
@@ -227,7 +238,9 @@ export default function ReportFloodModal({
       });
       onClose();
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
+      setSubmitStatusText(null);
     }
   };
 
@@ -336,9 +349,9 @@ export default function ReportFloodModal({
             </select>
           </div>
 
-          {/* Optional Water Depth Estimate */}
+          {/* Optional Water Depth Estimate (No misleading default selected) */}
           <div className="space-y-2 rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#102A43]">
                 3. Water Depth Estimate (Optional — User Estimate Only)
               </span>
@@ -346,28 +359,76 @@ export default function ReportFloodModal({
                 <input
                   type="checkbox"
                   checked={depthUnknown}
-                  onChange={(e) => setDepthUnknown(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDepthUnknown(checked);
+                    if (checked) setDepthCm(null);
+                  }}
                   className="rounded border-[#DCE4E9] text-[#176B70]"
                 />
                 <span>I don’t know depth</span>
               </label>
             </div>
-            {!depthUnknown && (
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs text-[#627586]">
-                  <span>Visual street-level guess (not sensor-measured)</span>
-                  <span className="font-mono font-bold tabular-nums text-[#102A43]">{depthCm} cm</span>
+            {depthUnknown ? (
+              <p className="text-xs text-[#627586]">
+                Depth estimate disabled and recorded as unestimated (never converted to 0 cm).
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#627586]">
+                  <span>
+                    {depthCm === null
+                      ? 'Optional: choose a visual depth preset or slider if safe to estimate'
+                      : 'Visual street-level guess (not sensor-measured)'}
+                  </span>
+                  <span className="font-mono font-bold tabular-nums text-[#102A43]">
+                    {depthCm === null ? 'Not specified' : `${depthCm} cm`}
+                  </span>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Estimated water depth in cm"
-                  min={5}
-                  max={100}
-                  step={5}
-                  value={depthCm}
-                  onChange={(e) => setDepthCm(Number(e.target.value))}
-                  className="w-full urban-slider"
-                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Ankle (~15 cm)', cm: 15 },
+                    { label: 'Knee / Bumper (~30 cm)', cm: 30 },
+                    { label: 'Waist (~50 cm)', cm: 50 },
+                  ].map((p) => {
+                    const active = depthCm === p.cm;
+                    return (
+                      <button
+                        key={p.cm}
+                        type="button"
+                        onClick={() => setDepthCm(active ? null : p.cm)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? 'border-[#176B70] bg-[#E6F4F4] text-[#115256]'
+                            : 'border-[#DCE4E9] bg-white text-[#627586] hover:text-[#102A43]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                  {depthCm !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setDepthCm(null)}
+                      className="rounded-lg border border-[#DCE4E9] bg-white px-2.5 py-1 text-xs font-medium text-[#627586] hover:text-[#102A43]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {depthCm !== null && (
+                  <input
+                    type="range"
+                    aria-label="Estimated water depth in cm"
+                    min={5}
+                    max={150}
+                    step={5}
+                    value={depthCm}
+                    onChange={(e) => setDepthCm(Number(e.target.value))}
+                    className="w-full urban-slider"
+                  />
+                )}
               </div>
             )}
           </div>
@@ -455,6 +516,12 @@ export default function ReportFloodModal({
             />
             <span>Vehicles appear stalled or road lanes are obstructed</span>
           </label>
+
+          {submitStatusText && !errorMsg && (
+            <div className="rounded-xl border border-[#176B70]/30 bg-[#E6F4F4] px-3 py-2 text-xs text-[#115256]">
+              {submitStatusText}
+            </div>
+          )}
 
           {errorMsg && (
             <div

@@ -322,20 +322,17 @@ def compute_vehicle_safe_and_standard_routes(
     src, origin_snap_m = find_nearest_node_with_distance(g, origin_lat, origin_lng)
     dst, dest_snap_m = find_nearest_node_with_distance(g, dest_lat, dest_lng)
 
-    if origin_snap_m > MAX_COVERAGE_SNAP_METERS or dest_snap_m > MAX_COVERAGE_SNAP_METERS:
+    def _disconnected_response(reason: str) -> dict[str, Any]:
         return {
             "coverageSupported": False,
-            "unsupportedReason": (
-                f"Requested coordinate lies outside covered Mumbai road-graph range "
-                f"(origin snap {origin_snap_m:.0f}m, dest snap {dest_snap_m:.0f}m; max allowed {MAX_COVERAGE_SNAP_METERS:.0f}m)."
-            ),
+            "unsupportedReason": reason,
             "vehicleType": vehicle_type,
             "vehicleScreeningMaxRisk": max_screen_risk,
             "originSnapMeters": origin_snap_m,
             "destSnapMeters": dest_snap_m,
             "isSimulated": allow_simulated,
             "screeningAssumptions": [
-                "Origin or destination falls outside mapped OSM road coverage; no route fabricated."
+                "No connected route could be established across covered OSM arterial segments; no route fabricated."
             ],
             "safeRoute": None,
             "standardRoute": None,
@@ -347,6 +344,12 @@ def compute_vehicle_safe_and_standard_routes(
                 "exposureCostReduction": 0.0,
             },
         }
+
+    if src is None or dst is None or origin_snap_m > MAX_COVERAGE_SNAP_METERS or dest_snap_m > MAX_COVERAGE_SNAP_METERS:
+        return _disconnected_response(
+            f"Requested coordinate lies outside covered Mumbai road-graph range "
+            f"(origin snap {origin_snap_m:.0f}m, dest snap {dest_snap_m:.0f}m; max allowed {MAX_COVERAGE_SNAP_METERS:.0f}m)."
+        )
 
     def heuristic(n1: str, n2: str) -> float:
         # Strictly admissible & consistent: geodesic_m / (base_speed_mps * MAX_EDGE_SPEED_MULT)
@@ -366,7 +369,12 @@ def compute_vehicle_safe_and_standard_routes(
             return min(_edge_standard_time(u, v, ed) for ed in attr.values())
         return _edge_standard_time(u, v, attr)
 
-    std_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=standard_weight)
+    try:
+        std_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=standard_weight)
+    except (nx.NetworkXNoPath, nx.NodeNotFound):
+        return _disconnected_response(
+            "Selected origin and destination lie on disconnected components of the arterial screening graph."
+        )
     standard_route = _path_to_geometry_and_stats(
         g, std_path, hydro_map, vehicle_profile, "shortest_standard",
         prefer_low_hazard=False, allow_simulated=allow_simulated,
@@ -415,7 +423,12 @@ def compute_vehicle_safe_and_standard_routes(
             raise nx.NetworkXNoPath()
     except (nx.NetworkXNoPath, nx.NodeNotFound):
         strategy = "conservative_fallback"
-        safe_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=hazard_weight)
+        try:
+            safe_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=hazard_weight)
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return _disconnected_response(
+                "No connected hazard-aware arterial path exists between selected endpoints."
+            )
 
     safe_route = _path_to_geometry_and_stats(
         g, safe_path, hydro_map, vehicle_profile, strategy,

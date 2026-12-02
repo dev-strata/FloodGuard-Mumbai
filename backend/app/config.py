@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     expected_workers: int = 1
     trusted_proxies: str = "127.0.0.1,::1"
     report_rate_limit_per_min: int = 12
+    auth_rate_limit_per_min: int = 10
 
     # Greater Mumbai bounding box validation
     mumbai_min_lat: float = 18.85

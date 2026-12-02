@@ -22,6 +22,7 @@ import type {
   PublicIncidentSummary,
   RiskGridResponse,
   RouteResponse,
+  SystemHealthStatus,
   TelemetryCondition,
 } from '@shared/types';
 import {
@@ -32,6 +33,7 @@ import {
   fetchPublicIncidents,
   fetchReports,
   fetchRiskGrid,
+  fetchSystemHealth,
   submitCitizenReportWithMeta,
   trackCitizenReports,
   upvoteCitizenReport,
@@ -91,6 +93,7 @@ export default function CitizenWorkspace() {
   const [reports, setReports] = useState<CitizenFloodReport[]>([]);
   const [publicIncidents, setPublicIncidents] = useState<PublicIncidentSummary[]>([]);
   const [isolation, setIsolation] = useState<MedicalIsolationResponse | null>(null);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
 
   const [initialLoading, setInitialLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -157,12 +160,13 @@ export default function CitizenWorkspace() {
     try {
       setBackendError(null);
       const q = { offlineMode, includeSimulated: false };
-      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes] = await Promise.all([
+      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes] = await Promise.all([
         fetchRiskGrid(q),
         fetchHotspots(q),
         fetchReports(),
         fetchPublicIncidents().catch(() => [] as PublicIncidentSummary[]),
         fetchMedicalIsolation(q).catch(() => null),
+        fetchSystemHealth().catch(() => null),
       ]);
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
@@ -170,6 +174,7 @@ export default function CitizenWorkspace() {
       setReports(repsRes);
       setPublicIncidents(pubIncRes);
       setIsolation(isoRes);
+      if (healthRes) setSystemHealth(healthRes);
 
       // Reconcile server tracking statuses for locally submitted reports using signed tracking tokens
       const localHist = loadSubmittedReports();
@@ -438,7 +443,13 @@ export default function CitizenWorkspace() {
 
           {/* Status & Primary Report CTA */}
           <div className="flex flex-wrap items-center gap-2">
-            <FreshnessIndicator telemetry={telemetry} offlineMode={offlineMode} />
+            <FreshnessIndicator
+              telemetry={telemetry}
+              offlineMode={offlineMode}
+              health={systemHealth}
+              apiReachable={!backendError}
+              queuedCount={offlineQueue.length}
+            />
 
             <button
               type="button"

@@ -227,18 +227,26 @@ export default function CitizenHomeTab({
         {/* Missing Inputs Transparency Callout */}
         {nearestHotspot && nearestHotspot.spot.missingInputs.length > 0 && (
           <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-xs text-[#627586] flex flex-wrap items-center justify-between gap-2">
-            <span>
+            <span className="min-w-0 break-words">
               <strong className="text-[#102A43]">What remains uncertain:</strong>{' '}
               {nearestHotspot.spot.missingInputs
                 .slice(0, 3)
-                .map((s) => s.replaceAll('_', ' '))
+                .map((s) =>
+                  ({
+                    imperviousness_10m_lulc_raster: 'fine 10m impervious surface map',
+                    true_dem_flow_accumulation_hand: 'micro-scale DEM flow paths',
+                    local_swd_drainage_capacity: 'underground SWD drain capacity',
+                    live_tidal_gauge: 'official tide-station reading',
+                    live_imd_rain_gauge: 'physical rain-gauge reading',
+                  }[s] || s.replaceAll('_', ' '))
+                )
                 .join(' · ')}{' '}
-              ({telemetry?.provenance?.sourceType || 'NWP model'} — not an IMD physical rain gauge).
+              ({telemetry?.provenance?.sourceType?.replaceAll('_', ' ') || 'NWP forecast'} — not an IMD physical rain gauge).
             </span>
             <button
               type="button"
               onClick={() => onNavigateTab('help')}
-              className="font-semibold text-[#176B70] hover:underline"
+              className="font-semibold text-[#176B70] hover:underline shrink-0"
             >
               How scoring works
             </button>
@@ -307,7 +315,7 @@ export default function CitizenHomeTab({
 
       {/* F. Neighbourhood Map Preview & Nearby Situation Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-7 space-y-3">
+        <div className="lg:col-span-7 min-w-0 space-y-3">
           <SectionHeader
             title="Neighbourhood Flood Map"
             subtitle="Dashed lines show modelled risk estimates. Solid pins show submitted or verified observations."
@@ -370,7 +378,7 @@ export default function CitizenHomeTab({
         </div>
 
         {/* D + G + H: Nearby Situation, Advisories & My Report Tracking */}
-        <div className="lg:col-span-5 space-y-5">
+        <div className="lg:col-span-5 min-w-0 space-y-5">
           {/* D. Nearby Situation */}
           <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between gap-2">

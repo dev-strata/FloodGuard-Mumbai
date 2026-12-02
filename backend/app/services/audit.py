@@ -11,6 +11,8 @@ from app.services.storage_utils import (
     DatabasePersistenceError,
     atomic_read_json,
     atomic_write_json,
+    init_supabase_client,
+    is_production_env,
     persistence_health,
 )
 
@@ -33,15 +35,7 @@ class OperatorAuditStore:
         self._load_local()
 
     def _init_supabase(self) -> None:
-        if settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key):
-            try:
-                from supabase import create_client
-
-                key = settings.supabase_service_role_key or settings.supabase_anon_key
-                self._client = create_client(settings.supabase_url, key)
-            except Exception as exc:
-                persistence_health.record_db_failure("audit.init_supabase", exc, is_write=False)
-                self._client = None
+        self._client = init_supabase_client("audit")
 
     def _load_local(self) -> None:
         data = atomic_read_json(self._local_path, [])
@@ -68,8 +62,10 @@ class OperatorAuditStore:
         target_id: str | None = None,
         operator_role: str = "civic_operator",
         notes: str = "",
-        strict_db: bool = False,
+        strict_db: bool | None = None,
     ) -> dict[str, Any]:
+        if strict_db is None:
+            strict_db = self._client is not None and settings.app_env.strip().lower() != "development"
         now_iso = datetime.now(IST).isoformat()
         entry = {
             "id": str(uuid.uuid4()),
@@ -96,12 +92,20 @@ class OperatorAuditStore:
                 )
                 if res.data:
                     entry = self._row_to_entry(res.data[0])
+                persistence_health.record_db_success("audit.record_entry")
             except Exception as exc:
                 persistence_health.record_db_failure("audit.record_entry", exc, is_write=True)
                 if strict_db:
                     raise DatabasePersistenceError(
                         "Failed to persist operator audit record to PostgreSQL."
                     ) from exc
+        elif strict_db:
+            exc = RuntimeError("PostgreSQL audit client unavailable in production.")
+            persistence_health.record_db_failure("audit.record_entry", exc, is_write=True)
+            raise DatabasePersistenceError("Failed to persist operator audit record to PostgreSQL.") from exc
+
+        if self._client is not None and is_production_env():
+            return entry
 
         with self._lock:
             self._entries.insert(0, entry)
@@ -119,9 +123,12 @@ class OperatorAuditStore:
                     .limit(limit)
                     .execute()
                 )
+                persistence_health.record_db_success("audit.list_entries")
                 return [self._row_to_entry(row) for row in (res.data or [])]
             except Exception as exc:
                 persistence_health.record_db_failure("audit.list_entries", exc, is_write=False)
+                if is_production_env():
+                    raise DatabasePersistenceError("Failed to read operator audit log from PostgreSQL.") from exc
 
         with self._lock:
             return list(self._entries[:limit])

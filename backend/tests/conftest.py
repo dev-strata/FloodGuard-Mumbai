@@ -15,7 +15,7 @@ from app.main import app  # noqa: E402
 from app.services.audit import audit_store  # noqa: E402
 from app.services.incidents import incident_store  # noqa: E402
 from app.services.memory import HISTORICAL_REFERENCE_EVENTS, memory_store  # noqa: E402
-from app.services.security import report_rate_limiter  # noqa: E402
+from app.services.security import auth_rate_limiter, report_rate_limiter  # noqa: E402
 from app.services.sensors import sensor_store  # noqa: E402
 from app.services.storage_utils import persistence_health  # noqa: E402
 from app.services.supabase_db import report_store  # noqa: E402
@@ -31,7 +31,9 @@ def isolated_client(tmp_path: Path):
 
     orig_client = report_store._client
     orig_path = report_store._local_path
+    orig_conf_path = report_store._confirmations_path
     orig_mem = list(report_store._memory_reports)
+    orig_conf = {k: list(v) for k, v in report_store._confirmations.items()}
 
     orig_s_client = sensor_store._client
     orig_s_path = sensor_store._local_path
@@ -59,7 +61,9 @@ def isolated_client(tmp_path: Path):
 
     report_store._client = None
     report_store._local_path = tmp_path / "test_reports.json"
+    report_store._confirmations_path = tmp_path / "test_confirmations.json"
     report_store._memory_reports = []
+    report_store._confirmations = {}
     report_store._load_or_seed_local()
 
     sensor_store._client = None
@@ -81,6 +85,7 @@ def isolated_client(tmp_path: Path):
     memory_store._outcomes = []
 
     report_rate_limiter.reset()
+    auth_rate_limiter.reset()
     persistence_health.reset()
     reset_weather_cache()
 
@@ -93,7 +98,9 @@ def isolated_client(tmp_path: Path):
 
     report_store._client = orig_client
     report_store._local_path = orig_path
+    report_store._confirmations_path = orig_conf_path
     report_store._memory_reports = orig_mem
+    report_store._confirmations = orig_conf
 
     sensor_store._client = orig_s_client
     sensor_store._local_path = orig_s_path
@@ -114,5 +121,6 @@ def isolated_client(tmp_path: Path):
     memory_store._outcomes = orig_m_out
 
     report_rate_limiter.reset()
+    auth_rate_limiter.reset()
     persistence_health.reset()
     reset_weather_cache()

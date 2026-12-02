@@ -9,12 +9,17 @@ from app.config import settings
 from app.services.audit import audit_store
 from app.services.emergency import compute_civic_playbook, compute_medical_isolation
 from app.services.hydrology import evaluate_graph_hydrology
+from app.services.incidents import incident_store
+from app.services.memory import memory_store
 from app.services.security import (
     OPERATOR_COOKIE_NAME,
+    cookie_security_params,
     create_operator_session_token,
     is_development_env,
     is_operator_auth_configured,
+    rate_limit_auth,
     require_operator,
+    resolve_client_ip,
     verify_operator_session_token,
     verify_operator_token,
 )
@@ -30,33 +35,55 @@ class OperatorLoginBody(BaseModel):
     passcode: str
 
 
-def _set_operator_cookie(response: Response, session_token: str) -> None:
+def _set_operator_cookie(request: Request, response: Response, session_token: str) -> None:
+    sec = cookie_security_params(request)
     response.set_cookie(
         key=OPERATOR_COOKIE_NAME,
         value=session_token,
         max_age=settings.operator_session_ttl_seconds,
         httponly=True,
-        samesite="none",
-        secure=True,
+        samesite=str(sec["samesite"]),
+        secure=bool(sec["secure"]),
         path="/",
     )
 
 
-@router.post("/auth/operator-login")
-@router.post("/auth/operator-verify")
-async def login_operator(body: OperatorLoginBody, response: Response):
+@router.post("/auth/operator-login", dependencies=[Depends(rate_limit_auth)])
+@router.post("/auth/operator-verify", dependencies=[Depends(rate_limit_auth)])
+async def login_operator(body: OperatorLoginBody, request: Request, response: Response):
     if not is_operator_auth_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Operator authentication is not configured safely on the server.",
         )
+    peer = resolve_client_ip(request)
     if not verify_operator_token(body.passcode.strip()):
+        try:
+            audit_store.record_entry(
+                action="operator_login_failed",
+                target_id=None,
+                operator_role="unauthenticated",
+                notes=f"Invalid operator passcode attempt from {peer}.",
+                strict_db=False,
+            )
+        except Exception:
+            pass
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid operator passcode.",
         )
     session_token, exp_s = create_operator_session_token()
-    _set_operator_cookie(response, session_token)
+    _set_operator_cookie(request, response, session_token)
+    try:
+        audit_store.record_entry(
+            action="operator_login_succeeded",
+            target_id="operator_session",
+            operator_role="civic_operator",
+            notes=f"Signed HttpOnly session issued for host {request.url.hostname or 'unknown'}.",
+            strict_db=False,
+        )
+    except Exception:
+        pass
     return {
         "authenticated": True,
         "role": "civic_operator",
@@ -82,19 +109,36 @@ async def get_operator_session(
 
 
 @router.post("/auth/operator-logout")
-async def logout_operator(response: Response):
-    response.delete_cookie(key=OPERATOR_COOKIE_NAME, path="/")
+async def logout_operator(request: Request, response: Response):
+    sec = cookie_security_params(request)
+    response.delete_cookie(
+        key=OPERATOR_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite=str(sec["samesite"]),
+        secure=bool(sec["secure"]),
+    )
+    try:
+        audit_store.record_entry(
+            action="operator_logout",
+            target_id="operator_session",
+            operator_role="civic_operator",
+            notes="Operator session cookie cleared.",
+            strict_db=False,
+        )
+    except Exception:
+        pass
     return {"authenticated": False}
 
 
 @router.get("/medical-isolation")
 async def get_medical_isolation(
     request: Request,
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
@@ -122,11 +166,11 @@ async def get_medical_isolation(
 @router.get("/civic-playbook", dependencies=[Depends(require_operator)])
 async def get_civic_playbook(
     request: Request,
-    rainfall_mm_hr: float | None = Query(default=None),
-    rainfall_duration_hours: float | None = Query(default=None),
-    tide_height_m: float | None = Query(default=None),
-    drainage_efficiency_pct: float | None = Query(default=None),
-    drain_intervention_boost_pct: float = Query(default=0.0),
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=True),
 ):
@@ -155,10 +199,20 @@ class AssessmentLogBody(BaseModel):
 @router.get("/audit-log", dependencies=[Depends(require_operator)])
 async def get_audit_log(limit: int = Query(default=60, ge=1, le=200)):
     supa_configured = bool(
-        settings.supabase_url and (settings.supabase_service_role_key or settings.supabase_anon_key)
+        settings.supabase_url.strip()
+        and settings.supabase_service_role_key.strip()
+        and report_store._client is not None
+        and audit_store._client is not None
+        and incident_store._client is not None
+        and sensor_store._client is not None
+        and memory_store._client is not None
     )
+    try:
+        entries = audit_store.list_entries(limit=limit)
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     return {
-        "entries": audit_store.list_entries(limit=limit),
+        "entries": entries,
         "securitySummary": {
             "appEnv": settings.app_env,
             "operatorAuthConfigured": is_operator_auth_configured(),
@@ -177,7 +231,6 @@ async def record_playbook_assessment(body: AssessmentLogBody):
             target_id=body.actionId.strip()[:120],
             operator_role="civic_operator",
             notes=f"Ward {body.ward} ({body.targetLocation}): {body.notes or 'Operator assessment recorded'}",
-            strict_db=False,
         )
     except DatabasePersistenceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
