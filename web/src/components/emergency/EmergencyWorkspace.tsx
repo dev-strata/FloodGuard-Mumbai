@@ -126,6 +126,7 @@ export default function EmergencyWorkspace() {
   const [transitionBusy, setTransitionBusy] = useState(false);
 
   // Route analysis state
+  const [facilityWardFilter, setFacilityWardFilter] = useState<string>('all');
   const [vehicleType, setVehicleType] = useState<VehicleType>('ambulance');
   const [origin, setOrigin] = useState<{ name: string; lat: number; lng: number }>({
     name: MUMBAI_NEIGHBOURHOODS[1].name,
@@ -360,6 +361,27 @@ export default function EmergencyWorkspace() {
     const linked = new Set(incidents.flatMap((i) => i.linkedReportIds || []));
     return reports.filter((r) => !linked.has(r.id));
   }, [reports, incidents]);
+
+  const activeIncidents = useMemo(
+    () => incidents.filter((i) => !['resolved', 'rejected'].includes(i.status)),
+    [incidents]
+  );
+
+  const activeIncidentWards = useMemo(
+    () => Array.from(new Set(activeIncidents.map((i) => i.ward).filter(Boolean))),
+    [activeIncidents]
+  );
+
+  const facilityWards = useMemo(() => {
+    if (!isolation) return [];
+    return Array.from(new Set(isolation.hospitals.map((h) => h.ward).filter(Boolean)));
+  }, [isolation]);
+
+  const filteredHospitals = useMemo(() => {
+    if (!isolation) return [];
+    if (facilityWardFilter === 'all') return isolation.hospitals;
+    return isolation.hospitals.filter((h) => h.ward === facilityWardFilter);
+  }, [isolation, facilityWardFilter]);
 
   const navItems: OperatorNavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -768,48 +790,274 @@ export default function EmergencyWorkspace() {
 
               {isolation ? (
                 <>
-                  <div className="rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-4 py-3 text-xs text-[#85580A] space-y-1">
-                    <div>
-                      <strong>Population Method ({isolation.populationSource}):</strong>{' '}
-                      {isolation.populationMethodology}
-                    </div>
-                    <div>{isolation.disclaimer}</div>
-                  </div>
+                  {(() => {
+                    const feedStatus = offlineMode
+                      ? 'offline'
+                      : telemetry?.provenance?.status || 'unavailable';
+                    const feedStatusLabel =
+                      feedStatus === 'offline'
+                        ? 'Offline baseline snapshot'
+                        : feedStatus === 'live'
+                        ? 'Live telemetry active'
+                        : feedStatus === 'cached'
+                        ? 'Cached weather snapshot'
+                        : feedStatus === 'stale' || feedStatus === 'invalid_timestamp'
+                        ? 'Stale / delayed weather feed'
+                        : feedStatus === 'simulated'
+                        ? 'Simulated scenario feed'
+                        : 'Telemetry status unavailable';
+                    const ageSuffix =
+                      telemetry?.provenance?.ageMinutes !== null &&
+                      telemetry?.provenance?.ageMinutes !== undefined
+                        ? ` (${telemetry.provenance.ageMinutes}m old)`
+                        : '';
+                    const rainfallSummary = telemetry
+                      ? `${telemetry.rainfallMmHr.toFixed(1)} mm/hr rain • ${telemetry.tideHeightM.toFixed(2)}m tide${telemetry.tidalLockActive ? ' (tidal lock active)' : ''}`
+                      : 'Weather metrics pending';
+                    const locationSummary = selectedIncident
+                      ? `Focused incident: Ward ${selectedIncident.ward} (${selectedIncident.locationName})`
+                      : facilityWardFilter !== 'all'
+                      ? `Filtered to Ward ${facilityWardFilter}`
+                      : activeIncidentWards.length > 0
+                      ? `Active incident wards: ${activeIncidentWards.slice(0, 4).join(', ')}${activeIncidentWards.length > 4 ? ` +${activeIncidentWards.length - 4} more` : ''}`
+                      : `Route staging context: ${origin.name} → ${dest.name}`;
+                    const highRiskScreening =
+                      isolation.summary.isolatedHospitals > 0 ||
+                      isolation.summary.restrictedHospitals > 0 ||
+                      activeIncidents.length > 0 ||
+                      Boolean(telemetry?.tidalLockActive);
+
+                    return (
+                      <div className="space-y-3">
+                        {/* Situation & Location-Aware Advisory Banner */}
+                        <div className="rounded-2xl border border-[#E2E8F0] border-l-4 border-l-[#0D9488] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-bold uppercase tracking-wider text-[#0C2334] flex items-center gap-1.5">
+                                <Hospital className="w-4 h-4 text-[#0D9488]" />
+                                <span>Situation &amp; Location-Aware Screening Advisory</span>
+                              </div>
+                              <p className="text-xs text-[#475569] mt-1 leading-relaxed">
+                                {highRiskScreening
+                                  ? `${activeIncidents.length} active incident(s), ${reports.length} citizen report(s), and ${isolation.summary.restrictedHospitals + isolation.summary.isolatedHospitals}/${isolation.summary.totalHospitals} hospital approach screening concern(s) under ${feedStatusLabel.toLowerCase()}${ageSuffix}.`
+                                  : `Normal arterial graph screening baseline under ${feedStatusLabel.toLowerCase()}${ageSuffix}; ${activeIncidents.length} active incident(s) and ${reports.length} citizen report(s) logged.`}{' '}
+                                Hospital approach screening is scoped strictly to the{' '}
+                                <strong className="text-[#0C2334]">Mumbai arterial road graph</strong>{' '}
+                                and does <strong className="text-[#0C2334]">not</strong> replace live
+                                local street or drainage checks.
+                              </p>
+                            </div>
+                            <StatusBadge
+                              tone={telemetryToBadgeTone(
+                                telemetry?.provenance?.status,
+                                offlineMode
+                              )}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                            <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] px-3 py-2">
+                              <div className="text-[11px] font-semibold text-[#64748B] uppercase">
+                                Current Situation
+                              </div>
+                              <div className="font-semibold text-[#0C2334] mt-0.5">
+                                {feedStatusLabel}
+                                {ageSuffix}
+                              </div>
+                              <div className="text-[11px] text-[#475569] font-mono tabular-nums mt-0.5">
+                                {rainfallSummary}
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] px-3 py-2">
+                              <div className="text-[11px] font-semibold text-[#64748B] uppercase">
+                                Active Location Context
+                              </div>
+                              <div className="font-semibold text-[#0C2334] mt-0.5">
+                                {locationSummary}
+                              </div>
+                              <div className="text-[11px] text-[#475569] mt-0.5">
+                                Scoped to Mumbai arterial road graph only
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-[#E11D48]/25 bg-[#FFF1F2]/70 px-3 py-2">
+                              <div className="text-[11px] font-semibold text-[#9F1239] uppercase">
+                                Passability &amp; ER Guardrails
+                              </div>
+                              <div className="text-[11px] text-[#881337] mt-0.5 space-y-0.5">
+                                <div>
+                                  <strong>Ambulance passability:</strong> Not guaranteed
+                                </div>
+                                <div>
+                                  <strong>Live bed / ER intake:</strong> Unconfirmed
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0C2334] leading-relaxed">
+                            <strong>Operational Guardrail:</strong> Flooded local streets,
+                            unmapped drainage, or obstructions may still prevent access, and live
+                            bed/ER intake is unconfirmed here. Verify current road conditions, check
+                            directly with the hospital/authority, and use official emergency
+                            services (<strong>108</strong>, <strong>112</strong>,{' '}
+                            <strong>1916</strong>) for urgent emergencies.
+                          </div>
+                        </div>
+
+                        {/* Population Provenance & NO CLEAR GRAPH ROUTE Note */}
+                        <div className="rounded-xl border border-[#D97706]/35 bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E] space-y-1.5">
+                          <div>
+                            <strong>Population Method ({isolation.populationSource}):</strong>{' '}
+                            {isolation.populationMethodology}
+                          </div>
+                          <div>{isolation.disclaimer}</div>
+                          <div className="pt-1 border-t border-[#D97706]/20 text-[#78350F]">
+                            <strong>What NO CLEAR GRAPH ROUTE means:</strong> The available mapped
+                            graph did not identify a clear candidate route under current network and
+                            screening rules—it does <strong>not</strong> prove that no physical road
+                            exists or that the hospital is inaccessible, as the mapped graph may be
+                            incomplete or disconnected.
+                          </div>
+                        </div>
+
+                        {/* Ward Location Context Filter */}
+                        {facilityWards.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-semibold text-[#475569] mr-1">
+                              Ward Context:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setFacilityWardFilter('all')}
+                              className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
+                                facilityWardFilter === 'all'
+                                  ? 'border-[#0C2334] bg-[#0C2334] text-white'
+                                  : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
+                              }`}
+                            >
+                              All Wards ({isolation.hospitals.length})
+                            </button>
+                            {facilityWards.map((w) => {
+                              const hasActiveIncident = activeIncidentWards.includes(w);
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => setFacilityWardFilter(w)}
+                                  className={`rounded-full border px-3 py-1 font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                                    facilityWardFilter === w
+                                      ? 'border-[#0C2334] bg-[#0C2334] text-white'
+                                      : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
+                                  }`}
+                                >
+                                  <span>Ward {w}</span>
+                                  {hasActiveIncident && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-[#E11D48]"
+                                      title="Active incident in this ward"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {isolation.hospitals.map((h) => (
-                      <div
-                        key={h.id}
-                        className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:shadow-md transition-all space-y-2.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-semibold text-[#627586]">
-                              Ward {h.ward} • {h.traumaLevel} ({h.beds} ref. beds)
+                    {filteredHospitals.map((h) => {
+                      const hasClearGraphRoute =
+                        h.reachable && h.nearestPassableEtaMins !== null;
+                      const wardHasIncident = activeIncidentWards.includes(h.ward);
+                      const matchesSelectedIncident = selectedIncident?.ward === h.ward;
+                      return (
+                        <div
+                          key={h.id}
+                          className={`rounded-2xl border bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:shadow-md transition-all space-y-3 ${
+                            matchesSelectedIncident
+                              ? 'border-[#0D9488] ring-1 ring-[#0D9488]/30'
+                              : 'border-[#E2E8F0]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-semibold text-[#64748B] flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  Ward {h.ward} • {h.traumaLevel} ({h.beds} ref. beds)
+                                </span>
+                                {wardHasIncident && (
+                                  <span className="rounded-full bg-[#FFF1F2] border border-[#E11D48]/30 px-2 py-0.5 text-[10px] font-semibold text-[#BE123C]">
+                                    Active incident in ward
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="text-base font-semibold text-[#0C2334]">{h.name}</h3>
                             </div>
-                            <h3 className="text-base font-semibold text-[#102A43]">{h.name}</h3>
+                            <StatusBadge
+                              tone={
+                                h.isolationSeverity === 'accessible'
+                                  ? 'accessible'
+                                  : h.isolationSeverity === 'restricted'
+                                  ? 'restricted'
+                                  : 'isolated'
+                              }
+                            />
                           </div>
-                          <StatusBadge
-                            tone={
-                              h.isolationSeverity === 'accessible'
-                                ? 'accessible'
-                                : h.isolationSeverity === 'restricted'
-                                ? 'restricted'
-                                : 'isolated'
-                            }
-                          />
-                        </div>
-                        <div className="text-xs text-[#627586] font-mono tabular-nums space-y-0.5">
-                          <div>
-                            Nearest clear graph ETA:{' '}
-                            {h.nearestPassableEtaMins !== null
-                              ? `${h.nearestPassableEtaMins} min`
-                              : 'Insufficient clear graph edges'}
+
+                          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs text-[#475569] font-mono tabular-nums space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[#64748B]">Clear graph route:</span>
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                  hasClearGraphRoute
+                                    ? 'border-[#0D9488]/30 bg-[#F0FDFA] text-[#0F766E]'
+                                    : 'border-[#E11D48]/30 bg-[#FFF1F2] text-[#BE123C]'
+                                }`}
+                              >
+                                {hasClearGraphRoute
+                                  ? 'Identified'
+                                  : 'Not identified (NO CLEAR GRAPH ROUTE)'}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[#64748B]">Nearest clear graph ETA:</span>
+                              <span className="font-semibold text-[#0C2334] text-right">
+                                {h.nearestPassableEtaMins !== null
+                                  ? `${h.nearestPassableEtaMins} min`
+                                  : 'Insufficient clear graph edges'}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[#64748B]">High-exposure approaches:</span>
+                              <span className="font-semibold text-[#0C2334]">
+                                {h.blockedApproachesCount}
+                              </span>
+                            </div>
                           </div>
-                          <div>High-exposure approaches: {h.blockedApproachesCount}</div>
+
+                          <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] px-3 py-2 text-[11px] text-[#475569] space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span>Ambulance passability:</span>
+                              <span className="font-semibold text-[#9F1239]">Not guaranteed</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span>Live bed / ER intake:</span>
+                              <span className="font-semibold text-[#92400E]">Unconfirmed</span>
+                            </div>
+                            {!hasClearGraphRoute && (
+                              <p className="pt-1 text-[#64748B] leading-snug">
+                                Graph screening found no clear candidate route; verify local streets
+                                and coordinate directly via 108 / 112 / 1916.
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               ) : (
