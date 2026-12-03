@@ -12,6 +12,7 @@ import {
   Navigation,
   RefreshCw,
   Search,
+  UserPlus,
 } from 'lucide-react';
 import {
   MUMBAI_HOSPITALS_META,
@@ -58,6 +59,7 @@ import MapCanvas, {
   type MapLayerVisibility,
 } from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
+import VolunteerRegistration from '@/components/VolunteerRegistration';
 import OperatorShell, { type OperatorNavItem } from '@/components/operator/OperatorShell';
 import {
   EmptyState,
@@ -71,7 +73,14 @@ import {
   telemetryToBadgeTone,
 } from '@/components/ui/Primitives';
 
-type DispatchTab = 'overview' | 'incidents' | 'facilities' | 'routes' | 'map' | 'activity';
+type DispatchTab =
+  | 'overview'
+  | 'incidents'
+  | 'facilities'
+  | 'routes'
+  | 'map'
+  | 'activity'
+  | 'volunteers';
 
 const VALID_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 'new'>>> = {
   new: ['reviewing', 'acknowledged', 'rejected'],
@@ -364,6 +373,7 @@ export default function EmergencyWorkspace() {
     { id: 'routes', label: 'Route Analysis', icon: <Navigation className="w-4 h-4" /> },
     { id: 'map', label: 'Situation Map', icon: <MapIcon className="w-4 h-4" /> },
     { id: 'activity', label: 'Activity Log', icon: <Activity className="w-4 h-4" /> },
+    { id: 'volunteers', label: 'Volunteer Registration', icon: <UserPlus className="w-4 h-4" /> },
   ];
 
   return (
@@ -400,21 +410,28 @@ export default function EmergencyWorkspace() {
               <SectionHeader
                 title="Emergency Situational Overview"
                 subtitle="Live operational screening counters sourced directly from reports, triage incidents, and hospital approach graph calculations."
+                action={
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white px-3 py-1 text-[11px] font-medium text-[#475569] shadow-sm">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                    <span>Heuristic score, NOT flood probability or measured depth</span>
+                  </span>
+                }
               />
 
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <MetricCard
                   label="Active Incidents"
                   value={`${incidents.filter((i) => !['resolved', 'rejected'].includes(i.status)).length}`}
                   subtext={`${incidents.filter((i) => i.evidenceClassification === 'verified').length} verified classification`}
-                  tone="coral"
-                  icon={<Ambulance className="w-4 h-4 text-[#C65B50]" />}
+                  leftAccent="crimson"
+                  icon={<Ambulance className="w-4 h-4" />}
                 />
                 <MetricCard
                   label="Incoming Citizen Reports"
                   value={`${reports.length}`}
                   subtext={`${reports.filter((r) => r.evidenceStatus === 'corroborated').length} corroborated • ${reports.filter((r) => r.evidenceStatus === 'reported').length} single reported`}
-                  tone="amber"
+                  leftAccent="amber"
+                  icon={<AlertTriangle className="w-4 h-4" />}
                 />
                 <MetricCard
                   label="Facilities Screening Concerns"
@@ -424,18 +441,21 @@ export default function EmergencyWorkspace() {
                       : '—'
                   }
                   subtext="Graph approach exposure (not live hospital status)"
-                  tone="teal"
+                  leftAccent="teal"
+                  icon={<Hospital className="w-4 h-4" />}
                 />
                 <MetricCard
                   label="Audit Entries Logged"
                   value={`${auditEntries.length}`}
                   subtext="Immutable operator trail"
+                  leftAccent="slate"
+                  icon={<ClipboardList className="w-4 h-4" />}
                 />
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-7 space-y-3">
-                  <div className="h-[420px]">
+                  <div className="h-[420px] rounded-2xl overflow-hidden border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(12,35,52,0.05)]">
                     <MapCanvas
                       theme="light"
                       role="emergency"
@@ -465,15 +485,15 @@ export default function EmergencyWorkspace() {
                 </div>
 
                 <div className="lg:col-span-5 space-y-4">
-                  <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3">
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-base font-semibold text-[#102A43]">
+                      <h3 className="text-base font-semibold text-[#0C2334]">
                         Reports Waiting Intake ({unpromotedReports.length})
                       </h3>
                       <button
                         type="button"
                         onClick={() => setActiveTab('incidents')}
-                        className="text-xs font-semibold text-[#176B70] hover:underline"
+                        className="text-xs font-semibold text-[#0D9488] hover:text-[#0F766E] hover:underline transition-colors"
                       >
                         Manage queue →
                       </button>
@@ -488,13 +508,13 @@ export default function EmergencyWorkspace() {
                         {unpromotedReports.slice(0, 4).map((r) => (
                           <div
                             key={r.id}
-                            className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 flex items-start justify-between gap-2"
+                            className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white hover:border-[#CBD5E1] transition-all p-3 flex items-start justify-between gap-2"
                           >
                             <div>
-                              <div className="text-sm font-semibold text-[#102A43]">
+                              <div className="text-sm font-semibold text-[#0C2334]">
                                 {r.locationName}
                               </div>
-                              <div className="text-xs text-[#627586] mt-0.5">
+                              <div className="text-xs text-[#64748B] mt-0.5">
                                 Ward {r.ward} •{' '}
                                 {r.depthUnknown || r.reportedDepthCm === null
                                   ? 'Depth unknown'
@@ -508,7 +528,7 @@ export default function EmergencyWorkspace() {
                             <button
                               type="button"
                               onClick={() => handlePromoteReport(r)}
-                              className="shrink-0 rounded-lg bg-[#102A43] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#172B3A]"
+                              className="shrink-0 rounded-lg bg-[#0C2334] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#13354E] transition-colors"
                             >
                               Create Incident
                             </button>
@@ -518,18 +538,27 @@ export default function EmergencyWorkspace() {
                     )}
                   </div>
 
-                  <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-2.5">
-                    <h3 className="text-base font-semibold text-[#102A43]">Recent Activity</h3>
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-semibold text-[#0C2334]">Recent Activity</h3>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('activity')}
+                        className="text-xs font-semibold text-[#0D9488] hover:text-[#0F766E] hover:underline transition-colors"
+                      >
+                        Full log →
+                      </button>
+                    </div>
                     {auditEntries.slice(0, 4).map((a) => (
                       <div
                         key={a.id}
-                        className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2 text-xs"
+                        className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white hover:border-[#CBD5E1] transition-all px-3 py-2 text-xs"
                       >
                         <div className="flex justify-between font-mono">
-                          <span className="font-bold text-[#102A43]">{a.action}</span>
-                          <span className="text-[#627586]">{formatRelativeIstTime(a.createdAt)}</span>
+                          <span className="font-bold text-[#0C2334]">{a.action}</span>
+                          <span className="text-[#64748B]">{formatRelativeIstTime(a.createdAt)}</span>
                         </div>
-                        <div className="text-[#627586] mt-0.5 truncate">{a.notes}</div>
+                        <div className="text-[#64748B] mt-0.5 truncate">{a.notes}</div>
                       </div>
                     ))}
                   </div>
@@ -546,15 +575,15 @@ export default function EmergencyWorkspace() {
                 subtitle="Every state change validates against the backend workflow state machine and appends to the immutable audit log."
               />
 
-              <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm flex flex-wrap gap-3 items-center">
+              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] flex flex-wrap gap-3 items-center">
                 <div className="relative flex-1 min-w-[200px]">
-                  <Search className="w-4 h-4 text-[#627586] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={incSearch}
                     onChange={(e) => setIncSearch(e.target.value)}
                     placeholder="Filter incidents by title, junction, or ward..."
-                    className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] pl-9 pr-3 py-2 text-sm outline-none focus:border-[#176B70]"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3 py-2 text-sm text-[#0C2334] outline-none focus:border-[#0D9488] focus:bg-white transition-colors"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -574,10 +603,10 @@ export default function EmergencyWorkspace() {
                       key={st}
                       type="button"
                       onClick={() => setIncFilter(st)}
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold capitalize ${
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold capitalize transition-colors ${
                         incFilter === st
-                          ? 'border-[#102A43] bg-[#102A43] text-white'
-                          : 'border-[#DCE4E9] bg-[#F8FAFB] text-[#627586]'
+                          ? 'border-[#0C2334] bg-[#0C2334] text-white'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white'
                       }`}
                     >
                       {st.replace('_', ' ')}
@@ -599,10 +628,10 @@ export default function EmergencyWorkspace() {
                         key={inc.id}
                         type="button"
                         onClick={() => setSelectedIncident(inc)}
-                        className={`w-full text-left rounded-2xl border bg-white p-4 shadow-sm transition-colors space-y-2 ${
+                        className={`w-full text-left rounded-2xl border bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] transition-all space-y-2 ${
                           selectedIncident?.id === inc.id
-                            ? 'border-[#176B70] ring-1 ring-[#176B70]'
-                            : 'border-[#DCE4E9] hover:border-[#94A3B8]'
+                            ? 'border-[#0D9488] ring-1 ring-[#0D9488] shadow-md'
+                            : 'border-[#E2E8F0] hover:border-[#CBD5E1] hover:shadow-md'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -629,8 +658,8 @@ export default function EmergencyWorkspace() {
 
                 <div className="lg:col-span-6">
                   {selectedIncident ? (
-                    <div className="rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-sm space-y-4">
-                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#DCE4E9] pb-3">
+                    <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E2E8F0] pb-3">
                         <div>
                           <div className="text-xs font-mono text-[#627586]">
                             {selectedIncident.id} • Ward {selectedIncident.ward}
@@ -751,7 +780,7 @@ export default function EmergencyWorkspace() {
                     {isolation.hospitals.map((h) => (
                       <div
                         key={h.id}
-                        className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-2.5"
+                        className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:shadow-md transition-all space-y-2.5"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -798,7 +827,7 @@ export default function EmergencyWorkspace() {
               />
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                <div className="lg:col-span-5 rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-4">
+                <div className="lg:col-span-5 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-[#627586] mb-1.5">
                       Response Vehicle Profile
@@ -951,10 +980,10 @@ export default function EmergencyWorkspace() {
                     key={k}
                     type="button"
                     onClick={() => setLayers((prev) => ({ ...prev, [k]: !prev[k] }))}
-                    className={`rounded-full border px-3 py-1 font-semibold ${
+                    className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
                       layers[k]
-                        ? 'border-[#102A43] bg-[#102A43] text-white'
-                        : 'border-[#DCE4E9] bg-white text-[#627586]'
+                        ? 'border-[#0C2334] bg-[#0C2334] text-white'
+                        : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
                     }`}
                   >
                     {lbl}
@@ -1014,9 +1043,9 @@ export default function EmergencyWorkspace() {
                   description="Operator actions and transitions will be recorded chronologically here."
                 />
               ) : (
-                <div className="rounded-2xl border border-[#DCE4E9] bg-white shadow-sm overflow-x-auto">
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(12,35,52,0.05)] overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAFB] border-b border-[#DCE4E9] text-[#627586] uppercase">
+                    <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] uppercase">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Timestamp</th>
                         <th className="px-4 py-3 font-semibold">Action</th>
@@ -1025,26 +1054,37 @@ export default function EmergencyWorkspace() {
                         <th className="px-4 py-3 font-semibold">Audit Notes</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#DCE4E9]">
+                    <tbody className="divide-y divide-[#E2E8F0]">
                       {auditEntries.map((entry) => (
-                        <tr key={entry.id} className="hover:bg-[#F8FAFB]">
-                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap text-[#627586]">
+                        <tr key={entry.id} className="hover:bg-[#F8FAFC] transition-colors">
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap text-[#64748B]">
                             {formatRelativeIstTime(entry.createdAt)}
                           </td>
-                          <td className="px-4 py-3 font-mono font-semibold text-[#102A43]">
+                          <td className="px-4 py-3 font-mono font-semibold text-[#0C2334]">
                             {entry.action}
                           </td>
-                          <td className="px-4 py-3 text-[#627586]">{entry.operatorRole}</td>
-                          <td className="px-4 py-3 font-mono text-[#176B70]">
+                          <td className="px-4 py-3 text-[#64748B]">{entry.operatorRole}</td>
+                          <td className="px-4 py-3 font-mono text-[#0D9488]">
                             {entry.targetId ? entry.targetId.slice(0, 12) : '—'}
                           </td>
-                          <td className="px-4 py-3 text-[#172B3A]">{entry.notes || '—'}</td>
+                          <td className="px-4 py-3 text-[#0C2334]">{entry.notes || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 7. VOLUNTEER REGISTRATION */}
+          {activeTab === 'volunteers' && (
+            <div className="space-y-5">
+              <SectionHeader
+                title="Volunteer Registration & Field Roster"
+                subtitle="Coordinate local emergency volunteers by Mumbai ward and support specialty (operator browser staging roster)."
+              />
+              <VolunteerRegistration theme="light" />
             </div>
           )}
         </>

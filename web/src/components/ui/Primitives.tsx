@@ -400,22 +400,63 @@ export function MetricCard({
   value,
   subtext,
   tone = 'default',
+  leftAccent,
   icon,
 }: {
   label: string;
   value: string;
   subtext?: string;
   tone?: 'default' | 'teal' | 'amber' | 'coral' | 'simulated' | 'muted';
+  leftAccent?: 'crimson' | 'amber' | 'teal' | 'slate';
   icon?: React.ReactNode;
 }) {
   const toneStyles: Record<string, string> = {
-    default: 'bg-white border-[#DCE4E9] text-[#172B3A]',
+    default: 'bg-white border-[#E2E8F0] text-[#0C2334]',
     teal: 'bg-[#E6F4F4] border-[#176B70]/25 text-[#102A43]',
     amber: 'bg-[#FDF5E6] border-[#D69A35]/35 text-[#172B3A]',
     coral: 'bg-[#FCEBE9] border-[#C65B50]/35 text-[#8A2E25]',
     simulated: 'bg-[#F3E8FF] border-[#6D28D9]/30 text-[#4C1D95]',
     muted: 'bg-[#F8FAFB] border-[#DCE4E9] text-[#52606D]',
   };
+  const leftAccentStyles: Record<NonNullable<typeof leftAccent>, { card: string; iconWrap: string }> = {
+    crimson: {
+      card: 'bg-white border-[#E2E8F0] border-l-4 border-l-[#E11D48] text-[#0C2334] shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:border-l-[#E11D48] hover:shadow-md transition-all duration-150',
+      iconWrap: 'bg-[#FFF1F2] text-[#E11D48]',
+    },
+    amber: {
+      card: 'bg-white border-[#E2E8F0] border-l-4 border-l-[#D97706] text-[#0C2334] shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:border-l-[#D97706] hover:shadow-md transition-all duration-150',
+      iconWrap: 'bg-[#FFFBEB] text-[#D97706]',
+    },
+    teal: {
+      card: 'bg-white border-[#E2E8F0] border-l-4 border-l-[#0D9488] text-[#0C2334] shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:border-l-[#0D9488] hover:shadow-md transition-all duration-150',
+      iconWrap: 'bg-[#F0FDFA] text-[#0D9488]',
+    },
+    slate: {
+      card: 'bg-white border-[#E2E8F0] border-l-4 border-l-[#475569] text-[#0C2334] shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:border-l-[#475569] hover:shadow-md transition-all duration-150',
+      iconWrap: 'bg-[#F1F5F9] text-[#475569]',
+    },
+  };
+
+  if (leftAccent) {
+    const accent = leftAccentStyles[leftAccent];
+    return (
+      <div className={`rounded-xl border p-4 ${accent.card}`}>
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#475569]">
+          <span>{label}</span>
+          {icon && (
+            <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${accent.iconWrap}`}>
+              {icon}
+            </span>
+          )}
+        </div>
+        <div className="mt-2 font-mono text-2xl font-bold tabular-nums tracking-tight text-[#0C2334]">
+          {value}
+        </div>
+        {subtext && <p className="mt-1 text-xs text-[#64748B] leading-snug">{subtext}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className={`rounded-xl border p-4 ${toneStyles[tone]}`}>
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#627586]">
@@ -442,8 +483,8 @@ export function SectionHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 className="text-lg font-semibold text-[#102A43] tracking-tight">{title}</h2>
-        {subtitle && <p className="text-sm text-[#627586] mt-0.5">{subtitle}</p>}
+        <h2 className="text-lg font-semibold text-[#0C2334] tracking-tight">{title}</h2>
+        {subtitle && <p className="text-sm text-[#64748B] mt-0.5">{subtitle}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </div>
