@@ -475,6 +475,7 @@ function buildWorkspaceStubs(pollingMod, api) {
     '@/components/weather/WeatherSummaryCard': () => null,
     '@/components/MapCanvas': Object.assign(() => null, { DEFAULT_LAYER_VISIBILITY: {} }),
     '@/components/ExplainPopup': () => null,
+    '@/components/VolunteerRegistration': () => null,
     '@/components/ReportFloodModal': () => null,
     '@/components/StormSimulator': () => null,
     '@/components/CivicPlaybookPanel': () => null,

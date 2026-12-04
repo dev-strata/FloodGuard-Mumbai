@@ -1,0 +1,26 @@
+[
+  {
+    "id": "356affa1-c7c0-4b8b-9038-2d17cf8ce76d",
+    "action": "operator_login_succeeded",
+    "targetId": "operator_session",
+    "operatorRole": "civic_operator",
+    "notes": "Signed HttpOnly session issued for host localhost.",
+    "createdAt": "2026-12-03T21:05:48.615377+05:30"
+  },
+  {
+    "id": "1ae06c31-8325-4783-a648-0bbe69a71bbd",
+    "action": "operator_logout",
+    "targetId": "operator_session",
+    "operatorRole": "civic_operator",
+    "notes": "Operator session cookie cleared.",
+    "createdAt": "2026-12-03T21:05:43.091403+05:30"
+  },
+  {
+    "id": "6ed40216-7aa2-4b27-bdea-2963eb286b13",
+    "action": "operator_login_succeeded",
+    "targetId": "operator_session",
+    "operatorRole": "civic_operator",
+    "notes": "Signed HttpOnly session issued for host localhost.",
+    "createdAt": "2026-12-03T20:11:15.675640+05:30"
+  }
+]

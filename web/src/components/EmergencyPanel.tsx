@@ -3,6 +3,7 @@
 import React from 'react';
 import { Ambulance, Hospital, AlertOctagon, MapPin } from 'lucide-react';
 import type { MedicalIsolationResponse } from '@shared/types';
+import VolunteerRegistration from './VolunteerRegistration';
 
 interface EmergencyPanelProps {
   theme: 'dark' | 'light';
@@ -20,13 +21,14 @@ export default function EmergencyPanel({
   if (!isolation) {
     return (
       <div
-        className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl ${
+        className={`pointer-events-auto rounded-2xl border backdrop-blur-xl p-4 shadow-2xl space-y-3 ${
           isDark
             ? 'bg-slate-950/78 border-slate-800/80 text-slate-300'
             : 'bg-white/85 border-slate-200 text-slate-700'
         }`}
       >
-        Loading medical reachability graph...
+        <div>Loading medical reachability graph...</div>
+        <VolunteerRegistration theme={theme} />
       </div>
     );
   }
@@ -83,6 +85,7 @@ export default function EmergencyPanel({
           </span>
         </div>
       )}
+
       <div
         className={`p-2 rounded-xl border text-[10px] space-y-0.5 leading-snug ${
           isDark ? 'bg-slate-900/60 border-slate-800/80' : 'bg-slate-50 border-slate-200'
@@ -92,7 +95,9 @@ export default function EmergencyPanel({
           Population Source: {isolation.populationSource}
         </div>
         <div className="opacity-70">{isolation.populationMethodology}</div>
-        {isolation.disclaimer && <div className="text-amber-200/85 pt-0.5">{isolation.disclaimer}</div>}
+        {isolation.disclaimer && (
+          <div className="text-amber-200/85 pt-0.5">{isolation.disclaimer}</div>
+        )}
       </div>
 
       {/* Isolation Zones */}
@@ -148,7 +153,9 @@ export default function EmergencyPanel({
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-sky-300">
                   <span>{p.label || 'Candidate Staging Location (Simulated)'}</span>
-                  <span className="font-mono text-[10px]">{p.callsign} • Ward {p.targetWard}</span>
+                  <span className="font-mono text-[10px]">
+                    {p.callsign} • Ward {p.targetWard}
+                  </span>
                 </div>
                 <div className="text-[11px] opacity-80 mt-0.5 leading-snug">{p.reason}</div>
                 {p.screeningCriteria && (
@@ -196,6 +203,9 @@ export default function EmergencyPanel({
           ))}
         </div>
       </div>
+
+      {/* Volunteer Registration Section */}
+      <VolunteerRegistration theme={theme} />
     </div>
   );
 }
