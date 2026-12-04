@@ -577,3 +577,55 @@ def test_civic_emergency_role_isolation(isolated_client, monkeypatch):
     # 5. Explicitly shared endpoints allow both Civic and Emergency (200)
     assert isolated_client.get("/api/incidents", headers=civic_headers).status_code == 200
     assert isolated_client.get("/api/incidents", headers=emerg_headers).status_code == 200
+
+
+def test_promote_triage_accepts_partial_freshness_and_sensor_ingest_returns_in_prod(
+    isolated_client, monkeypatch
+):
+    from unittest.mock import MagicMock
+    from app.services.sensors import sensor_store
+
+    civic_headers = {"X-Operator-Token": settings.operator_passcode}
+
+    # 1. Promote Triage with aggregate dataFreshness="partial" must succeed (not HTTP 422)
+    res = isolated_client.post(
+        "/api/incidents",
+        headers=civic_headers,
+        json={
+            "title": "Haji Ali / Worli Sea Face Lowland",
+            "locationName": "Haji Ali / Worli Sea Face Lowland",
+            "ward": "G/S",
+            "lat": 18.9827,
+            "lng": 72.8124,
+            "severity": "high",
+            "triggerReason": "Coastal low-lying corridor screening",
+            "dataFreshness": "partial",
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["incident"]["dataFreshness"] == "partial"
+
+    # 2. Sensor ingestion with configured Supabase client in production must return without RuntimeError
+    mock_client = MagicMock()
+    mock_client.table.return_value.insert.return_value.execute.return_value.data = []
+    orig_client = sensor_store._client
+    orig_env = settings.app_env
+    try:
+        sensor_store._client = mock_client
+        settings.app_env = "production"
+        reading = sensor_store.ingest_reading(
+            {
+                "deviceId": "SIM-HINDMATA-01",
+                "locationName": "Hindmata Flyover",
+                "lat": 19.0076,
+                "lng": 72.8424,
+                "depthCm": 48.0,
+                "thresholdCm": 25.0,
+            },
+            actor="civic_operator",
+        )
+        assert reading["deviceId"] == "SIM-HINDMATA-01"
+        assert reading["isSimulated"] is True
+    finally:
+        sensor_store._client = orig_client
+        settings.app_env = orig_env

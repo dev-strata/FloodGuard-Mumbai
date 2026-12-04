@@ -25,7 +25,7 @@ class RecordSnapshotBody(BaseModel):
     riskCategory: Literal["low", "moderate", "high", "severe"]
     modelVersion: str = Field(default=MODEL_VERSION, max_length=40)
     horizon: str = Field(default="0-6h", max_length=20)
-    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline", "invalid_timestamp"] = "live"
+    dataFreshness: Literal["live", "cached", "stale", "partial", "simulated", "offline", "invalid_timestamp"] = "live"
     isSimulated: bool = False
 
 

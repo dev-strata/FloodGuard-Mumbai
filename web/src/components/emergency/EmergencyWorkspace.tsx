@@ -176,7 +176,7 @@ export default function EmergencyWorkspace() {
       setAuthenticated(true);
 
       const q = { offlineMode, includeSimulated: false };
-      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes, auditRes] =
+      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes] =
         await Promise.all([
           fetchRiskGrid(q),
           fetchHotspots(q),
@@ -187,7 +187,6 @@ export default function EmergencyWorkspace() {
             sensors: [] as SimulatedSensorReading[],
             simulatedCorrelations: [],
           })),
-          fetchAuditLog(60),
         ]);
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
@@ -196,7 +195,6 @@ export default function EmergencyWorkspace() {
       setIncidents(incRes);
       setReports(adminRepRes.reports);
       setSensors(sensRes.sensors);
-      setAuditEntries(auditRes.entries);
       if (selectedIncident) {
         const refreshed = incRes.find((i) => i.id === selectedIncident.id);
         if (refreshed) setSelectedIncident(refreshed);

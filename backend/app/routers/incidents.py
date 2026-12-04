@@ -25,7 +25,7 @@ class CreateIncidentBody(BaseModel):
     severity: Literal["low", "moderate", "high", "severe"] = "high"
     triggerReason: str = Field(default="Operator/Corroborated alert", max_length=300)
     evidenceClassification: Literal["predicted_risk", "reported", "corroborated", "verified"] = "predicted_risk"
-    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline", "unavailable", "invalid_timestamp"] = "live"
+    dataFreshness: Literal["live", "cached", "stale", "partial", "simulated", "offline", "unavailable", "invalid_timestamp"] = "live"
     linkedReportIds: list[str] = Field(default_factory=list)
     linkedSensorIds: list[str] = Field(default_factory=list)
     assignedTask: str = Field(default="", max_length=200)

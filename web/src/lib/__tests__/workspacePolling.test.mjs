@@ -182,6 +182,7 @@ function loadTsxModule(relPath, customStubs) {
     if (id === 'next/link') return ({ children }) => React.createElement('a', null, children);
     if (id === 'lucide-react') return new Proxy({}, { get: () => () => null });
     if (id === '@/components/auth/CitizenAuthCard') return { CitizenAuthCard: () => null };
+    if (id === '@/components/VolunteerRegistration') return { default: () => null };
     if (id === '@/components/ui/MotionPrimitives') {
       return {
         FadeInSection: ({ children }) => React.createElement('div', null, children),

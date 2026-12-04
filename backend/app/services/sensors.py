@@ -167,6 +167,7 @@ class SimulatedSensorStore:
                         "notes": f"{record['deviceId']} ({depth_cm} cm simulated)",
                     }
                 ).execute()
+                return record
             except Exception as exc:
                 persistence_health.record_db_failure("sensors.ingest_reading", exc, is_write=True)
                 raise DatabasePersistenceError("Failed to persist simulated sensor reading to PostgreSQL.") from exc
