@@ -98,6 +98,7 @@ export default function EmergencyWorkspace() {
   const [offlineMode, setOfflineMode] = useState(false);
 
   const [authenticated, setAuthenticated] = useState(false);
+  const [apiReachable, setApiReachable] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(true);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -157,22 +158,26 @@ export default function EmergencyWorkspace() {
     setBackendError(null);
     try {
       const [sess, healthRes] = await Promise.all([
-        fetchOperatorSession().catch(
-          (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
+        fetchOperatorSession('emergency').catch(
+          (): { authenticated: boolean; role?: string; configured?: boolean; expiresAt?: string } => ({
             authenticated: false,
             configured: true,
           })
         ),
         fetchSystemHealth().catch(() => null),
       ]);
-      if (healthRes) setSystemHealth(healthRes);
+      if (healthRes) {
+        setSystemHealth(healthRes);
+        setApiReachable(true);
+      }
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
-      if (!sess.authenticated) {
+      if (!sess.authenticated || sess.role !== 'emergency_operator') {
         setAuthenticated(false);
         return;
       }
       setAuthenticated(true);
+      setApiReachable(true);
 
       const q = { offlineMode, includeSimulated: false };
       const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes] =
@@ -200,10 +205,16 @@ export default function EmergencyWorkspace() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        setApiReachable(true);
         setAuthenticated(false);
       } else if (err instanceof ApiError && err.status === 403) {
+        setApiReachable(true);
         setBackendError('Access denied for restricted emergency resource (HTTP 403).');
+      } else if (err instanceof ApiError) {
+        setApiReachable(true);
+        setBackendError(err.message);
       } else {
+        setApiReachable(false);
         setBackendError(
           err instanceof Error ? err.message : 'Unable to reach emergency operations backend'
         );
@@ -421,7 +432,7 @@ export default function EmergencyWorkspace() {
       sessionExpiresAt={sessionExpiresAt}
       telemetry={telemetry}
       health={systemHealth}
-      apiReachable={!backendError}
+      apiReachable={apiReachable}
       offlineMode={offlineMode}
       onToggleOffline={() => setOfflineMode((o) => !o)}
       onRefresh={refreshWorld}

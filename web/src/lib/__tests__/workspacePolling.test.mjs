@@ -345,9 +345,14 @@ function makeFreshApiStubs(opts = {}) {
 
   const api = {
     ApiError,
-    fetchOperatorSession: async () => {
+    fetchOperatorSession: async (workspace) => {
       counts.session += 1;
-      return { authenticated: true, configured: true, expiresAt: '2099-01-01T00:00:00Z' };
+      return {
+        authenticated: true,
+        role: workspace === 'emergency' ? 'emergency_operator' : 'civic_operator',
+        configured: true,
+        expiresAt: '2099-01-01T00:00:00Z',
+      };
     },
     fetchSystemHealth: async () => ({
       status: 'ok',
@@ -854,4 +859,13 @@ test('OperatorShell renders clean Session active status without visible expiry t
   const shellSrc = fs.readFileSync(path.resolve(webSrc, 'components/operator/OperatorShell.tsx'), 'utf8');
   assert.equal(shellSrc.includes('Session active'), true);
   assert.equal(shellSrc.includes('Exp {new Date(sessionExpiresAt)'), false);
+});
+
+test('EmergencyWorkspace requires emergency_operator role and separates apiReachable from 403', async () => {
+  const webSrc = path.resolve(process.cwd(), 'src');
+  const emergSrc = fs.readFileSync(path.resolve(webSrc, 'components/emergency/EmergencyWorkspace.tsx'), 'utf8');
+  assert.equal(emergSrc.includes("fetchOperatorSession('emergency')"), true);
+  assert.equal(emergSrc.includes("sess.role !== 'emergency_operator'"), true);
+  assert.equal(emergSrc.includes('setApiReachable(true)'), true);
+  assert.equal(emergSrc.includes('setApiReachable(false)'), true);
 });
