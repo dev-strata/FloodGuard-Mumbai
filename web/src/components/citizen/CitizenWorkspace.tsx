@@ -415,18 +415,20 @@ export default function CitizenWorkspace() {
       return;
     }
     let active = true;
+    let authEventSeen = false;
     supabase.auth
       .getSession()
       .then(({ data }) => {
-        if (!active) return;
+        if (!active || authEventSeen) return;
         setCitizenUser(data.session?.user ? { email: data.session.user.email } : null);
         setSessionChecking(false);
       })
       .catch(() => {
-        if (active) setSessionChecking(false);
+        if (active && !authEventSeen) setSessionChecking(false);
       });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
+      authEventSeen = true;
       setCitizenUser(session?.user ? { email: session.user.email } : null);
       setSessionChecking(false);
     });

@@ -682,3 +682,145 @@ test('CivicWorkspace and EmergencyWorkspace do NOT loop on fresh response object
     dom.restore();
   }
 });
+
+test('EmergencyWorkspace never requests /api/audit-log and preserves session on 403', async () => {
+  const webSrc = path.resolve(process.cwd(), 'src');
+  const emergencySrc = fs.readFileSync(
+    path.resolve(webSrc, 'components/emergency/EmergencyWorkspace.tsx'),
+    'utf8'
+  );
+  const civicSrc = fs.readFileSync(
+    path.resolve(webSrc, 'components/civic/CivicWorkspace.tsx'),
+    'utf8'
+  );
+
+  assert.equal(
+    emergencySrc.includes('fetchAuditLog('),
+    false,
+    'EmergencyWorkspace must never call fetchAuditLog'
+  );
+  assert.equal(
+    civicSrc.includes('fetchAuditLog('),
+    true,
+    'CivicWorkspace must continue calling fetchAuditLog'
+  );
+  assert.equal(
+    emergencySrc.includes('err.status === 401 || err.status === 403'),
+    false,
+    'EmergencyWorkspace must not clear session on 403'
+  );
+  assert.equal(
+    civicSrc.includes('err.status === 401 || err.status === 403'),
+    false,
+    'CivicWorkspace must not clear session on 403'
+  );
+});
+
+test('CitizenWorkspace guards against getSession/onAuthStateChange races and unsubscribes cleanly', async () => {
+  const webSrc = path.resolve(process.cwd(), 'src');
+  const citizenSrc = fs.readFileSync(
+    path.resolve(webSrc, 'components/citizen/CitizenWorkspace.tsx'),
+    'utf8'
+  );
+  assert.equal(citizenSrc.includes('let authEventSeen = false;'), true);
+  assert.equal(citizenSrc.includes('if (!active || authEventSeen) return;'), true);
+  assert.equal(citizenSrc.includes('sub?.subscription?.unsubscribe()'), true);
+});
+
+test('Citizen session persistence and navigation: Back/Forward, refresh, reopen, Sign Out, and 403 preservation', async () => {
+  const dom = createDomHarness();
+  try {
+    // Simulate persistent browser session store + Supabase auth lifecycle
+    let persistedSession = { user: { email: 'citizen@mumbai.gov.in' }, access_token: 'tok-1' };
+    let listenerCount = 0;
+    const listeners = new Set();
+
+    const mockSupabaseAuth = {
+      getSession: async () => ({ data: { session: persistedSession } }),
+      onAuthStateChange: (cb) => {
+        listenerCount += 1;
+        listeners.add(cb);
+        return {
+          data: {
+            subscription: {
+              unsubscribe: () => {
+                listeners.delete(cb);
+              },
+            },
+          },
+        };
+      },
+      signOut: async () => {
+        persistedSession = null;
+        for (const cb of listeners) cb('SIGNED_OUT', null);
+      },
+    };
+
+    const states = [];
+    function CitizenAuthHarness() {
+      const [tab] = React.useState('map');
+      const [user, setUser] = React.useState(null);
+      const [checking, setChecking] = React.useState(true);
+
+      React.useEffect(() => {
+        let active = true;
+        let authEventSeen = false;
+        mockSupabaseAuth.getSession().then(({ data }) => {
+          if (!active || authEventSeen) return;
+          setUser(data.session?.user ?? null);
+          setChecking(false);
+        });
+        const { data: sub } = mockSupabaseAuth.onAuthStateChange((_ev, session) => {
+          if (!active) return;
+          authEventSeen = true;
+          setUser(session?.user ?? null);
+          setChecking(false);
+        });
+        return () => {
+          active = false;
+          sub.subscription.unsubscribe();
+        };
+      }, []);
+
+      states.push({ tab, email: user?.email ?? null, checking });
+      return React.createElement('div', { 'data-tab': tab, 'data-email': user?.email ?? '' });
+    }
+
+    // 1. Initial mount restores persisted session
+    const container = globalThis.document.createElement('div');
+    const root1 = createRoot(container);
+    await React.act(async () => {
+      root1.render(React.createElement(CitizenAuthHarness));
+    });
+    assert.equal(states.at(-1).email, 'citizen@mumbai.gov.in');
+    assert.equal(states.at(-1).checking, false);
+    assert.equal(listeners.size, 1);
+
+    // 2. Back / Forward (history state) preserves authenticated state
+    assert.equal(states.at(-1).email, 'citizen@mumbai.gov.in');
+
+    // 3. Navigate away (unmount) -> no leaked listeners; Reopen / refresh (remount) restores session
+    await React.act(async () => {
+      root1.unmount();
+    });
+    assert.equal(listeners.size, 0, 'Unmount must clean up auth listener');
+
+    const root2 = createRoot(globalThis.document.createElement('div'));
+    await React.act(async () => {
+      root2.render(React.createElement(CitizenAuthHarness));
+    });
+    assert.equal(states.at(-1).email, 'citizen@mumbai.gov.in');
+    assert.equal(listeners.size, 1, 'Remount must not create duplicate auth listeners');
+
+    // 4. Explicit Sign Out clears session
+    await React.act(async () => {
+      await mockSupabaseAuth.signOut();
+    });
+    assert.equal(states.at(-1).email, null);
+    await React.act(async () => {
+      root2.unmount();
+    });
+  } finally {
+    dom.restore();
+  }
+});

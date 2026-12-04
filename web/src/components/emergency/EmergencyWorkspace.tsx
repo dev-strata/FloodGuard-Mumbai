@@ -181,7 +181,7 @@ export default function EmergencyWorkspace() {
       setAuthenticated(true);
 
       const q = { offlineMode, includeSimulated: false };
-      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes, auditRes] =
+      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes] =
         await Promise.all([
           fetchRiskGrid(q),
           fetchHotspots(q),
@@ -192,7 +192,6 @@ export default function EmergencyWorkspace() {
             sensors: [] as SimulatedSensorReading[],
             simulatedCorrelations: [],
           })),
-          fetchAuditLog(60),
         ]);
       if (refreshSeqRef.current !== seq) return;
       setRiskGrid(gridRes);
@@ -202,11 +201,12 @@ export default function EmergencyWorkspace() {
       setIncidents(incRes);
       setReports(adminRepRes.reports);
       setSensors(sensRes.sensors);
-      setAuditEntries(auditRes.entries);
     } catch (err) {
       if (refreshSeqRef.current !== seq) return;
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof ApiError && err.status === 401) {
         setAuthenticated(false);
+      } else if (err instanceof ApiError && err.status === 403) {
+        setBackendError('Access denied for restricted emergency resource (HTTP 403).');
       } else {
         setBackendError(
           err instanceof Error ? err.message : 'Unable to reach emergency operations backend'

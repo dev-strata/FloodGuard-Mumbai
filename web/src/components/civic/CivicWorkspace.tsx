@@ -303,8 +303,10 @@ export default function CivicWorkspace() {
       }
     } catch (err) {
       if (refreshSeqRef.current !== seq) return;
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof ApiError && err.status === 401) {
         setAuthenticated(false);
+      } else if (err instanceof ApiError && err.status === 403) {
+        setBackendError('Access denied for restricted Civic Operations resource (HTTP 403).');
       } else {
         setBackendError(
           err instanceof Error ? err.message : 'Unable to reach Civic Operations API'
