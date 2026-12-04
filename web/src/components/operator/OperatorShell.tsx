@@ -284,16 +284,10 @@ export default function OperatorShell({
                 <ShieldCheck className="w-4 h-4 text-[#0D9488]" />
                 <span>Authenticated Session</span>
               </div>
-              <div className="text-[#64748B]">Role: civic_operator</div>
-              {sessionExpiresAt && (
-                <div className="text-[11px] font-mono tabular-nums text-[#64748B]">
-                  Expires:{' '}
-                  {new Date(sessionExpiresAt).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </div>
-              )}
+              <div className="text-[#64748B]">
+                {workspaceNotificationScope === 'emergency' ? 'Emergency Operations' : 'Civic Operations'}
+              </div>
+              <div className="text-[11px] font-semibold text-[#059669]">Session active</div>
               <div className="pt-1 border-t border-[#E2E8F0] text-[11px] text-[#64748B]">
                 Note: Strict third-party cookie blockers (e.g. Brave Shields or Safari ITP) may block cross-domain sign-in cookies between separate frontend and API domains unless cookies are allowed for this site.
               </div>

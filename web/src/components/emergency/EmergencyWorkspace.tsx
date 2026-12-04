@@ -39,7 +39,6 @@ import {
   calculateSafeRoute,
   createIncident,
   fetchAdminReports,
-  fetchAuditLog,
   fetchExplain,
   fetchHotspots,
   fetchIncidents,
@@ -200,8 +199,10 @@ export default function EmergencyWorkspace() {
         if (refreshed) setSelectedIncident(refreshed);
       }
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof ApiError && err.status === 401) {
         setAuthenticated(false);
+      } else if (err instanceof ApiError && err.status === 403) {
+        setBackendError('Access denied for restricted emergency resource (HTTP 403).');
       } else {
         setBackendError(
           err instanceof Error ? err.message : 'Unable to reach emergency operations backend'

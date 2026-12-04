@@ -848,3 +848,10 @@ test('ReportFloodModal preserves depth_unknown nullable semantics and CitizenHel
   assert.equal(helpSrc.includes('CollapsibleMethodology'), true);
   assert.equal(helpSrc.includes('heuristic arterial risk index'), true);
 });
+
+test('OperatorShell renders clean Session active status without visible expiry timestamp', async () => {
+  const webSrc = path.resolve(process.cwd(), 'src');
+  const shellSrc = fs.readFileSync(path.resolve(webSrc, 'components/operator/OperatorShell.tsx'), 'utf8');
+  assert.equal(shellSrc.includes('Session active'), true);
+  assert.equal(shellSrc.includes('Exp {new Date(sessionExpiresAt)'), false);
+});
