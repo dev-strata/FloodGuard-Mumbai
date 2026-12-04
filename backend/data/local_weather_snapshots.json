@@ -1,0 +1,71 @@
+{
+  "open_meteo_weather": {
+    "status": "live",
+    "source": "open-meteo-live",
+    "sourceType": "numerical_weather_model",
+    "measurementType": "gridded_nwp_estimate_not_station_gauge",
+    "licence": "CC BY 4.0 (Open-Meteo Gridded NWP Forecast)",
+    "currentPrecipitationMmHr": 0.0,
+    "past1hMm": 0.0,
+    "past6hMm": 0.0,
+    "past24hMm": 0.0,
+    "next1hForecastMm": 0.0,
+    "next6hForecastMm": 0.0,
+    "windSpeedKmh": 3.6,
+    "humidityPct": 73,
+    "fetchedAt": "2026-12-04T20:04:34.242214+05:30",
+    "dataTimestamp": "2026-12-04T20:00:00+05:30",
+    "validUntil": "2026-12-04T20:19:34.242214+05:30",
+    "ageMinutes": 5,
+    "timestampValid": true,
+    "units": {
+      "currentPrecipitationMmHr": "mm/hr (model instantaneous/1h rate)",
+      "accumulations": "mm",
+      "windSpeedKmh": "km/h",
+      "humidityPct": "%"
+    },
+    "locationScope": "Greater Mumbai city reference coordinates (modelled grid, not ward-level station gauge)",
+    "coordinates": {
+      "lat": 19.076,
+      "lng": 72.8777
+    },
+    "missingInputs": [
+      "official_imd_rain_gauge"
+    ],
+    "error": null
+  },
+  "open_meteo_marine": {
+    "status": "live",
+    "source": "open-meteo-marine-live",
+    "sourceType": "numerical_marine_model",
+    "measurementType": "gridded_coastal_msl_model_not_tide_gauge",
+    "licence": "CC BY 4.0 (Open-Meteo Marine Gridded Model)",
+    "seaLevelMslM": 1.37,
+    "provisionalChartDatumTideM": 3.92,
+    "datumOffsetM": 2.55,
+    "datumProvisional": true,
+    "tideTrend": "low",
+    "nextHighTideTime": "20:00 IST",
+    "nextHighTideM": 4.01,
+    "waveHeightM": 0.22,
+    "fetchedAt": "2026-12-04T20:04:34.337839+05:30",
+    "dataTimestamp": "2026-12-04T20:00:00+05:30",
+    "validUntil": "2026-12-04T20:19:34.337839+05:30",
+    "ageMinutes": 5,
+    "timestampValid": true,
+    "units": {
+      "seaLevelMslM": "m MSL (raw Open-Meteo)",
+      "provisionalChartDatumTideM": "m (provisional Mumbai Chart Datum context = MSL + 2.55m)"
+    },
+    "locationScope": "Greater Mumbai city reference coordinates (modelled grid, not ward-level station gauge)",
+    "coordinates": {
+      "lat": 18.96,
+      "lng": 72.79
+    },
+    "tideContextNote": "Provisional sea-level proxy (raw Open-Meteo MSL +1.37m + 2.55m context offset); NOT a calibrated Apollo Bunder / Colaba harmonic tide-gauge measurement.",
+    "missingInputs": [
+      "official_colaba_apollo_bunder_tide_gauge"
+    ],
+    "error": null
+  }
+}
