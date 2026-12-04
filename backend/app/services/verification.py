@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -164,10 +165,12 @@ def resolve_corridor_evidence(
     reports: list[dict[str, Any]],
     sensors: list[dict[str, Any]],
     radius_m: float = 550.0,
+    incidents: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
-    Separate forecast risk from active observational citizen reports AND keep
-    simulated virtual sensors strictly isolated as `SIMULATED_SCENARIO_CORRELATION`.
+    Separate forecast risk from active observational citizen reports AND active operator
+    incidents, while keeping simulated virtual sensors strictly isolated as
+    `SIMULATED_SCENARIO_CORRELATION`.
     """
     best_status = "predicted_risk"
     best_rank = 0
@@ -175,6 +178,9 @@ def resolve_corridor_evidence(
     active_report_count = 0
     sim_active = False
     sim_depth_cm: float | None = None
+    hazard_types: list[str] = []
+    report_warnings: list[str] = []
+    incident_warnings: list[str] = []
 
     for r in reports:
         ev_status = str(r.get("evidenceStatus", "reported"))
@@ -187,10 +193,29 @@ def resolve_corridor_evidence(
             if rank > best_rank:
                 best_rank = rank
                 best_status = ev_status
+            ht = str(r.get("hazardType") or "waterlogging")
+            if ht not in hazard_types:
+                hazard_types.append(ht)
+            loc_lbl = str(r.get("locationName") or "Nearby segment")
+            report_warnings.append(f"{ev_status.upper()} {ht.replace('_', ' ')}: {loc_lbl}")
             if not r.get("depthUnknown") and r.get("reportedDepthCm") is not None:
                 d = float(r["reportedDepthCm"])
                 if best_report_depth_cm is None or d > best_report_depth_cm:
                     best_report_depth_cm = d
+
+    for inc in (incidents or []):
+        if inc.get("isSimulated"):
+            continue
+        st = str(inc.get("status", "new"))
+        if st in ("resolved", "rejected"):
+            continue
+        if _geodesic_m(lat, lng, float(inc["lat"]), float(inc["lng"])) <= radius_m:
+            ev_cls = str(inc.get("evidenceClassification", "predicted_risk"))
+            rank = EVIDENCE_RANK.get(ev_cls, 0)
+            if rank > best_rank:
+                best_rank = rank
+                best_status = ev_cls
+            incident_warnings.append(f"Incident ({st}, {ev_cls}): {inc.get('title', 'Flood incident')}")
 
     for s in sensors:
         if s.get("thresholdExceeded") and _geodesic_m(lat, lng, float(s["lat"]), float(s["lng"])) <= radius_m:
@@ -206,4 +231,424 @@ def resolve_corridor_evidence(
         "active_reports_count": active_report_count,
         "citizen_reported_depth_cm": best_report_depth_cm,
         "simulated_sensor_depth_cm": sim_depth_cm,
+        "hazard_types": hazard_types,
+        "report_warnings": report_warnings[:4],
+        "incident_warnings": incident_warnings[:4],
     }
+
+
+def _is_blocking_incident(inc: dict[str, Any]) -> bool:
+    if inc.get("isSimulated"):
+        return False
+    st = str(inc.get("status", "new"))
+    if st in ("resolved", "rejected"):
+        return False
+    if str(inc.get("evidenceClassification", "")) != "verified":
+        return False
+    text = f"{inc.get('title', '')} {inc.get('triggerReason', '')} {inc.get('assignedTask', '')}".lower()
+    if any(kw in text for kw in ("closure", "closed", "blocked", "barricade", "impassable", "subway")):
+        return True
+    return str(inc.get("severity", "")) == "severe"
+
+
+def _is_blocking_report(rep: dict[str, Any]) -> bool:
+    if str(rep.get("evidenceStatus", "")) != "verified":
+        return False
+    if str(rep.get("operationalStatus", "active")) == "resolved":
+        return False
+    ht = str(rep.get("hazardType", "waterlogging"))
+    sev = str(rep.get("severity", ""))
+    depth = rep.get("reportedDepthCm")
+    if ht == "road_closure":
+        return True
+    if ht == "subway_flood" and (sev in ("deep", "critical") or (depth is not None and float(depth) >= 25.0)):
+        return True
+    if sev == "critical" or (not rep.get("depthUnknown") and depth is not None and float(depth) >= 40.0):
+        return True
+    return False
+
+
+_ROAD_STOPWORDS = {
+    "road", "rd", "marg", "street", "st", "lane", "ln", "avenue", "ave", "highway",
+    "hwy", "expressway", "flyover", "bridge", "circle", "junction", "jn", "entry",
+    "exit", "approach", "near", "nr", "opp", "opposite", "east", "west", "north",
+    "south", "mumbai", "sub", "subway", "underpass", "tunnel", "closure", "closed",
+    "flood", "flooding", "waterlogging", "barricade", "barricaded", "side", "corridor",
+    "northbound", "southbound", "eastbound", "westbound", "ramp", "sector", "block",
+}
+
+_ROAD_ABBREV_MAP = (
+    (r"\bs\.?\s*v\.?\s*(road|rd|marg)?\b", "swami vivekanand road"),
+    (r"\bw\.?\s*e\.?\s*h\.?\b", "western express highway"),
+    (r"\be\.?\s*e\.?\s*h\.?\b", "eastern express highway"),
+    (r"\bl\.?\s*b\.?\s*s\.?\b", "lal bahadur shastri"),
+    (r"\bm\.?\s*g\.?\b", "mahatma gandhi"),
+    (r"\bj\.?\s*v\.?\s*l\.?\s*r\.?\b", "jogeshwari vikhroli link road"),
+)
+
+
+def _normalize_road_tokens(text: str) -> frozenset[str]:
+    low = (text or "").lower()
+    for pattern, repl in _ROAD_ABBREV_MAP:
+        low = re.sub(pattern, repl, low)
+    low = re.sub(r"[^a-z0-9\s]", " ", low)
+    tokens = [t for t in low.split() if len(t) >= 2 and t not in _ROAD_STOPWORDS]
+    return frozenset(tokens)
+
+
+def _edge_unit_vector(line: Any) -> tuple[float, float] | None:
+    try:
+        coords = list(line.coords)
+        if len(coords) < 2:
+            return None
+        dx = float(coords[-1][0]) - float(coords[0][0])
+        dy = float(coords[-1][1]) - float(coords[0][1])
+        mag = math.hypot(dx, dy)
+        if mag < 1e-6:
+            return None
+        return (dx / mag, dy / mag)
+    except Exception:
+        return None
+
+
+def _direction_hint_vector(text_lower: str) -> tuple[float, float] | None:
+    if "northbound" in text_lower or "north bound" in text_lower:
+        return (0.0, 1.0)
+    if "southbound" in text_lower or "south bound" in text_lower:
+        return (0.0, -1.0)
+    if "eastbound" in text_lower or "east bound" in text_lower:
+        return (1.0, 0.0)
+    if "westbound" in text_lower or "west bound" in text_lower:
+        return (-1.0, 0.0)
+    return None
+
+
+def map_closures_and_incidents_with_ambiguity(
+    g: nx.DiGraph | nx.MultiDiGraph,
+    reports: list[dict[str, Any]],
+    incidents: list[dict[str, Any]] | None = None,
+    *,
+    max_snap_m: float = 320.0,
+) -> tuple[dict[Any, dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Spatially snap verified road closures, severe verified flood hazards, and active
+    incidents onto matching graph segments in metric UTM 43N using:
+      1. Explicit edgeId match
+      2. Structure compatibility (protecting elevated bridge_deck vs subway/ground)
+      3. Road name/corridor match (up to `max_snap_m`)
+      4. Strict direct roadway proximity (<=45m) without hijacking unrelated arterials
+      5. Opposite-direction divided one-way carriageway pairing by corridor geometry & name
+    Unresolved closures outside direct match thresholds are returned in `ambiguous_closures`
+    so routing avoids fabricating false closures or false safety.
+    """
+    from app.services.routing import edge_linestring_utm43n, project_point_utm43n
+
+    is_multi = isinstance(g, nx.MultiDiGraph)
+    edge_records: list[tuple[Any, dict[str, Any], Any]] = []
+    iter_e = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
+    for u, v, k, data in iter_e:
+        hkey = (u, v, k) if is_multi else (u, v)
+        s_class = str(data.get("structure_class", "bridge_deck" if int(data.get("is_elevated", 0)) == 1 else "surface"))
+        line = edge_linestring_utm43n(g, u, v, data)
+        raw_name = str(data.get("name", "") or "")
+        edge_records.append(
+            (
+                hkey,
+                {
+                    "u": u,
+                    "v": v,
+                    "edge_id": str(data.get("edge_id", f"{u}__{v}")),
+                    "s_class": s_class,
+                    "highway": str(data.get("highway", "primary") or "primary"),
+                    "name": raw_name,
+                    "name_tokens": _normalize_road_tokens(raw_name),
+                    "vec": _edge_unit_vector(line),
+                },
+                line,
+            )
+        )
+
+    per_edge: dict[Any, dict[str, Any]] = {}
+    ambiguous_closures: list[dict[str, Any]] = []
+
+    def _entry(hkey: Any) -> dict[str, Any]:
+        return per_edge.setdefault(
+            hkey,
+            {
+                "is_hard_blocked": False,
+                "block_reasons": [],
+                "incident_warnings": [],
+                "report_warnings": [],
+                "corroborated_reports": [],
+                "verified_hazards": [],
+            },
+        )
+
+    def _pair_divided_carriageways(
+        best_hkey: Any,
+        best_meta: dict[str, Any],
+        best_line: Any,
+        best_d: float,
+        pool: list[tuple[Any, dict[str, Any], Any, float, int]],
+        dir_hint: tuple[float, float] | None,
+        radius_limit: float,
+    ) -> list[tuple[Any, float]]:
+        matched = [(best_hkey, best_d)]
+        if dir_hint is not None:
+            # Explicit single-direction closure (e.g., northbound): do not close opposite carriageway
+            return matched
+
+        best_vec = best_meta.get("vec")
+        best_tokens = best_meta.get("name_tokens") or frozenset()
+        for hkey, meta, line, d, _score in pool:
+            if hkey == best_hkey:
+                continue
+            if meta["s_class"] != best_meta["s_class"]:
+                continue
+            # 1. Exact reverse edge on a two-way segment
+            if meta["u"] == best_meta["v"] and meta["v"] == best_meta["u"] and abs(d - best_d) <= 25.0:
+                matched.append((hkey, d))
+                continue
+            # 2. Separate parallel divided one-way carriageway (distinct OSM node IDs)
+            cand_tokens = meta.get("name_tokens") or frozenset()
+            same_named = bool(best_tokens and cand_tokens and best_tokens == cand_tokens)
+            both_unnamed_close = (not best_tokens and not cand_tokens and abs(d - best_d) <= 25.0 and best_line.distance(line) <= 30.0)
+            if not (same_named or both_unnamed_close):
+                continue
+            cand_vec = meta.get("vec")
+            opposite_dir = (
+                best_vec is not None
+                and cand_vec is not None
+                and (best_vec[0] * cand_vec[0] + best_vec[1] * cand_vec[1]) <= -0.5
+            )
+            if opposite_dir and d <= radius_limit and abs(d - best_d) <= 45.0 and best_line.distance(line) <= 45.0:
+                matched.append((hkey, d))
+        return matched
+
+    def _target_edges_for_point(
+        lat: float,
+        lng: float,
+        primary_label: str,
+        full_text: str,
+        radius_limit: float,
+        *,
+        explicit_edge_id: str | None = None,
+        hazard_type: str = "",
+    ) -> tuple[list[tuple[Any, float]], dict[str, Any] | None]:
+        pt = project_point_utm43n(lat, lng)
+        full_lower = full_text.lower()
+        mentions_bridge = any(kw in full_lower for kw in ("flyover", "bridge", "sea link", "elevated", "freeway", "skywalk"))
+        mentions_subway = hazard_type == "subway_flood" or any(kw in full_lower for kw in ("subway", "underpass", "tunnel"))
+        mentions_side_street = any(
+            kw in full_lower
+            for kw in ("lane", "gully", "gali", "bylane", "by-lane", "side street", "internal road", "service road", "cross road", "cross rd")
+        )
+        dir_hint = _direction_hint_vector(full_lower)
+
+        # 1. Explicit edgeId match (strongest binding)
+        if explicit_edge_id:
+            for hkey, meta, line in edge_records:
+                if meta["edge_id"] == str(explicit_edge_id):
+                    d_ex = float(pt.distance(line))
+                    pool_all = [
+                        (hk, mt, ln, float(pt.distance(ln)), 1)
+                        for hk, mt, ln in edge_records
+                        if float(pt.distance(ln)) <= radius_limit
+                    ]
+                    return _pair_divided_carriageways(hkey, meta, line, d_ex, pool_all, dir_hint, radius_limit), None
+
+        label_tokens = _normalize_road_tokens(primary_label)
+        text_tokens = _normalize_road_tokens(full_text)
+
+        raw_candidates: list[tuple[Any, dict[str, Any], Any, float, int]] = []
+        for hkey, meta, line in edge_records:
+            d = float(pt.distance(line))
+            if d > radius_limit:
+                continue
+            edge_tokens = meta["name_tokens"]
+            overlap_primary = len(label_tokens & edge_tokens) if edge_tokens else 0
+            overlap_full = len(text_tokens & edge_tokens) if edge_tokens else 0
+            score = overlap_primary * 3 + overlap_full
+            raw_candidates.append((hkey, meta, line, d, score))
+
+        if not raw_candidates:
+            return [], {
+                "label": primary_label or "Unmapped closure",
+                "lat": round(lat, 6),
+                "lng": round(lng, 6),
+                "hazardType": hazard_type or "closure",
+                "nearestCandidateName": None,
+                "nearestDistanceM": None,
+                "reason": f"No covered arterial OSM segment within {int(radius_limit)}m; manual verification required.",
+            }
+
+        # 2. Structure compatibility guard (subway/ground never hits bridge_deck unless explicitly identified)
+        if mentions_subway and not mentions_bridge:
+            pool = [c for c in raw_candidates if c[1]["s_class"] != "bridge_deck"]
+        elif mentions_bridge:
+            pool = list(raw_candidates)
+        else:
+            pool = [c for c in raw_candidates if c[1]["s_class"] != "bridge_deck" or c[4] > 0]
+
+        if not pool:
+            nearest = min(raw_candidates, key=lambda x: x[3])
+            return [], {
+                "label": primary_label or "Subway / ground closure",
+                "lat": round(lat, 6),
+                "lng": round(lng, 6),
+                "hazardType": hazard_type or "closure",
+                "nearestCandidateName": nearest[1]["name"] or None,
+                "nearestDistanceM": round(nearest[3], 1),
+                "reason": f"Only elevated deck ({nearest[1]['name'] or 'flyover'}) nearby; surface/subway closure not applied to elevated deck.",
+            }
+
+        # If subway/underpass report matches an underpass/tunnel edge explicitly, prefer it cleanly
+        if mentions_subway:
+            underpass_pool = [c for c in pool if c[1]["s_class"] in ("underpass", "tunnel")]
+            if underpass_pool:
+                pool = underpass_pool
+
+        # 3. Road-name matched candidates (strong corridor match within radius_limit)
+        named_matches = [c for c in pool if c[4] > 0]
+        if named_matches:
+            def _name_rank(c: tuple[Any, dict[str, Any], Any, float, int]) -> tuple[int, float]:
+                dir_bonus = 0
+                if dir_hint is not None and c[1].get("vec") is not None:
+                    dot = dir_hint[0] * c[1]["vec"][0] + dir_hint[1] * c[1]["vec"][1]
+                    dir_bonus = 100 if dot > 0.35 else (-100 if dot < -0.35 else 0)
+                return (dir_bonus + c[4] * 10, -c[3])
+
+            best_hkey, best_meta, best_line, best_d, _score = max(named_matches, key=_name_rank)
+            return _pair_divided_carriageways(best_hkey, best_meta, best_line, best_d, pool, dir_hint, radius_limit), None
+
+        # 4. Unnamed or unmapped road name: allow ONLY strict on-road proximity (<= 45m),
+        #    and protect trunk/motorway arterials from unrelated side-street / subway pins.
+        nearest_hkey, nearest_meta, nearest_line, nearest_d, _ = min(pool, key=lambda x: x[3])
+        if nearest_d <= 45.0:
+            if (mentions_side_street and nearest_d > 15.0) or (
+                mentions_subway and nearest_meta["s_class"] not in ("underpass", "tunnel") and nearest_meta["highway"] in ("motorway", "trunk") and nearest_d > 15.0
+            ):
+                return [], {
+                    "label": primary_label or "Side-street / subway closure",
+                    "lat": round(lat, 6),
+                    "lng": round(lng, 6),
+                    "hazardType": hazard_type or "closure",
+                    "nearestCandidateName": nearest_meta["name"] or None,
+                    "nearestDistanceM": round(nearest_d, 1),
+                    "reason": (
+                        f"Ambiguous mapping: '{primary_label}' refers to local side-street/subway not in arterial graph; "
+                        f"did not hijack {nearest_meta['name'] or 'nearby trunk road'} ({nearest_d:.0f}m away)."
+                    ),
+                }
+            # Direct on-road pin (<= 45m): prefer directional match if specified among close candidates
+            close_pool = [c for c in pool if c[3] <= 45.0]
+            if dir_hint is not None and close_pool:
+                close_pool.sort(
+                    key=lambda c: (
+                        -(dir_hint[0] * c[1]["vec"][0] + dir_hint[1] * c[1]["vec"][1]) if c[1].get("vec") else 0.0,
+                        c[3],
+                    )
+                )
+                nearest_hkey, nearest_meta, nearest_line, nearest_d, _ = close_pool[0]
+            return _pair_divided_carriageways(nearest_hkey, nearest_meta, nearest_line, nearest_d, pool, dir_hint, radius_limit), None
+
+        # 5. Beyond direct carriageway width (> 45m) with no road-name match -> AMBIGUOUS (do not snap arbitrary arterial!)
+        return [], {
+            "label": primary_label or "Unmapped road closure",
+            "lat": round(lat, 6),
+            "lng": round(lng, 6),
+            "hazardType": hazard_type or "closure",
+            "nearestCandidateName": nearest_meta["name"] or None,
+            "nearestDistanceM": round(nearest_d, 1),
+            "reason": (
+                f"Ambiguous corridor mapping: '{primary_label}' ({nearest_d:.0f}m from nearest mapped arterial "
+                f"'{nearest_meta['name'] or 'OSM segment'}') lacks road-name or edgeId confirmation."
+            ),
+        }
+
+    for rep in reports:
+        ev_status = str(rep.get("evidenceStatus", "reported"))
+        op_status = str(rep.get("operationalStatus", "active"))
+        if ev_status == "rejected" or op_status == "resolved":
+            continue
+        loc_name = str(rep.get("locationName", "") or "")
+        loc_text = f"{loc_name} {rep.get('description', '')}"
+        ht = str(rep.get("hazardType", "waterlogging"))
+        hard_block = _is_blocking_report(rep)
+        matched, amb = _target_edges_for_point(
+            float(rep["lat"]),
+            float(rep["lng"]),
+            loc_name,
+            loc_text,
+            max_snap_m,
+            explicit_edge_id=rep.get("edgeId"),
+            hazard_type=ht,
+        )
+        if amb is not None and (hard_block or ev_status == "verified"):
+            amb["id"] = str(rep.get("id", ""))
+            amb["evidenceStatus"] = ev_status
+            ambiguous_closures.append(amb)
+            continue
+        if not matched:
+            continue
+        reason = f"Operator-verified {ht.replace('_', ' ')}: {rep.get('locationName', 'Corridor')}"
+        for hkey, _d in matched:
+            e = _entry(hkey)
+            if hard_block:
+                e["is_hard_blocked"] = True
+                if reason not in e["block_reasons"]:
+                    e["block_reasons"].append(reason)
+            elif ev_status == "verified":
+                e["verified_hazards"].append(reason)
+            elif ev_status == "corroborated":
+                e["corroborated_reports"].append(f"Corroborated {ht.replace('_', ' ')}: {rep.get('locationName', 'Corridor')}")
+            else:
+                e["report_warnings"].append(f"Unverified report ({ht.replace('_', ' ')}): {rep.get('locationName', 'Corridor')}")
+
+    for inc in (incidents or []):
+        if inc.get("isSimulated"):
+            continue
+        st = str(inc.get("status", "new"))
+        if st in ("resolved", "rejected"):
+            continue
+        loc_name = str(inc.get("locationName", "") or inc.get("title", "") or "")
+        inc_text = f"{inc.get('title', '')} {inc.get('locationName', '')} {inc.get('triggerReason', '')}"
+        hard_block = _is_blocking_incident(inc)
+        matched, amb = _target_edges_for_point(
+            float(inc["lat"]),
+            float(inc["lng"]),
+            loc_name,
+            inc_text,
+            max_snap_m,
+            explicit_edge_id=inc.get("edgeId"),
+            hazard_type="subway_flood" if "subway" in inc_text.lower() else "road_closure",
+        )
+        if amb is not None and (hard_block or str(inc.get("evidenceClassification", "")) == "verified"):
+            amb["id"] = str(inc.get("id", ""))
+            amb["evidenceStatus"] = str(inc.get("evidenceClassification", "verified"))
+            ambiguous_closures.append(amb)
+            continue
+        if not matched:
+            continue
+        reason = f"Active verified incident ({st}): {inc.get('title', 'Road restriction')}"
+        for hkey, _d in matched:
+            e = _entry(hkey)
+            if hard_block:
+                e["is_hard_blocked"] = True
+                if reason not in e["block_reasons"]:
+                    e["block_reasons"].append(reason)
+            else:
+                e["incident_warnings"].append(f"Incident ({st}, {inc.get('evidenceClassification', 'reported')}): {inc.get('title', 'Incident')}")
+
+    return per_edge, ambiguous_closures
+
+
+def map_closures_and_incidents_to_graph(
+    g: nx.DiGraph | nx.MultiDiGraph,
+    reports: list[dict[str, Any]],
+    incidents: list[dict[str, Any]] | None = None,
+    *,
+    max_snap_m: float = 320.0,
+) -> dict[Any, dict[str, Any]]:
+    per_edge, _amb = map_closures_and_incidents_with_ambiguity(g, reports, incidents, max_snap_m=max_snap_m)
+    return per_edge

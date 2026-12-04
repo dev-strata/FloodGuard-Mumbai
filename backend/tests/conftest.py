@@ -13,13 +13,15 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.audit import audit_store  # noqa: E402
+from app.services.automation import outbox_store  # noqa: E402
 from app.services.incidents import incident_store  # noqa: E402
 from app.services.memory import HISTORICAL_REFERENCE_EVENTS, memory_store  # noqa: E402
-from app.services.security import auth_rate_limiter, report_rate_limiter  # noqa: E402
+from app.services.notifications import notification_store  # noqa: E402
+from app.services.security import auth_rate_limiter, automation_rate_limiter, notify_rate_limiter, report_rate_limiter  # noqa: E402
 from app.services.sensors import sensor_store  # noqa: E402
 from app.services.storage_utils import persistence_health  # noqa: E402
 from app.services.supabase_db import report_store  # noqa: E402
-from app.services.weather_tide import reset_weather_cache  # noqa: E402
+from app.services.weather_tide import reset_weather_cache, weather_snapshot_store  # noqa: E402
 
 
 @pytest.fixture()
@@ -53,6 +55,17 @@ def isolated_client(tmp_path: Path):
     orig_m_arch = list(memory_store._archive)
     orig_m_out = list(memory_store._outcomes)
 
+    orig_w_client = weather_snapshot_store._client
+    orig_w_path = weather_snapshot_store._local_path
+
+    orig_o_client = outbox_store._client
+    orig_o_path = outbox_store._local_path
+    orig_o_events = list(outbox_store._events)
+    orig_n8n_tok = settings.n8n_service_token
+
+    orig_n_client = notification_store._client
+    orig_n_path = notification_store._local_path
+
     settings.app_env = "development"
     if not settings.operator_passcode:
         settings.operator_passcode = "test-ops-secret-value"
@@ -84,8 +97,23 @@ def isolated_client(tmp_path: Path):
     memory_store._archive = list(HISTORICAL_REFERENCE_EVENTS)
     memory_store._outcomes = []
 
+    weather_snapshot_store._client = None
+    weather_snapshot_store._local_path = tmp_path / "test_weather_snapshots.json"
+
+    outbox_store._client = None
+    outbox_store._local_path = tmp_path / "test_outbox.json"
+    outbox_store._events = []
+
+    notification_store._client = None
+    notification_store._local_path = tmp_path / "test_notifications.json"
+    notification_store.reset_local_state()
+    notify_rate_limiter.reset()
+    if not settings.n8n_service_token:
+        settings.n8n_service_token = "test-n8n-service-token"
+
     report_rate_limiter.reset()
     auth_rate_limiter.reset()
+    automation_rate_limiter.reset()
     persistence_health.reset()
     reset_weather_cache()
 
@@ -120,7 +148,20 @@ def isolated_client(tmp_path: Path):
     memory_store._archive = orig_m_arch
     memory_store._outcomes = orig_m_out
 
+    weather_snapshot_store._client = orig_w_client
+    weather_snapshot_store._local_path = orig_w_path
+
+    outbox_store._client = orig_o_client
+    outbox_store._local_path = orig_o_path
+    outbox_store._events = orig_o_events
+    settings.n8n_service_token = orig_n8n_tok
+
+    notification_store._client = orig_n_client
+    notification_store._local_path = orig_n_path
+    notification_store._load_local()
+
     report_rate_limiter.reset()
     auth_rate_limiter.reset()
+    automation_rate_limiter.reset()
     persistence_health.reset()
     reset_weather_cache()

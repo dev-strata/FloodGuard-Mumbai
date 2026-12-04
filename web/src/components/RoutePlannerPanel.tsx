@@ -206,6 +206,21 @@ export default function RoutePlannerPanel({
         </div>
       )}
 
+      {routeResult && routeResult.coverageSupported && !routeResult.safeRoute && (
+        <div className="mt-3 p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs space-y-1">
+          <div className="font-bold">
+            {routeResult.noSafeRouteReason ||
+              'No safe route found with currently available road information.'}
+          </div>
+          {routeResult.standardRoute && (
+            <div className="text-amber-200">
+              {routeResult.standardRoute.unscreenedWarning ||
+                'Not safety-screened — closures or hazards may make this route unsafe.'}
+            </div>
+          )}
+        </div>
+      )}
+
       {routeResult && routeResult.coverageSupported && routeResult.safeRoute && routeResult.standardRoute && (
         <div className="mt-3 pt-3 border-t border-slate-800/70 space-y-2.5">
           <div className="grid grid-cols-2 gap-2">

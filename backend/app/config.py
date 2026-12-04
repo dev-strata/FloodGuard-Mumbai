@@ -45,6 +45,32 @@ class Settings(BaseSettings):
     mumbai_coast_lat: float = 18.9600
     mumbai_coast_lng: float = 72.7900
     tidal_lock_threshold_m: float = 4.2
+    # Approximate MSL -> Chart Datum context offset (provisional proxy only; not Colaba gauge truth)
+    mumbai_tide_datum_offset_m: float = 2.55
+
+    # Independent weather & marine provider resilience settings
+    weather_timeout_seconds: float = 8.0
+    marine_timeout_seconds: float = 8.0
+    weather_stale_max_minutes: int = 360
+    weather_persist_min_interval_seconds: int = 300
+
+    # Optional n8n external automation readiness (never required for core workflows)
+    n8n_service_token: str = ""
+    n8n_webhook_url: str = ""
+    n8n_webhook_secret: str = ""
+    n8n_rate_limit_per_min: int = 60
+    n8n_webhook_replay_window_seconds: int = 300
+    outbox_max_attempts: int = 5
+    outbox_lease_seconds: int = 60
+
+    # Expo Mobile Push & Notification Centre settings (backend-only)
+    expo_push_url: str = "https://exp.host/--/api/v2/push/send"
+    expo_receipts_url: str = "https://exp.host/--/api/v2/push/getReceipts"
+    expo_access_token: str = ""
+    expo_expected_app_id: str = "in.floodguard.mumbai"
+    push_max_attempts: int = 5
+    push_lease_seconds: int = 120
+    notify_rate_limit_per_min: int = 20
 
     # Configurable hospital & ambulance screening threshold (0-100 risk index)
     ambulance_max_screening_risk: float = 64.0

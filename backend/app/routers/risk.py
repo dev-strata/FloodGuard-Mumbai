@@ -15,6 +15,7 @@ from app.services.hydrology import (
     compute_segment_risk,
     evaluate_graph_hydrology,
 )
+from app.services.incidents import incident_store
 from app.services.routing import find_nearest_edge
 from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
@@ -81,8 +82,9 @@ async def get_risk_grid(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
 
     features = []
     counts = {"safe": 0, "caution": 0, "deep": 0, "critical": 0}
@@ -91,6 +93,7 @@ async def get_risk_grid(
     uncertain_drainage = 0
     predicted_only = 0
     observed_corroborated = 0
+    hard_blocked_count = 0
     seen_edges: set[tuple[str, str, str]] = set()
 
     for u, v, _k, data, hkey in _iter_edges(g):
@@ -113,6 +116,8 @@ async def get_risk_grid(
             predicted_only += 1
         else:
             observed_corroborated += 1
+        if hydro.get("is_hard_blocked"):
+            hard_blocked_count += 1
         risk_sum += float(hydro["risk_score"])
 
         coords = json.loads(data.get("coords_json", "[]"))
@@ -149,6 +154,8 @@ async def get_risk_grid(
                     "severity": sev,
                     "tidalLockPenalty": float(hydro["tidal_lock_penalty"]),
                     "citizenOverrideActive": bool(hydro["citizen_override_active"]),
+                    "isHardBlocked": bool(hydro.get("is_hard_blocked", False)),
+                    "blockReasons": list(hydro.get("block_reasons", [])),
                     "lengthM": float(data.get("length_m", 400.0)),
                 },
             }
@@ -170,6 +177,7 @@ async def get_risk_grid(
             "uncertainDrainageSegments": uncertain_drainage,
             "predictedOnlySegments": predicted_only,
             "observedOrCorroboratedSegments": observed_corroborated,
+            "hardBlockedSegments": hard_blocked_count,
         },
         "features": features,
     }
@@ -203,6 +211,7 @@ async def get_hotspots(
     for spot in hotspots:
         s_lat, s_lng = float(spot["lat"]), float(spot["lng"])
         ev = resolve_corridor_evidence(s_lat, s_lng, reports, sensors, radius_m=550.0)
+        rain_avail = bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None))
         hydro = compute_segment_risk(
             elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=0.45,
@@ -214,13 +223,15 @@ async def get_hotspots(
             near_mapped_pumping_station=True,
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
             structure_class="underpass" if "subway" in spot["name"].lower() else "surface",
-            rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
-            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
-            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
-            tide_height_m=float(telemetry["tideHeightM"]),
-            drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
-            data_freshness=str(prov.get("status", "live")),
+            rainfall_1h_mm=float(telemetry["rainfall1hMm"]) if rain_avail and telemetry.get("rainfall1hMm") is not None else (float(telemetry["rainfallMmHr"]) if rain_avail and telemetry.get("rainfallMmHr") is not None else None),
+            rainfall_6h_mm=float(telemetry["rainfall6hMm"]) if rain_avail and telemetry.get("rainfall6hMm") is not None else None,
+            rainfall_24h_mm=float(telemetry["rainfall24hMm"]) if rain_avail and telemetry.get("rainfall24hMm") is not None else None,
+            forecast_next_6h_mm=float(telemetry["forecastNext6hMm"]) if rain_avail and telemetry.get("forecastNext6hMm") is not None else None,
+            tide_height_m=float(telemetry["tideHeightM"]) if telemetry.get("tideHeightM") is not None else None,
+            rainfall_available=rain_avail,
+            marine_available=bool(telemetry.get("marineAvailable", telemetry.get("tideHeightM") is not None)),
+            drainage_efficiency_pct=float(telemetry.get("drainageEfficiencyPct") or 85.0),
+            data_freshness=str(prov.get("weatherStatus") or prov.get("status", "live")),
             is_weather_fallback=bool(prov.get("isFallback", False)),
             citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
             citizen_report_evidence_status=ev["evidence_status"],
@@ -282,6 +293,7 @@ async def explain_location(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
     prov = telemetry.get("provenance", {})
 
@@ -309,7 +321,8 @@ async def explain_location(
     target_name = str(best_edge.get("name", "Mumbai Corridor")) if best_edge else "Mumbai Corridor"
     ward = str(best_edge.get("ward", "Mumbai")) if best_edge else "Mumbai"
 
-    ev = resolve_corridor_evidence(best_mid[0], best_mid[1], reports, sensors, radius_m=550.0)
+    ev = resolve_corridor_evidence(best_mid[0], best_mid[1], reports, sensors, radius_m=550.0, incidents=incidents)
+    rain_avail = bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None))
     hydro = compute_segment_risk(
         elevation_m=elev,
         ground_elevation_m=ground_elev,
@@ -323,13 +336,15 @@ async def explain_location(
         basin_factor=basin,
         structure_class=s_class,
         is_elevated=is_elev,
-        rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-        rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
-        rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
-        forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
-        tide_height_m=float(telemetry["tideHeightM"]),
-        drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
-        data_freshness=str(prov.get("status", "live")),
+        rainfall_1h_mm=float(telemetry["rainfall1hMm"]) if rain_avail and telemetry.get("rainfall1hMm") is not None else (float(telemetry["rainfallMmHr"]) if rain_avail and telemetry.get("rainfallMmHr") is not None else None),
+        rainfall_6h_mm=float(telemetry["rainfall6hMm"]) if rain_avail and telemetry.get("rainfall6hMm") is not None else None,
+        rainfall_24h_mm=float(telemetry["rainfall24hMm"]) if rain_avail and telemetry.get("rainfall24hMm") is not None else None,
+        forecast_next_6h_mm=float(telemetry["forecastNext6hMm"]) if rain_avail and telemetry.get("forecastNext6hMm") is not None else None,
+        tide_height_m=float(telemetry["tideHeightM"]) if telemetry.get("tideHeightM") is not None else None,
+        rainfall_available=rain_avail,
+        marine_available=bool(telemetry.get("marineAvailable", telemetry.get("tideHeightM") is not None)),
+        drainage_efficiency_pct=float(telemetry.get("drainageEfficiencyPct") or 85.0),
+        data_freshness=str(prov.get("weatherStatus") or prov.get("status", "live")),
         is_weather_fallback=bool(prov.get("isFallback", False)),
         citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
         citizen_report_evidence_status=ev["evidence_status"],
@@ -490,9 +505,11 @@ async def compare_what_if_scenario(request: Request, body: ScenarioCompareBody):
         )
     ward_deltas.sort(key=lambda x: abs(x["delta"]), reverse=True)
 
+    b_rain = f"{baseline_tel['rainfallMmHr']:.1f} mm/hr" if baseline_tel.get("rainfallMmHr") is not None else "Unavailable"
+    b_tide = f"{baseline_tel['tideHeightM']:.2f}m" if baseline_tel.get("tideHeightM") is not None else "Unavailable"
     variables_changed = [
-        f"Rainfall intensity: {baseline_tel['rainfallMmHr']} -> {body.rainfallMmHr:.1f} mm/hr ({body.rainfallDurationHours:.1f}h scenario profile)",
-        f"Tide context estimate: {baseline_tel['tideHeightM']} -> {body.tideHeightM:.2f}m",
+        f"Rainfall intensity: {b_rain} -> {body.rainfallMmHr:.1f} mm/hr ({body.rainfallDurationHours:.1f}h scenario profile)",
+        f"Tide context estimate: {b_tide} -> {body.tideHeightM:.2f}m",
         f"Drainage efficiency assumption: {baseline_tel['drainageEfficiencyPct']}% -> {scen_tel['drainageEfficiencyPct']}%",
     ]
     if body.drainInterventionBoostPct > 0:

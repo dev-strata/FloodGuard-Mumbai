@@ -28,6 +28,7 @@ import type {
 } from '@shared/types';
 import MapCanvas from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
+import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import {
   EmptyState,
   ErrorBanner,
@@ -124,8 +125,10 @@ export default function CitizenTravelTab({
     <div className="space-y-5">
       <SectionHeader
         title="Journey Exposure Planner"
-        subtitle="Compare the fastest arterial route against a lower estimated flood-exposure candidate across covered Mumbai corridors."
+        subtitle="Compare the fastest arterial route against a lower estimated flood-exposure candidate across covered Mumbai corridors (arterial network only — residential lanes excluded)."
       />
+
+      <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide={false} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Controls & Results */}
@@ -319,6 +322,49 @@ export default function CitizenTravelTab({
             </div>
           )}
 
+          {routeResult && routeResult.coverageSupported && !safeRoute && (
+            <div className="rounded-2xl border border-[#C65B50]/50 bg-[#FCEBE9] p-4 text-sm text-[#8A2E25] space-y-3">
+              <div className="font-bold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>
+                  {routeResult.noSafeRouteReason ||
+                    'No safe route found with currently available road information.'}
+                </span>
+              </div>
+              {routeResult.excludedBlockedSegments && routeResult.excludedBlockedSegments.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold">
+                    Excluded Verified Closures / Blocking Incidents (
+                    {routeResult.excludedBlockedCount ?? routeResult.excludedBlockedSegments.length}):
+                  </div>
+                  {routeResult.excludedBlockedSegments.slice(0, 5).map((blk, i) => (
+                    <button
+                      key={`${blk.edgeId}-${i}`}
+                      type="button"
+                      onClick={() => onMapInspect(blk.lat, blk.lng, blk.edgeId)}
+                      className="w-full text-left rounded-lg border border-[#C65B50]/35 bg-white px-3 py-1.5 text-xs hover:bg-[#FFF5F4]"
+                    >
+                      <span className="font-semibold">{blk.segmentName}:</span> {blk.reason}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {standardRoute && (
+                <div className="rounded-xl border border-[#D69A35]/60 bg-[#FDF5E6] p-3 text-xs text-[#85580A] space-y-1">
+                  <div className="font-bold uppercase">
+                    {standardRoute.unscreenedWarning ||
+                      'Not safety-screened — closures or hazards may make this route unsafe.'}
+                  </div>
+                  <div className="font-mono tabular-nums">
+                    Unscreened arterial reference: {standardRoute.distanceKm} km • ~
+                    {standardRoute.etaMinutes} min • Blocked segments on path:{' '}
+                    {standardRoute.blockedSegmentsCount ?? 0}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {routeResult && routeResult.coverageSupported && safeRoute && standardRoute && (
             <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -328,9 +374,19 @@ export default function CitizenTravelTab({
                 />
               </div>
 
-              {(offlineMode || routeResult.telemetry?.provenance?.status === 'stale') && (
+              {(offlineMode ||
+                routeResult.telemetry?.provenance?.status === 'stale' ||
+                routeResult.telemetry?.provenance?.status === 'unavailable') && (
                 <div className="rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-3 py-2 text-xs text-[#85580A]">
-                  Calculated using stale or offline weather data — treat current road estimates with extra caution.
+                  Calculated using stale, demo, or unavailable weather data — treat road exposure estimates with extra caution.
+                </div>
+              )}
+
+              {(routeResult.excludedBlockedCount ?? 0) > 0 && (
+                <div className="rounded-xl border border-[#176B70]/30 bg-[#E6F4F4] px-3 py-2 text-xs text-[#115256] space-y-1">
+                  <div className="font-semibold">
+                    Excluded {routeResult.excludedBlockedCount} verified closed/blocked segment(s) from safe routing.
+                  </div>
                 </div>
               )}
 
@@ -371,17 +427,24 @@ export default function CitizenTravelTab({
                       : 'border-[#DCE4E9] bg-[#F8FAFB]'
                   }`}
                 >
-                  <div className="text-xs font-semibold text-[#102A43]">
-                    Fastest Available Candidate
+                    <div className="text-xs font-semibold text-[#102A43]">
+                      Fastest Reference (Unscreened)
+                    </div>
+                    <div className="mt-1.5 font-mono text-base font-bold tabular-nums text-[#102A43]">
+                      {standardRoute.distanceKm} km • ~{standardRoute.etaMinutes} min
+                    </div>
+                    <div className="mt-1 text-xs text-[#627586] font-mono tabular-nums">
+                      Peak risk {standardRoute.maxRiskScore}/100 • Blocked:{' '}
+                      {standardRoute.blockedSegmentsCount ?? 0}
+                    </div>
+                  </button>
+                </div>
+
+                {selectedCandidate === 'fastest' && standardRoute.unscreenedWarning && (
+                  <div className="rounded-xl border border-[#C65B50]/45 bg-[#FCEBE9] px-3 py-2 text-xs font-semibold text-[#8A2E25]">
+                    {standardRoute.unscreenedWarning}
                   </div>
-                  <div className="mt-1.5 font-mono text-base font-bold tabular-nums text-[#102A43]">
-                    {standardRoute.distanceKm} km • ~{standardRoute.etaMinutes} min
-                  </div>
-                  <div className="mt-1 text-xs text-[#627586] font-mono tabular-nums">
-                    Peak risk {standardRoute.maxRiskScore}/100 • {standardRoute.uncertainDrainageSegments} unmapped
-                  </div>
-                </button>
-              </div>
+                )}
 
               {/* Honest Disclaimer */}
               <div className="rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-3 py-2.5 text-xs text-[#85580A] leading-relaxed">

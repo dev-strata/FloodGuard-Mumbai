@@ -170,12 +170,13 @@ export function telemetryToBadgeTone(
   status?: TelemetryStatus | null,
   offlineMode = false
 ): BadgeTone {
-  if (offlineMode) return 'offline';
+  if (offlineMode) return 'simulated';
   switch (status) {
     case 'live':
       return 'live';
     case 'cached':
       return 'cached';
+    case 'partial':
     case 'stale':
     case 'invalid_timestamp':
       return 'stale';
@@ -183,6 +184,7 @@ export function telemetryToBadgeTone(
       return 'simulated';
     case 'offline':
       return 'offline';
+    case 'unavailable':
     default:
       return 'unavailable';
   }
@@ -284,16 +286,22 @@ export function FreshnessIndicator({
   const sourceLabel = telemetry?.provenance?.source || 'No feed loaded';
 
   const weatherLabel =
-    weatherTone === 'live'
+    offlineMode
+      ? 'SIMULATED DEMO'
+      : weatherTone === 'live'
       ? `Weather LIVE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
       : weatherTone === 'cached'
       ? `Weather CACHED • ${age ?? 0}m ago`
       : weatherTone === 'stale'
-      ? `Weather STALE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
+      ? telemetry?.provenance?.status === 'partial'
+        ? 'Weather PARTIAL FEED'
+        : `Weather STALE${age !== null && age !== undefined ? ` • ${age}m ago` : ''}`
       : weatherTone === 'simulated'
       ? 'SIMULATED SCENARIO'
       : weatherTone === 'offline'
-      ? 'OFFLINE BASELINE'
+      ? 'DEMO SNAPSHOT'
+      : telemetry?.provenance?.status === 'unavailable'
+      ? 'WEATHER UNAVAILABLE'
       : apiConnected
       ? 'API CONNECTED'
       : 'API UNREACHABLE';
@@ -371,7 +379,11 @@ export function FreshnessIndicator({
             </div>
             <div className="flex justify-between gap-2">
               <span className="text-[#627586]">Weather:</span>
-              <span className="font-semibold text-[#102A43] text-right">{weatherLabel}</span>
+              <span className="font-semibold text-[#102A43] text-right">
+                {telemetry?.provenance?.weatherStatus
+                  ? `${telemetry.provenance.weatherStatus.toUpperCase()} • Marine ${(telemetry.provenance.marineStatus || 'unknown').toUpperCase()}`
+                  : weatherLabel}
+              </span>
             </div>
             <div className="flex justify-between gap-2">
               <span className="text-[#627586]">Graph:</span>
@@ -552,9 +564,9 @@ export function OfflineBanner({
         <div>
           <div className="font-semibold">
             {offlineMode
-              ? 'Offline Demo / Cached Fallback Active'
+              ? 'Simulated / Offline Demo Scenario Active (Not Live Weather)'
               : isOfflineSnapshot
-              ? 'Using Offline Monsoon Fallback Snapshot (Live weather unavailable)'
+              ? 'Live Weather Feed Unavailable — Serving Safe Baseline Without Fake Rainfall'
               : 'Pending Offline Reports Ready to Sync'}
           </div>
           <p className="text-xs mt-0.5">

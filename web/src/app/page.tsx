@@ -14,6 +14,7 @@ import {
 import type { TelemetryCondition } from '@shared/types';
 import { fetchTelemetry } from '@/lib/api';
 import { FreshnessIndicator } from '@/components/ui/Primitives';
+import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 
 export default function FloodGuardLandingPage() {
   const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
@@ -47,11 +48,11 @@ export default function FloodGuardLandingPage() {
               <div className="hidden sm:flex items-center gap-4 rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-1.5 font-mono text-xs tabular-nums">
                 <span className="inline-flex items-center gap-1.5 text-[#176B70] font-semibold">
                   <CloudRain className="w-3.5 h-3.5" />
-                  {telemetry.rainfallMmHr.toFixed(1)} mm/hr
+                  {telemetry.rainfallMmHr !== null ? `${telemetry.rainfallMmHr.toFixed(1)} mm/hr` : 'Rain N/A'}
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-[#102A43] font-semibold">
                   <Waves className="w-3.5 h-3.5 text-[#627586]" />
-                  {telemetry.tideHeightM.toFixed(2)} m MSL context
+                  {telemetry.tideHeightM !== null ? `${telemetry.tideHeightM.toFixed(2)} m MSL context` : 'Tide N/A'}
                 </span>
               </div>
             )}
@@ -72,6 +73,8 @@ export default function FloodGuardLandingPage() {
             Inspect Greater Mumbai heuristic flood screening, compare lower-exposure travel routes, track anonymous street observations from reported to verified states, and coordinate emergency or civic assessments through one connected backend.
           </p>
         </section>
+
+        <WeatherSummaryCard telemetry={telemetry} />
 
         {/* Workspace Entry Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

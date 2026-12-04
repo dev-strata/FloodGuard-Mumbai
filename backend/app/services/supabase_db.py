@@ -220,10 +220,11 @@ class CitizenReportStore:
         preserve_creator_hash: bool = False,
     ) -> dict[str, Any]:
         clean = dict(record)
-        for pii_k in ("reporterName", "contactNumber", "reporter_name", "contact_number", "creator_token_hash"):
+        for pii_k in ("reporterName", "contactNumber", "reporter_name", "contact_number", "creator_token_hash", "creator_notify_hash"):
             clean.pop(pii_k, None)
         if not preserve_creator_hash:
             clean.pop("creatorTokenHash", None)
+            clean.pop("creatorNotifyHash", None)
 
         raw_ev = str(clean.get("evidenceStatus") or ("verified" if clean.get("verified") else "reported"))
         op_status = str(clean.get("operationalStatus") or "active")
@@ -284,6 +285,7 @@ class CitizenReportStore:
             "id": str(row["id"]),
             "clientReportId": row.get("client_report_id"),
             "creatorTokenHash": row.get("creator_token_hash"),
+            "creatorNotifyHash": row.get("creator_notify_hash"),
             "lat": float(row["lat"]),
             "lng": float(row["lng"]),
             "locationName": row["location_name"],
@@ -481,6 +483,45 @@ class CitizenReportStore:
                 active.append(clean)
         return sorted(active, key=lambda x: x["createdAt"], reverse=True)
 
+    def get_internal_report_for_notifications(self, report_id: str) -> dict[str, Any] | None:
+        """Internal server-only lookup preserving creatorNotifyHash for notification routing (never serialized to HTTP responses)."""
+        if not report_id:
+            return None
+        if self._client is not None:
+            if not _is_valid_uuid(report_id):
+                return None
+            try:
+                res = (
+                    self._client.table("flood_reports")
+                    .select(
+                        "id, client_report_id, creator_notify_hash, lat, lng, location_name, ward, hazard_type, "
+                        "reported_depth_cm, depth_unknown, severity, description, vehicle_stuck, "
+                        "upvotes, evidence_status, operational_status, corroboration_reason, "
+                        "verified_at, resolved_at, verified, created_at, expires_at"
+                    )
+                    .eq("id", report_id)
+                    .limit(1)
+                    .execute()
+                )
+                rows = res.data or []
+                if rows:
+                    return self._row_to_report(
+                        rows[0], include_operator_details=True, preserve_creator_hash=True
+                    )
+                return None
+            except Exception as exc:
+                persistence_health.record_db_failure("reports.get_internal_report", exc, is_write=False)
+                return None
+
+        if is_production_env():
+            return None
+        for r in self._memory_reports:
+            if r.get("id") == report_id:
+                return self._normalize_record(
+                    r, include_operator_details=True, preserve_creator_hash=True
+                )
+        return None
+
     def track_reports_by_ids(self, report_ids: list[str]) -> list[dict[str, Any]]:
         """Public sanitised report tracking across active, resolved, and rejected reports owned by caller."""
         clean_ids = [rid.strip() for rid in report_ids if rid and rid.strip()][:25]
@@ -529,6 +570,7 @@ class CitizenReportStore:
         payload: dict[str, Any],
         *,
         creator_token_hash: str | None = None,
+        creator_notify_hash: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(IST)
         client_report_id = (str(payload.get("clientReportId") or "").strip()) or None
@@ -611,6 +653,7 @@ class CitizenReportStore:
             "id": report_id,
             "clientReportId": client_report_id,
             "creatorTokenHash": creator_token_hash,
+            "creatorNotifyHash": creator_notify_hash,
             "lat": lat,
             "lng": lng,
             "locationName": str(payload.get("locationName") or "Citizen Reported Spot").strip()[:140],
@@ -644,36 +687,33 @@ class CitizenReportStore:
 
         if self._client is not None:
             try:
-                ins = (
-                    self._client.table("flood_reports")
-                    .insert(
-                        {
-                            "id": report_id,
-                            "client_report_id": client_report_id,
-                            "creator_token_hash": creator_token_hash,
-                            "lat": lat,
-                            "lng": lng,
-                            "geom": f"SRID=4326;POINT({lng} {lat})",
-                            "location_name": record["locationName"],
-                            "ward": ward,
-                            "hazard_type": hazard_type,
-                            "reported_depth_cm": depth_cm,
-                            "depth_unknown": depth_unknown,
-                            "severity": severity,
-                            "description": record["description"],
-                            "vehicle_stuck": record["vehicleStuck"],
-                            "photo_url": photo_url,
-                            "upvotes": 1,
-                            "evidence_status": "reported",
-                            "operational_status": "active",
-                            "status_history": record["statusHistory"],
-                            "verified": False,
-                            "created_at": record["createdAt"],
-                            "expires_at": record["expiresAt"],
-                        }
-                    )
-                    .execute()
-                )
+                insert_row = {
+                    "id": report_id,
+                    "client_report_id": client_report_id,
+                    "creator_token_hash": creator_token_hash,
+                    "lat": lat,
+                    "lng": lng,
+                    "geom": f"SRID=4326;POINT({lng} {lat})",
+                    "location_name": record["locationName"],
+                    "ward": ward,
+                    "hazard_type": hazard_type,
+                    "reported_depth_cm": depth_cm,
+                    "depth_unknown": depth_unknown,
+                    "severity": severity,
+                    "description": record["description"],
+                    "vehicle_stuck": record["vehicleStuck"],
+                    "photo_url": photo_url,
+                    "upvotes": 1,
+                    "evidence_status": "reported",
+                    "operational_status": "active",
+                    "status_history": record["statusHistory"],
+                    "verified": False,
+                    "created_at": record["createdAt"],
+                    "expires_at": record["expiresAt"],
+                }
+                if creator_notify_hash is not None:
+                    insert_row["creator_notify_hash"] = creator_notify_hash
+                ins = self._client.table("flood_reports").insert(insert_row).execute()
                 rows = ins.data or []
                 if not rows:
                     raise DatabasePersistenceError("PostgreSQL report insert returned no persisted row.")

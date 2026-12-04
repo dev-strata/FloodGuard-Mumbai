@@ -159,19 +159,19 @@ export default function RoleSwitcher({
             <div className="flex items-center gap-1.5">
               <span className="opacity-55">1H EST</span>
               <span className="font-semibold text-sky-400">
-                {telemetry.rainfallMmHr.toFixed(1)} mm/hr
+                {telemetry.rainfallMmHr !== null ? `${telemetry.rainfallMmHr.toFixed(1)} mm/hr` : 'N/A'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="opacity-55">24H</span>
               <span className="font-semibold text-cyan-300">
-                {telemetry.rainfall24hMm.toFixed(0)} mm
+                {telemetry.rainfall24hMm !== null ? `${telemetry.rainfall24hMm.toFixed(0)} mm` : 'N/A'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="opacity-55">+6H FCST</span>
               <span className="font-semibold text-indigo-300">
-                {(telemetry.forecastNext6hMm ?? 0).toFixed(1)} mm
+                {telemetry.forecastNext6hMm !== null ? `${telemetry.forecastNext6hMm.toFixed(1)} mm` : 'N/A'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -181,7 +181,7 @@ export default function RoleSwitcher({
                   telemetry.tidalLockActive ? 'text-red-400' : 'text-amber-400'
                 }`}
               >
-                {telemetry.tideHeightM.toFixed(2)}m
+                {telemetry.tideHeightM !== null ? `${telemetry.tideHeightM.toFixed(2)}m` : 'N/A'}
               </span>
             </div>
           </div>

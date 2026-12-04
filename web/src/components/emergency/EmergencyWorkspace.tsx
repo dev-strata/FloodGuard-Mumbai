@@ -25,6 +25,7 @@ import type {
   ExplainResponse,
   FloodIncident,
   HotspotStatus,
+  InAppNotificationItem,
   IncidentStatus,
   MedicalIsolationResponse,
   RiskGridResponse,
@@ -53,6 +54,8 @@ import {
 } from '@/lib/api';
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
+import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
+import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import MapCanvas, {
   DEFAULT_LAYER_VISIBILITY,
   type MapLayerVisibility,
@@ -111,7 +114,7 @@ export default function EmergencyWorkspace() {
   // Filters & inspection state
   const [incFilter, setIncFilter] = useState<string>('all');
   const [incSearch, setIncSearch] = useState('');
-  const [selectedIncident, setSelectedIncident] = useState<FloodIncident | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState('');
   const [taskInput, setTaskInput] = useState('');
   const [transitionBusy, setTransitionBusy] = useState(false);
@@ -141,8 +144,15 @@ export default function EmergencyWorkspace() {
   } | null>(null);
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
   const explainSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+
+  const selectedIncident = useMemo(
+    () => (selectedIncidentId ? incidents.find((i) => i.id === selectedIncidentId) ?? null : null),
+    [incidents, selectedIncidentId]
+  );
 
   const refreshWorld = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     setBackendError(null);
     try {
@@ -155,6 +165,7 @@ export default function EmergencyWorkspace() {
         ),
         fetchSystemHealth().catch(() => null),
       ]);
+      if (refreshSeqRef.current !== seq) return;
       if (healthRes) setSystemHealth(healthRes);
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
@@ -178,6 +189,7 @@ export default function EmergencyWorkspace() {
           })),
           fetchAuditLog(60),
         ]);
+      if (refreshSeqRef.current !== seq) return;
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
@@ -186,11 +198,8 @@ export default function EmergencyWorkspace() {
       setReports(adminRepRes.reports);
       setSensors(sensRes.sensors);
       setAuditEntries(auditRes.entries);
-      if (selectedIncident) {
-        const refreshed = incRes.find((i) => i.id === selectedIncident.id);
-        if (refreshed) setSelectedIncident(refreshed);
-      }
     } catch (err) {
+      if (refreshSeqRef.current !== seq) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setAuthenticated(false);
       } else {
@@ -199,13 +208,21 @@ export default function EmergencyWorkspace() {
         );
       }
     } finally {
-      setLoading(false);
+      if (refreshSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [offlineMode, selectedIncident]);
+  }, [offlineMode]);
 
   useEffect(() => {
     refreshWorld();
   }, [refreshWorld]);
+
+  useWorkspacePolling({
+    enabled: authenticated,
+    intervalMs: 30000,
+    onRefresh: refreshWorld,
+  });
 
   useEffect(() => {
     if (!authenticated) return;
@@ -269,7 +286,7 @@ export default function EmergencyWorkspace() {
         operatorNotes: noteInput.trim() || undefined,
       });
       setIncidents((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-      setSelectedIncident(updated);
+      setSelectedIncidentId(updated.id);
       setNoteInput('');
       setTaskInput('');
       setToast({
@@ -303,7 +320,8 @@ export default function EmergencyWorkspace() {
       });
       setToast({ msg: `Incident ticket ${created.id} created.`, tone: 'success' });
       setActiveTab('incidents');
-      setSelectedIncident(created);
+      setIncidents((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
+      setSelectedIncidentId(created.id);
       await refreshWorld();
     } catch (err) {
       setToast({
@@ -387,6 +405,19 @@ export default function EmergencyWorkspace() {
       authError={authError}
       toast={toast}
       onDismissToast={() => setToast(null)}
+      workspaceNotificationScope="emergency"
+      onNavigateNotification={(item: InAppNotificationItem) => {
+        if (item.incidentId) {
+          setSelectedIncidentId(item.incidentId);
+          setActiveTab('incidents');
+        } else if (item.category === 'road_closure') {
+          setActiveTab('routes');
+        } else if (item.category === 'incident') {
+          setActiveTab('incidents');
+        } else {
+          setActiveTab('overview');
+        }
+      }}
     >
       {backendError && <ErrorBanner message={backendError} onRetry={refreshWorld} />}
 
@@ -401,6 +432,8 @@ export default function EmergencyWorkspace() {
                 title="Emergency Situational Overview"
                 subtitle="Live operational screening counters sourced directly from reports, triage incidents, and hospital approach graph calculations."
               />
+
+              <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide />
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <MetricCard
@@ -598,7 +631,7 @@ export default function EmergencyWorkspace() {
                       <button
                         key={inc.id}
                         type="button"
-                        onClick={() => setSelectedIncident(inc)}
+                        onClick={() => setSelectedIncidentId(inc.id)}
                         className={`w-full text-left rounded-2xl border bg-white p-4 shadow-sm transition-colors space-y-2 ${
                           selectedIncident?.id === inc.id
                             ? 'border-[#176B70] ring-1 ring-[#176B70]'
@@ -872,8 +905,48 @@ export default function EmergencyWorkspace() {
 
                   {routeError && <ErrorBanner message={routeError} />}
 
+                  {routeResult && routeResult.coverageSupported && !routeResult.safeRoute && (
+                    <div className="rounded-xl border border-[#C65B50]/50 bg-[#FCEBE9] p-3.5 text-xs text-[#8A2E25] space-y-2">
+                      <div className="font-bold">
+                        {routeResult.noSafeRouteReason ||
+                          'No safe route found with currently available road information.'}
+                      </div>
+                      {routeResult.excludedBlockedSegments &&
+                        routeResult.excludedBlockedSegments.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="font-semibold">
+                              Excluded Verified Closures ({routeResult.excludedBlockedCount ?? 0}):
+                            </div>
+                            {routeResult.excludedBlockedSegments.slice(0, 4).map((b, i) => (
+                              <div key={`${b.edgeId}-${i}`} className="bg-white rounded px-2 py-1 border border-[#C65B50]/30">
+                                <strong>{b.segmentName}:</strong> {b.reason}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      {routeResult.standardRoute && (
+                        <div className="rounded-lg border border-[#D69A35]/60 bg-[#FDF5E6] p-2.5 text-[#85580A]">
+                          <div className="font-bold uppercase">
+                            {routeResult.standardRoute.unscreenedWarning ||
+                              'Not safety-screened — closures or hazards may make this route unsafe.'}
+                          </div>
+                          <div className="font-mono mt-0.5 tabular-nums">
+                            Unscreened reference: {routeResult.standardRoute.distanceKm} km • ~
+                            {routeResult.standardRoute.etaMinutes} min • Blocked:{' '}
+                            {routeResult.standardRoute.blockedSegmentsCount ?? 0}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {routeResult && routeResult.safeRoute && routeResult.standardRoute && (
                     <div className="space-y-3 pt-2 border-t border-[#DCE4E9] text-xs">
+                      {(routeResult.excludedBlockedCount ?? 0) > 0 && (
+                        <div className="rounded-lg bg-[#E6F4F4] border border-[#176B70]/35 px-3 py-2 text-[#115256] font-semibold">
+                          Excluded {routeResult.excludedBlockedCount} verified closure/blocking segment(s) cleanly.
+                        </div>
+                      )}
                       <div className="rounded-xl bg-[#E6F4F4] border border-[#176B70]/30 p-3">
                         <div className="font-semibold text-[#115256]">
                           Lower Estimated Exposure Candidate
@@ -884,7 +957,9 @@ export default function EmergencyWorkspace() {
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#F8FAFB] border border-[#DCE4E9] p-3">
-                        <div className="font-semibold text-[#102A43]">Fastest Available Candidate</div>
+                        <div className="font-semibold text-[#102A43]">
+                          Fastest Reference ({routeResult.standardRoute.unscreenedWarning ? 'Unscreened' : 'Standard'})
+                        </div>
                         <div className="font-mono text-sm text-[#627586] mt-1 tabular-nums">
                           {routeResult.standardRoute.distanceKm} km • ~
                           {routeResult.standardRoute.etaMinutes} min • Max Risk{' '}
@@ -935,6 +1010,7 @@ export default function EmergencyWorkspace() {
                 title="Emergency Situation Map"
                 subtitle="Toggle operational layers and inspect corridor provenance."
               />
+              <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide />
               <div className="flex flex-wrap gap-2 text-xs">
                 {(
                   [

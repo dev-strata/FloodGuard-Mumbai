@@ -26,7 +26,9 @@ import type {
   FloodArchiveEvent,
   FloodIncident,
   HotspotStatus,
+  InAppNotificationItem,
   IncidentStatus,
+  NotificationDeliveryAuditResponse,
   RiskCategory,
   RiskGridResponse,
   ScenarioCompareResponse,
@@ -48,6 +50,7 @@ import {
   fetchFloodArchive,
   fetchHotspots,
   fetchIncidents,
+  fetchNotificationDeliveriesAudit,
   fetchOperatorSession,
   fetchRiskGrid,
   fetchSimulatedSensors,
@@ -61,6 +64,8 @@ import {
 } from '@/lib/api';
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
+import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
+import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import MapCanvas from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
 import OperatorShell, { type OperatorNavItem } from '@/components/operator/OperatorShell';
@@ -127,6 +132,7 @@ export default function CivicWorkspace() {
   const [archiveEvents, setArchiveEvents] = useState<FloodArchiveEvent[]>([]);
   const [evaluation, setEvaluation] = useState<EvaluationMetricsResponse | null>(null);
   const [auditData, setAuditData] = useState<AuditLogResponse | null>(null);
+  const [notifyAudit, setNotifyAudit] = useState<NotificationDeliveryAuditResponse | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -140,13 +146,13 @@ export default function CivicWorkspace() {
   const [triageWardFilter, setTriageWardFilter] = useState('all');
   const [triageStatusFilter, setTriageStatusFilter] = useState('all');
   const [triageSort, setTriageSort] = useState<'newest' | 'severity'>('newest');
-  const [selectedIncident, setSelectedIncident] = useState<FloodIncident | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [triageNote, setTriageNote] = useState('');
   const [triageTask, setTriageTask] = useState('');
   const [observedOutcome, setObservedOutcome] = useState(false);
 
   // Verification selection & mandatory reason for reject
-  const [selectedReport, setSelectedReport] = useState<CitizenFloodReport | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [verifyNote, setVerifyNote] = useState('');
   const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
 
@@ -166,21 +172,47 @@ export default function CivicWorkspace() {
   } | null>(null);
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
   const explainSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+
+  const selectedReport = useMemo(
+    () => (selectedReportId ? reports.find((r) => r.id === selectedReportId) : undefined) ?? reports[0] ?? null,
+    [reports, selectedReportId]
+  );
+
+  const selectedIncident = useMemo(
+    () => (selectedIncidentId ? incidents.find((i) => i.id === selectedIncidentId) ?? null : null),
+    [incidents, selectedIncidentId]
+  );
+
+  const activeSimRainfall = sim.enabled ? sim.rainfallMmHr : undefined;
+  const activeSimDuration = sim.enabled ? sim.rainfallDurationHours : undefined;
+  const activeSimTide = sim.enabled ? sim.tideHeightM : undefined;
+  const activeSimDrain = sim.enabled ? sim.drainageEfficiencyPct : undefined;
+  const activeSimBoost = sim.enabled ? sim.drainInterventionBoostPct : undefined;
 
   const queryParams = useMemo(
     () => ({
-      rainfallMmHr: sim.enabled ? sim.rainfallMmHr : undefined,
-      rainfallDurationHours: sim.enabled ? sim.rainfallDurationHours : undefined,
-      tideHeightM: sim.enabled ? sim.tideHeightM : undefined,
-      drainageEfficiencyPct: sim.enabled ? sim.drainageEfficiencyPct : undefined,
-      drainInterventionBoostPct: sim.enabled ? sim.drainInterventionBoostPct : undefined,
+      rainfallMmHr: activeSimRainfall,
+      rainfallDurationHours: activeSimDuration,
+      tideHeightM: activeSimTide,
+      drainageEfficiencyPct: activeSimDrain,
+      drainInterventionBoostPct: activeSimBoost,
       offlineMode,
       includeSimulated: sim.enabled,
     }),
-    [sim, offlineMode]
+    [
+      activeSimRainfall,
+      activeSimDuration,
+      activeSimTide,
+      activeSimDrain,
+      activeSimBoost,
+      offlineMode,
+      sim.enabled,
+    ]
   );
 
   const refreshWorld = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     setBackendError(null);
     try {
@@ -193,6 +225,7 @@ export default function CivicWorkspace() {
         ),
         fetchSystemHealth().catch(() => null),
       ]);
+      if (refreshSeqRef.current !== seq) return;
       if (healthRes) setSystemHealth(healthRes);
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
@@ -212,6 +245,7 @@ export default function CivicWorkspace() {
         archRes,
         evalRes,
         audRes,
+        notifyAudRes,
       ] = await Promise.all([
         fetchRiskGrid(queryParams),
         fetchHotspots(queryParams),
@@ -225,7 +259,9 @@ export default function CivicWorkspace() {
         fetchFloodArchive(),
         fetchEvaluationMetrics(),
         fetchAuditLog(80),
+        fetchNotificationDeliveriesAudit(50).catch(() => null),
       ]);
+      if (refreshSeqRef.current !== seq) return;
 
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
@@ -238,26 +274,30 @@ export default function CivicWorkspace() {
       setArchiveEvents(archRes.events);
       setEvaluation(evalRes);
       setAuditData(audRes);
+      setNotifyAudit(notifyAudRes);
 
-      if (!sim.enabled) {
-        setSim((prev) => ({
-          ...prev,
-          rainfallMmHr: gridRes.telemetry.rainfallMmHr,
-          tideHeightM: gridRes.telemetry.tideHeightM,
-          drainageEfficiencyPct: gridRes.telemetry.drainageEfficiencyPct,
-        }));
-      }
-      if (selectedReport) {
-        const refRep = adminReps.reports.find((r) => r.id === selectedReport.id);
-        if (refRep) setSelectedReport(refRep);
-      } else if (adminReps.reports.length > 0) {
-        setSelectedReport(adminReps.reports[0]);
-      }
-      if (selectedIncident) {
-        const refInc = incRes.find((i) => i.id === selectedIncident.id);
-        if (refInc) setSelectedIncident(refInc);
+      if (!queryParams.includeSimulated) {
+        setSim((prev) => {
+          const nextRain = gridRes.telemetry.rainfallMmHr ?? prev.rainfallMmHr;
+          const nextTide = gridRes.telemetry.tideHeightM ?? prev.tideHeightM;
+          const nextDrain = gridRes.telemetry.drainageEfficiencyPct;
+          if (
+            prev.rainfallMmHr === nextRain &&
+            prev.tideHeightM === nextTide &&
+            prev.drainageEfficiencyPct === nextDrain
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            rainfallMmHr: nextRain,
+            tideHeightM: nextTide,
+            drainageEfficiencyPct: nextDrain,
+          };
+        });
       }
     } catch (err) {
+      if (refreshSeqRef.current !== seq) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setAuthenticated(false);
       } else {
@@ -266,13 +306,21 @@ export default function CivicWorkspace() {
         );
       }
     } finally {
-      setLoading(false);
+      if (refreshSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [queryParams, sim.enabled, selectedReport, selectedIncident]);
+  }, [queryParams]);
 
   useEffect(() => {
     refreshWorld();
   }, [refreshWorld]);
+
+  useWorkspacePolling({
+    enabled: authenticated,
+    intervalMs: 45000,
+    onRefresh: refreshWorld,
+  });
 
   useEffect(() => {
     if (!authenticated) return;
@@ -341,7 +389,8 @@ export default function CivicWorkspace() {
         targetStatus,
         verifyNote.trim()
       );
-      setSelectedReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setSelectedReportId(updated.id);
       setVerifyNote('');
       setConfirmRejectOpen(false);
       setToast({
@@ -371,7 +420,8 @@ export default function CivicWorkspace() {
             ? observedOutcome
             : null,
       });
-      setSelectedIncident(updated);
+      setIncidents((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      setSelectedIncidentId(updated.id);
       setTriageNote('');
       setTriageTask('');
       setToast({ msg: `Incident ${updated.id} moved to ${targetStatus}.`, tone: 'success' });
@@ -404,7 +454,8 @@ export default function CivicWorkspace() {
       });
       setToast({ msg: `Incident ${inc.id} created from hotspot screening.`, tone: 'success' });
       setActiveTab('triage');
-      setSelectedIncident(inc);
+      setIncidents((prev) => [inc, ...prev.filter((i) => i.id !== inc.id)]);
+      setSelectedIncidentId(inc.id);
       await refreshWorld();
     } catch (err) {
       setToast({
@@ -544,6 +595,18 @@ export default function CivicWorkspace() {
       authError={authError}
       toast={toast}
       onDismissToast={() => setToast(null)}
+      workspaceNotificationScope="civic"
+      onNavigateNotification={(item: InAppNotificationItem) => {
+        if (item.incidentId) {
+          setSelectedIncidentId(item.incidentId);
+          setActiveTab('triage');
+        } else if (item.reportId) {
+          setSelectedReportId(item.reportId);
+          setActiveTab('verification');
+        } else {
+          setActiveTab('overview');
+        }
+      }}
     >
       {backendError && <ErrorBanner message={backendError} onRetry={refreshWorld} />}
 
@@ -558,6 +621,8 @@ export default function CivicWorkspace() {
                 title="Greater Mumbai Civic Screening Overview"
                 subtitle="Arterial-backbone coverage only (1,183 nodes / 1,968 edges). Local stormwater drain capacity is unmapped."
               />
+
+              <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide />
 
               <div className="rounded-xl border border-[#DCE4E9] bg-white p-3.5 text-xs text-[#627586]">
                 <strong className="text-[#102A43]">Geographic Coverage Disclosure:</strong> Mapped arterial corridors only ({riskGrid?.summary.uncertainDrainageSegments ?? 1968} corridors with unknown underground drainage capacity). Metrics reflect screened arterial segments, not citywide residential lane saturation.
@@ -722,7 +787,7 @@ export default function CivicWorkspace() {
                       <button
                         key={inc.id}
                         type="button"
-                        onClick={() => setSelectedIncident(inc)}
+                        onClick={() => setSelectedIncidentId(inc.id)}
                         className={`w-full text-left rounded-2xl border bg-white p-4 shadow-sm space-y-2 ${
                           selectedIncident?.id === inc.id
                             ? 'border-[#176B70] ring-1 ring-[#176B70]'
@@ -861,7 +926,7 @@ export default function CivicWorkspace() {
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => setSelectedReport(r)}
+                        onClick={() => setSelectedReportId(r.id)}
                         className={`w-full text-left rounded-2xl border bg-white p-3.5 shadow-sm space-y-1.5 ${
                           selectedReport?.id === r.id
                             ? 'border-[#176B70] ring-1 ring-[#176B70]'
@@ -1171,6 +1236,8 @@ export default function CivicWorkspace() {
                   All parameters below synchronize across scenario comparison, map corridors, and ExplainPopup.
                 </span>
               </div>
+
+              <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide />
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-5 space-y-4">
@@ -1557,10 +1624,74 @@ export default function CivicWorkspace() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
-                )}
+                    </table>
+                  )}
+                </div>
+
+                {/* Notification & Expo Push Delivery Audit */}
+                <div className="rounded-2xl border border-[#DCE4E9] bg-white shadow-sm overflow-x-auto">
+                  <div className="px-4 py-3 border-b border-[#DCE4E9] flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#102A43]">
+                    <div className="flex items-center gap-2">
+                      <Radio className="w-4 h-4 text-[#176B70]" />
+                      <span>
+                        Notification &amp; Expo Push Delivery Audit ({notifyAudit?.deliveries.length ?? 0})
+                      </span>
+                    </div>
+                    {notifyAudit?.deliverySummary && (
+                      <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                        {Object.entries(notifyAudit.deliverySummary).map(([statusKey, countVal]) => (
+                          <span
+                            key={statusKey}
+                            className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#334155]"
+                          >
+                            {statusKey}: {countVal}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {!notifyAudit || notifyAudit.deliveries.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[#627586]">
+                      No notification or push delivery records yet.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F8FAFB] border-b border-[#DCE4E9] text-[#627586] uppercase">
+                        <tr>
+                          <th className="px-4 py-2.5">Updated</th>
+                          <th className="px-4 py-2.5">Channel</th>
+                          <th className="px-4 py-2.5">Recipient Scope</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5">Attempts</th>
+                          <th className="px-4 py-2.5">Ticket / Error</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#DCE4E9]">
+                        {notifyAudit.deliveries.slice(0, 25).map((deliv) => (
+                          <tr key={deliv.id} className="hover:bg-[#F8FAFB]">
+                            <td className="px-4 py-2.5 font-mono tabular-nums whitespace-nowrap text-[#627586]">
+                              {formatRelativeIstTime(deliv.delivered_at || deliv.last_attempt_at || deliv.created_at)}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-semibold text-[#102A43]">
+                              {deliv.channel}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#627586]">
+                              {deliv.expo_receipt_id ? `receipt ${deliv.expo_receipt_id.slice(0, 10)}` : 'n/a'}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-semibold text-[#176B70]">
+                              {deliv.delivery_status}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono">{deliv.attempt_count}</td>
+                            <td className="px-4 py-2.5 font-mono text-[#172B3A]">
+                              {deliv.expo_ticket_id || deliv.last_error || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               </div>
-            </div>
           )}
         </>
       )}

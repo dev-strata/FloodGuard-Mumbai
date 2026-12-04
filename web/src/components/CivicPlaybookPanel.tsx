@@ -142,7 +142,9 @@ export default function CivicPlaybookPanel({
             Tidal Lock Outfall Statuses
           </span>
           <span className="font-mono text-[10px]">
-            {playbook.telemetry.tideHeightM.toFixed(2)}m{' '}
+            {playbook.telemetry.tideHeightM !== null
+              ? `${playbook.telemetry.tideHeightM.toFixed(2)}m`
+              : 'Tide N/A'}{' '}
             {playbook.telemetry.tidalLockActive ? 'LOCKED' : 'FREE'}
           </span>
         </div>

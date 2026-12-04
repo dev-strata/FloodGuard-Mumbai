@@ -49,6 +49,13 @@ export default function MapNavigateScreen({
   });
   const [destIdx, setDestIdx] = useState(6);
   const [route, setRoute] = useState<RouteResponse | null>(null);
+  const [routeCacheMeta, setRouteCacheMeta] = useState<{
+    isCached: boolean;
+    cachedAt: string | null;
+    ageMinutes: number | null;
+    freshlyScreened: boolean;
+  } | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mapLoadError, setMapLoadError] = useState(false);
   const [sheetMode, setSheetMode] = useState<'collapsed' | 'medium' | 'expanded'>('medium');
@@ -72,21 +79,43 @@ export default function MapNavigateScreen({
 
   const handleComputeRoute = async () => {
     setLoading(true);
+    setRouteError(null);
+    const reqPayload = {
+      originLat: origin.lat,
+      originLng: origin.lng,
+      destLat: dest.lat,
+      destLng: dest.lng,
+      vehicleType: vehicle,
+      offlineMode,
+      allowSimulated: false,
+    };
     try {
-      const res = await calculateMobileRoute({
-        originLat: origin.lat,
-        originLng: origin.lng,
-        destLat: dest.lat,
-        destLng: dest.lng,
-        vehicleType: vehicle,
-        offlineMode,
-        allowSimulated: false,
-      });
+      const res = await calculateMobileRoute(reqPayload);
       setRoute(res);
-      await saveCachedRoute(res);
+      setRouteCacheMeta({
+        isCached: false,
+        cachedAt: res.telemetry?.updatedAt || null,
+        ageMinutes: res.telemetry?.provenance?.ageMinutes ?? 0,
+        freshlyScreened: true,
+      });
+      await saveCachedRoute(reqPayload, res);
     } catch {
-      const cached = await loadCachedRoute();
-      if (cached) setRoute(cached);
+      const cached = await loadCachedRoute(reqPayload, { maxAgeMinutes: 30 });
+      if (cached) {
+        setRoute(cached.data);
+        setRouteCacheMeta({
+          isCached: true,
+          cachedAt: cached.cachedAt,
+          ageMinutes: cached.ageMinutes,
+          freshlyScreened: false,
+        });
+      } else {
+        setRoute(null);
+        setRouteCacheMeta(null);
+        setRouteError(
+          'Offline or backend unreachable, and no fresh cached route matches this origin, destination, and vehicle.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -163,10 +192,26 @@ export default function MapNavigateScreen({
             onRetrySync={onRetrySync}
           />
 
-          <VehicleSelector selected={vehicle} onSelect={setVehicle} />
+          <VehicleSelector
+            selected={vehicle}
+            onSelect={(v) => {
+              setVehicle(v);
+              setRoute(null);
+              setRouteCacheMeta(null);
+              setRouteError(null);
+            }}
+          />
 
           <View style={styles.routeControls}>
-            <TouchableOpacity onPress={useCurrentGps} style={styles.locBtn}>
+            <TouchableOpacity
+              onPress={() => {
+                setRoute(null);
+                setRouteCacheMeta(null);
+                setRouteError(null);
+                useCurrentGps();
+              }}
+              style={styles.locBtn}
+            >
               <Text style={styles.locLabel}>ORIGIN (TAP FOR GPS)</Text>
               <Text numberOfLines={1} style={styles.locValue}>
                 {origin.name}
@@ -174,7 +219,12 @@ export default function MapNavigateScreen({
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => setDestIdx((i) => (i + 1) % MUMBAI_HOSPITALS_META.length)}
+              onPress={() => {
+                setDestIdx((i) => (i + 1) % MUMBAI_HOSPITALS_META.length);
+                setRoute(null);
+                setRouteCacheMeta(null);
+                setRouteError(null);
+              }}
               style={styles.locBtn}
             >
               <Text style={styles.locLabelDest}>DESTINATION (TAP TO CYCLE)</Text>
@@ -197,7 +247,13 @@ export default function MapNavigateScreen({
             )}
           </TouchableOpacity>
 
-          {route && <RouteSummaryCard route={route} />}
+          {routeError && (
+            <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: '#FCEBE9', borderWidth: 1, borderColor: '#C65B50' }}>
+              <Text style={{ color: '#8A2E25', fontSize: 12, fontWeight: '600' }}>{routeError}</Text>
+            </View>
+          )}
+
+          {route && <RouteSummaryCard route={route} cacheMeta={routeCacheMeta} />}
         </ScrollView>
       </View>
     </View>

@@ -242,7 +242,11 @@ export default function MapCanvas({
         id: 'risk-grid-observed-lines',
         type: 'line',
         source: 'risk-grid',
-        filter: ['in', ['get', 'evidenceStatus'], ['literal', ['corroborated', 'verified']]],
+        filter: [
+          'all',
+          ['in', ['get', 'evidenceStatus'], ['literal', ['corroborated', 'verified']]],
+          ['!=', ['get', 'isHardBlocked'], true],
+        ],
         layout: {
           'line-cap': 'round',
           'line-join': 'round',
@@ -252,6 +256,24 @@ export default function MapCanvas({
           'line-color': lineColorExpr,
           'line-width': 5.6,
           'line-opacity': 0.95,
+        },
+      });
+      // Operator-verified hard road closures / blocking incidents
+      map.addLayer({
+        id: 'risk-grid-blocked-lines',
+        type: 'line',
+        source: 'risk-grid',
+        filter: ['==', ['get', 'isHardBlocked'], true],
+        layout: {
+          'line-cap': 'butt',
+          'line-join': 'round',
+          visibility: d.layersCfg.verifiedIncidents ? 'visible' : 'none',
+        },
+        paint: {
+          'line-color': '#991B1B',
+          'line-width': 7.0,
+          'line-dasharray': [1.5, 1.0],
+          'line-opacity': 0.98,
         },
       });
     } else {
@@ -277,6 +299,13 @@ export default function MapCanvas({
         'visibility',
         d.layersCfg.corroborated || d.layersCfg.verifiedIncidents ? 'visible' : 'none'
       );
+      if (map.getLayer('risk-grid-blocked-lines')) {
+        map.setLayoutProperty(
+          'risk-grid-blocked-lines',
+          'visibility',
+          d.layersCfg.verifiedIncidents ? 'visible' : 'none'
+        );
+      }
     }
 
     // 2. Facility screening delay zones (Emergency/Civic)

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.services.automation import outbox_store
 from app.services.incidents import InvalidTransitionError, incident_store
 from app.services.security import require_operator
 from app.services.storage_utils import DatabasePersistenceError
@@ -24,7 +25,7 @@ class CreateIncidentBody(BaseModel):
     severity: Literal["low", "moderate", "high", "severe"] = "high"
     triggerReason: str = Field(default="Operator/Corroborated alert", max_length=300)
     evidenceClassification: Literal["predicted_risk", "reported", "corroborated", "verified"] = "predicted_risk"
-    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline", "invalid_timestamp"] = "live"
+    dataFreshness: Literal["live", "cached", "stale", "simulated", "offline", "unavailable", "invalid_timestamp"] = "live"
     linkedReportIds: list[str] = Field(default_factory=list)
     linkedSensorIds: list[str] = Field(default_factory=list)
     assignedTask: str = Field(default="", max_length=200)
@@ -61,6 +62,19 @@ async def create_incident(body: CreateIncidentBody):
         inc = incident_store.create_incident(body.model_dump(), actor="civic_operator")
     except DatabasePersistenceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if not inc.get("isSimulated"):
+        outbox_store.enqueue_event(
+            event_key=f"incident.created:{inc['id']}",
+            event_type="incident.created",
+            entity_id=inc["id"],
+            payload={
+                "incidentId": inc["id"],
+                "ward": inc.get("ward"),
+                "severity": inc.get("severity"),
+                "status": inc.get("status"),
+                "evidenceClassification": inc.get("evidenceClassification"),
+            },
+        )
     return {"incident": inc}
 
 
@@ -83,4 +97,16 @@ async def transition_incident(incident_id: str, body: TransitionIncidentBody):
 
     if not updated:
         raise HTTPException(status_code=404, detail="Incident not found")
+    if body.targetStatus == "resolved" and not updated.get("isSimulated"):
+        outbox_store.enqueue_event(
+            event_key=f"incident.resolved:{incident_id}",
+            event_type="incident.resolved",
+            entity_id=incident_id,
+            payload={
+                "incidentId": incident_id,
+                "ward": updated.get("ward"),
+                "status": updated.get("status"),
+                "resolvedAt": updated.get("resolvedAt"),
+            },
+        )
     return {"incident": updated}

@@ -83,21 +83,27 @@ export default function HomeScreen({
         ) : null}
 
         <Text style={styles.caption}>
-          Heuristic risk screening only — not flood probability or water depth. Freshness:{' '}
-          {(telemetry?.provenance?.status || 'offline').toUpperCase()} ({telemetry?.source || 'cache'}).
+          Heuristic risk screening only — not flood probability or water depth. Mumbai ref. weather:{' '}
+          {(telemetry?.provenance?.status || 'unavailable').toUpperCase()} ({telemetry?.source || 'unavailable'}).
         </Text>
 
         {telemetry && (
           <View style={styles.metricRow}>
             <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Rainfall (1h / +6h NWP)</Text>
+              <Text style={styles.metricLabel}>Mumbai Ref. Rain (1h / +6h NWP)</Text>
               <Text style={styles.metricVal}>
-                {telemetry.rainfall1hMm.toFixed(1)} / +{telemetry.forecastNext6hMm.toFixed(0)} mm
+                {telemetry.rainfallAvailable && telemetry.rainfall1hMm !== null
+                  ? `${telemetry.rainfall1hMm.toFixed(1)} / +${(telemetry.forecastNext6hMm ?? 0).toFixed(0)} mm`
+                  : 'Unavailable'}
               </Text>
             </View>
             <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Sea-Level Context</Text>
-              <Text style={styles.metricVal}>{telemetry.tideHeightM.toFixed(2)} m</Text>
+              <Text style={styles.metricLabel}>Sea-Level Context (Prov.)</Text>
+              <Text style={styles.metricVal}>
+                {telemetry.marineAvailable && telemetry.tideHeightM !== null
+                  ? `${telemetry.tideHeightM.toFixed(2)} m`
+                  : 'Unavailable'}
+              </Text>
             </View>
           </View>
         )}

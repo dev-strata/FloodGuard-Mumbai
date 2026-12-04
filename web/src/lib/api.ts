@@ -12,6 +12,11 @@ import type {
   HotspotsResponse,
   IncidentStatus,
   MedicalIsolationResponse,
+  NotificationDeliveryAuditResponse,
+  NotificationInboxResponse,
+  NotificationPreferences,
+  NotificationStatusResponse,
+  NotificationWorkspace,
   PublicIncidentSummary,
   RiskCategory,
   RiskGridResponse,
@@ -190,6 +195,7 @@ export async function submitCitizenReport(
 export async function submitCitizenReportWithMeta(
   payload: CreateReportPayload
 ): Promise<{ report: CitizenFloodReport; trackingToken: string; deduplicated: boolean }> {
+  await ensureNotificationSessionOnce().catch(() => null);
   return fetchJson<{ report: CitizenFloodReport; trackingToken: string; deduplicated: boolean }>(
     `${API_BASE_URL}/api/reports`,
     {
@@ -364,4 +370,145 @@ export async function fetchBackendHealth(): Promise<{
   persistence?: { degraded?: boolean; lastError?: string | null };
 }> {
   return fetchJson(`${API_BASE_URL}/health`);
+}
+
+// =====================================================================
+// IN-APP NOTIFICATION CENTRE & OPT-IN PREFERENCES API
+// =====================================================================
+
+let _notifySessionPromise: Promise<NotificationStatusResponse> | null = null;
+
+export async function initNotificationSession(): Promise<NotificationStatusResponse> {
+  return fetchJson<NotificationStatusResponse>(`${API_BASE_URL}/api/notifications/session`, {
+    method: 'POST',
+  });
+}
+
+export async function ensureNotificationSessionOnce(): Promise<NotificationStatusResponse> {
+  if (!_notifySessionPromise) {
+    _notifySessionPromise = initNotificationSession().catch((err) => {
+      _notifySessionPromise = null;
+      throw err;
+    });
+  }
+  return _notifySessionPromise;
+}
+
+export async function resetNotificationSession(): Promise<void> {
+  _notifySessionPromise = null;
+  await fetchJson(`${API_BASE_URL}/api/notifications/session/reset`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchNotificationStatus(): Promise<NotificationStatusResponse> {
+  return fetchJson<NotificationStatusResponse>(`${API_BASE_URL}/api/notifications/devices/status`);
+}
+
+export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
+  const data = await fetchJson<{ preferences: NotificationPreferences }>(
+    `${API_BASE_URL}/api/notifications/preferences`
+  );
+  return data.preferences;
+}
+
+export async function updateNotificationPreferences(payload: {
+  notificationsEnabled?: boolean;
+  pushEnabled?: boolean;
+  subscribedWards?: string[];
+  enabledCategories?: string[];
+}): Promise<NotificationPreferences> {
+  const data = await fetchJson<{ preferences: NotificationPreferences }>(
+    `${API_BASE_URL}/api/notifications/preferences`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.preferences;
+}
+
+export async function fetchCitizenInbox(opts?: {
+  unreadOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<NotificationInboxResponse> {
+  const qs = new URLSearchParams();
+  if (opts?.unreadOnly) qs.set('unread_only', 'true');
+  if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+  if (opts?.offset !== undefined) qs.set('offset', String(opts.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchJson<NotificationInboxResponse>(`${API_BASE_URL}/api/notifications/inbox${suffix}`);
+}
+
+export async function markCitizenNotificationRead(notificationId: string): Promise<void> {
+  await fetchJson(
+    `${API_BASE_URL}/api/notifications/inbox/${encodeURIComponent(notificationId)}/read`,
+    { method: 'POST' }
+  );
+}
+
+export async function markAllCitizenNotificationsRead(): Promise<{ markedRead: number }> {
+  return fetchJson<{ markedRead: number }>(`${API_BASE_URL}/api/notifications/inbox/read-all`, {
+    method: 'POST',
+  });
+}
+
+export async function archiveCitizenNotification(notificationId: string): Promise<void> {
+  await fetchJson(
+    `${API_BASE_URL}/api/notifications/inbox/${encodeURIComponent(notificationId)}/archive`,
+    { method: 'POST' }
+  );
+}
+
+export async function fetchOperatorNotifications(opts?: {
+  workspace?: NotificationWorkspace | 'all';
+  unreadOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<NotificationInboxResponse> {
+  const qs = new URLSearchParams();
+  if (opts?.workspace) qs.set('workspace', opts.workspace);
+  if (opts?.unreadOnly) qs.set('unread_only', 'true');
+  if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+  if (opts?.offset !== undefined) qs.set('offset', String(opts.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchJson<NotificationInboxResponse>(`${API_BASE_URL}/api/notifications/operator${suffix}`);
+}
+
+export async function markOperatorNotificationRead(
+  notificationId: string,
+  workspace: NotificationWorkspace | 'all' = 'civic'
+): Promise<void> {
+  await fetchJson(
+    `${API_BASE_URL}/api/notifications/operator/${encodeURIComponent(notificationId)}/read?workspace=${encodeURIComponent(workspace)}`,
+    { method: 'POST' }
+  );
+}
+
+export async function markAllOperatorNotificationsRead(
+  workspace: NotificationWorkspace | 'all' = 'civic'
+): Promise<{ markedRead: number }> {
+  return fetchJson<{ markedRead: number }>(
+    `${API_BASE_URL}/api/notifications/operator/read-all?workspace=${encodeURIComponent(workspace)}`,
+    { method: 'POST' }
+  );
+}
+
+export async function archiveOperatorNotification(
+  notificationId: string,
+  workspace: NotificationWorkspace | 'all' = 'civic'
+): Promise<void> {
+  await fetchJson(
+    `${API_BASE_URL}/api/notifications/operator/${encodeURIComponent(notificationId)}/archive?workspace=${encodeURIComponent(workspace)}`,
+    { method: 'POST' }
+  );
+}
+
+export async function fetchNotificationDeliveriesAudit(
+  limit = 60
+): Promise<NotificationDeliveryAuditResponse> {
+  return fetchJson<NotificationDeliveryAuditResponse>(
+    `${API_BASE_URL}/api/notifications/admin/deliveries?limit=${limit}`
+  );
 }

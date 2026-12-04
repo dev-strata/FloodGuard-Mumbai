@@ -97,10 +97,14 @@ def compute_edge_hazard_cost(
 ) -> float:
     """
     Compute routing optimisation `effectiveExposureCost` (distinct from 0-100 `riskScore`).
-    May exceed 100 when evidence/uncertainty multipliers apply.
-    Simulated sensor correlation NEVER raises real-world live route cost unless
-    `allow_simulated=True` in explicit What-If mode.
+    Enforces hard exclusion ceiling (150.0) on verified closures/blocking incidents,
+    strong hazard penalties for verified/corroborated flood hazards, and conservative
+    risk bumps for unverified reports/unknown drainage without treating unverified
+    observations as hard road closures.
     """
+    if hydro.get("is_hard_blocked"):
+        return 150.0
+
     base_risk = float(hydro.get("risk_score", 0.0))
     ev_status = str(hydro.get("evidence_status", "predicted_risk"))
     freshness = str(hydro.get("data_freshness", "live"))
@@ -111,8 +115,8 @@ def compute_edge_hazard_cost(
     hand_m = float(hydro.get("hand_proxy_m", hydro.get("hand_m", edge.get("hand_proxy_m", edge.get("hand_m", 3.0)))))
 
     evidence_mult = {
-        "verified": 1.30,
-        "corroborated": 1.22,
+        "verified": 1.35,
+        "corroborated": 1.24,
         "reported": 1.08,
         "predicted_risk": 1.00,
     }.get(ev_status, 1.00)
@@ -123,7 +127,7 @@ def compute_edge_hazard_cost(
     uncertainty_add = 0.0
     if not drain_known and s_class != "bridge_deck":
         uncertainty_add += 8.0
-    if freshness in ("stale", "offline", "invalid_timestamp"):
+    if freshness in ("stale", "offline", "unavailable", "invalid_timestamp"):
         uncertainty_add += 6.0
     if s_class in ("tunnel", "underpass"):
         uncertainty_add += 10.0
@@ -134,8 +138,21 @@ def compute_edge_hazard_cost(
     if s_class != "bridge_deck" and hand_m < 2.0 and base_risk >= 25.0:
         uncertainty_add += 5.0
 
+    # Verified flood hazards and corroborated reports raise exposure explicitly even in light rain
+    if hydro.get("verified_hazards"):
+        uncertainty_add += 26.0
+    if hydro.get("corroborated_reports"):
+        uncertainty_add += 14.0
+    if hydro.get("incident_warnings"):
+        uncertainty_add += 12.0
+    if hydro.get("report_warnings"):
+        uncertainty_add += 6.0
+    if hydro.get("ambiguous_closures_nearby") and s_class != "bridge_deck":
+        uncertainty_add += 16.0
+
     if s_class == "bridge_deck":
-        return round(min(40.0, base_risk * 1.05 + (4.0 if freshness in ("stale", "offline") else 0.0)), 1)
+        deck_extra = 22.0 if hydro.get("verified_hazards") else 0.0
+        return round(min(150.0, max(0.0, min(40.0, base_risk * 1.05 + (4.0 if freshness in ("stale", "offline", "unavailable") else 0.0)) + deck_extra)), 1)
     return round(min(150.0, base_risk * evidence_mult + uncertainty_add), 1)
 
 
@@ -187,10 +204,12 @@ def _path_to_geometry_and_stats(
     max_exposure = 0.0
     weighted_exposure_sum = 0.0
     high_hazard_count = 0
+    blocked_segments_count = 0
     uncertain_drainage_count = 0
     stale_data_count = 0
     corroborated_count = 0
     warnings: list[dict[str, Any]] = []
+    excluded_reasons: list[str] = []
     turn_hints: list[str] = []
     seen_roads: set[str] = set()
 
@@ -228,12 +247,17 @@ def _path_to_geometry_and_stats(
 
         if not bool(hydro.get("drainage_capacity_known", False)):
             uncertain_drainage_count += 1
-        if freshness in ("stale", "offline", "invalid_timestamp"):
+        if freshness in ("stale", "offline", "unavailable", "invalid_timestamp"):
             stale_data_count += 1
         if ev_status in ("corroborated", "verified"):
             corroborated_count += 1
+        if hydro.get("is_hard_blocked"):
+            blocked_segments_count += 1
+            for br in hydro.get("block_reasons", []):
+                if br not in excluded_reasons:
+                    excluded_reasons.append(br)
 
-        if eff_hazard > max_screen_risk:
+        if hydro.get("is_hard_blocked") or eff_hazard > max_screen_risk:
             high_hazard_count += 1
             speed_factor = 0.22
         elif eff_hazard >= 45.0:
@@ -257,14 +281,25 @@ def _path_to_geometry_and_stats(
             )
             turn_hints.append(f"Via {road_name}{tag}")
 
-        if eff_hazard > max_screen_risk or severity in ("deep", "critical"):
+        seg_notes = (
+            list(hydro.get("block_reasons", []))
+            + list(hydro.get("verified_hazards", []))
+            + list(hydro.get("corroborated_reports", []))
+            + list(hydro.get("incident_warnings", []))
+            + list(hydro.get("report_warnings", []))
+            + [a.get("reason", "Ambiguous closure near corridor") for a in hydro.get("ambiguous_closures_nearby", [])]
+        )
+        if hydro.get("is_hard_blocked") or eff_hazard > max_screen_risk or severity in ("deep", "critical") or seg_notes:
             mid_lat = (float(g.nodes[u]["y"]) + float(g.nodes[v]["y"])) / 2.0
             mid_lng = (float(g.nodes[u]["x"]) + float(g.nodes[v]["x"])) / 2.0
-            msg = (
-                f"Exposure cost {eff_hazard:.0f} exceeds {vehicle_profile['label']} screening ceiling ({max_screen_risk:.0f})"
-                if eff_hazard > max_screen_risk
-                else f"Elevated risk ({risk_score:.0f}/100) — cautious speed"
-            )
+            if hydro.get("is_hard_blocked"):
+                msg = "; ".join(hydro.get("block_reasons", ["Verified road closure / blocking incident"]))
+            elif seg_notes:
+                msg = "; ".join(seg_notes[:2])
+            elif eff_hazard > max_screen_risk:
+                msg = f"Exposure cost {eff_hazard:.0f} exceeds {vehicle_profile['label']} screening ceiling ({max_screen_risk:.0f})"
+            else:
+                msg = f"Elevated risk ({risk_score:.0f}/100) — cautious speed"
             warnings.append(
                 {
                     "segmentName": road_name,
@@ -280,9 +315,16 @@ def _path_to_geometry_and_stats(
 
     avg_risk = round(weighted_risk_sum / max(1.0, total_dist_m), 1)
     avg_exposure = round(weighted_exposure_sum / max(1.0, total_dist_m), 1)
+    safety_screened = prefer_low_hazard and blocked_segments_count == 0 and high_hazard_count == 0
     return {
         "found": True,
         "strategy": strategy,
+        "safetyScreened": safety_screened,
+        "unscreenedWarning": (
+            None
+            if safety_screened
+            else "Not safety-screened — closures or hazards may make this route unsafe."
+        ),
         "distanceKm": round(total_dist_m / 1000.0, 2),
         "etaMinutes": max(2, int(round(total_time_s / 60.0))),
         "maxRiskScore": round(max_risk, 1),
@@ -290,15 +332,17 @@ def _path_to_geometry_and_stats(
         "maxExposureCost": round(max_exposure, 1),
         "avgExposureCost": avg_exposure,
         "highHazardSegments": high_hazard_count,
+        "blockedSegmentsCount": blocked_segments_count,
         "uncertainDrainageSegments": uncertain_drainage_count,
+        "unknownSegments": uncertain_drainage_count + stale_data_count,
         "staleDataSegments": stale_data_count,
         "corroboratedSegments": corroborated_count,
-        "meetsScreeningCriteria": high_hazard_count == 0,
+        "meetsScreeningCriteria": safety_screened,
         "geometry": {
             "type": "LineString",
             "coordinates": coords,
         },
-        "warnings": warnings[:8],
+        "warnings": warnings[:10],
         "turnHints": turn_hints[:7],
     }
 
@@ -325,12 +369,20 @@ def compute_vehicle_safe_and_standard_routes(
     def _disconnected_response(reason: str) -> dict[str, Any]:
         return {
             "coverageSupported": False,
+            "safeRouteFound": False,
+            "noSafeRouteReason": reason,
             "unsupportedReason": reason,
             "vehicleType": vehicle_type,
             "vehicleScreeningMaxRisk": max_screen_risk,
             "originSnapMeters": origin_snap_m,
             "destSnapMeters": dest_snap_m,
             "isSimulated": allow_simulated,
+            "excludedBlockedSegments": [],
+            "excludedBlockedCount": 0,
+            "routeLimitations": [
+                "No connected route could be established across covered arterial OSM segments; no route fabricated.",
+                "Local residential streets and live traffic speeds are not included in the arterial graph.",
+            ],
             "screeningAssumptions": [
                 "No connected route could be established across covered OSM arterial segments; no route fabricated."
             ],
@@ -340,6 +392,7 @@ def compute_vehicle_safe_and_standard_routes(
                 "detourExtraKm": 0.0,
                 "detourExtraMins": 0,
                 "avoidedHighHazardSegments": 0,
+                "avoidedBlockedSegments": 0,
                 "riskScoreReduction": 0.0,
                 "exposureCostReduction": 0.0,
             },
@@ -381,33 +434,45 @@ def compute_vehicle_safe_and_standard_routes(
     )
 
     is_multi = isinstance(g, nx.MultiDiGraph)
+    excluded_blocked: list[dict[str, Any]] = []
     if is_multi:
-        lower_hazard_edges = [
-            (u, v, k)
-            for u, v, k, ed in g.edges(keys=True, data=True)
-            if compute_edge_hazard_cost(ed, hydro_map[(u, v, k)], allow_simulated=allow_simulated) <= max_screen_risk
-        ]
+        all_iter = g.edges(keys=True, data=True)
     else:
-        lower_hazard_edges = [
-            (u, v)
-            for u, v, ed in g.edges(data=True)
-            if compute_edge_hazard_cost(ed, hydro_map[(u, v)], allow_simulated=allow_simulated) <= max_screen_risk
-        ]
+        all_iter = ((u, v, 0, ed) for u, v, ed in g.edges(data=True))
+
+    lower_hazard_edges = []
+    for u, v, k, ed in all_iter:
+        hkey = (u, v, k) if is_multi else (u, v)
+        hydro = hydro_map[hkey]
+        if hydro.get("is_hard_blocked"):
+            mid_lat = (float(g.nodes[u]["y"]) + float(g.nodes[v]["y"])) / 2.0
+            mid_lng = (float(g.nodes[u]["x"]) + float(g.nodes[v]["x"])) / 2.0
+            excluded_blocked.append(
+                {
+                    "edgeId": str(ed.get("edge_id", f"{u}__{v}")),
+                    "segmentName": str(ed.get("name", "Mumbai Road")),
+                    "reason": "; ".join(hydro.get("block_reasons", ["Verified closure"])),
+                    "evidenceStatus": str(hydro.get("evidence_status", "verified")),
+                    "lat": round(mid_lat, 6),
+                    "lng": round(mid_lng, 6),
+                }
+            )
+            continue
+        if compute_edge_hazard_cost(ed, hydro, allow_simulated=allow_simulated) <= max_screen_risk:
+            lower_hazard_edges.append((u, v, k) if is_multi else (u, v))
+
     passable_graph = g.edge_subgraph(lower_hazard_edges)
 
     def _edge_hazard_time(u: str, v: str, k: Any, ed: dict[str, Any]) -> float:
         base_t = _edge_standard_time(u, v, ed)
         h_key = (u, v, k) if is_multi else (u, v)
         eff_hazard = compute_edge_hazard_cost(ed, hydro_map[h_key], allow_simulated=allow_simulated)
-        # Every multiplier >= 1.0 so edge_weight >= standard_weight >= heuristic(u, v) ALWAYS holds
-        if eff_hazard > max_screen_risk:
-            return base_t * 250.0 + (eff_hazard - max_screen_risk) * 1500.0
         if eff_hazard > caution_risk:
             ratio = eff_hazard / max(1.0, max_screen_risk)
             return base_t * (1.0 + 3.2 * (ratio ** 2))
         s_class = str(ed.get("structure_class", "unclassified"))
         if s_class == "bridge_deck":
-            return base_t  # Admissible base travel time; non-bridge surfaces receive slight >= 1.0 preference penalty
+            return base_t
         return base_t * 1.08
 
     def hazard_weight(u: str, v: str, attr: dict[str, Any]) -> float:
@@ -415,63 +480,97 @@ def compute_vehicle_safe_and_standard_routes(
             return min(_edge_hazard_time(u, v, k, ed) for k, ed in attr.items())
         return _edge_hazard_time(u, v, 0, attr)
 
-    strategy = "lower_risk_candidate_route"
+    safe_route: dict[str, Any] | None = None
+    no_safe_route_reason: str | None = None
     try:
         if src in passable_graph and dst in passable_graph:
             safe_path = nx.astar_path(passable_graph, src, dst, heuristic=heuristic, weight=hazard_weight)
+            safe_route = _path_to_geometry_and_stats(
+                g, safe_path, hydro_map, vehicle_profile, "lower_risk_candidate_route",
+                prefer_low_hazard=True, allow_simulated=allow_simulated,
+            )
         else:
             raise nx.NetworkXNoPath()
     except (nx.NetworkXNoPath, nx.NodeNotFound):
-        strategy = "conservative_fallback"
-        try:
-            safe_path = nx.astar_path(g, src, dst, heuristic=heuristic, weight=hazard_weight)
-        except (nx.NetworkXNoPath, nx.NodeNotFound):
-            return _disconnected_response(
-                "No connected hazard-aware arterial path exists between selected endpoints."
-            )
+        safe_route = None
+        no_safe_route_reason = "No safe route found with currently available road information."
 
-    safe_route = _path_to_geometry_and_stats(
-        g, safe_path, hydro_map, vehicle_profile, strategy,
-        prefer_low_hazard=True, allow_simulated=allow_simulated,
-    )
-
-    if safe_route["geometry"]["coordinates"]:
+    if safe_route and safe_route["geometry"]["coordinates"]:
         safe_route["geometry"]["coordinates"].insert(0, [round(origin_lng, 6), round(origin_lat, 6)])
         safe_route["geometry"]["coordinates"].append([round(dest_lng, 6), round(dest_lat, 6)])
     if standard_route["geometry"]["coordinates"]:
         standard_route["geometry"]["coordinates"].insert(0, [round(origin_lng, 6), round(origin_lat, 6)])
         standard_route["geometry"]["coordinates"].append([round(dest_lng, 6), round(dest_lat, 6)])
 
-    detour_km = round(max(0.0, safe_route["distanceKm"] - standard_route["distanceKm"]), 2)
-    detour_mins = max(0, safe_route["etaMinutes"] - standard_route["etaMinutes"])
-    avoided_hazard = max(0, standard_route["highHazardSegments"] - safe_route["highHazardSegments"])
-    risk_reduction = round(max(0.0, standard_route["maxRiskScore"] - safe_route["maxRiskScore"]), 1)
-    exposure_reduction = round(max(0.0, standard_route["maxExposureCost"] - safe_route["maxExposureCost"]), 1)
+    # Explicitly tag unscreened standard route whenever closures or high hazards exist
+    standard_route["safetyScreened"] = False
+    standard_route["unscreenedWarning"] = "Not safety-screened — closures or hazards may make this route unsafe."
 
-    assumptions = [
+    if safe_route is not None:
+        detour_km = round(max(0.0, safe_route["distanceKm"] - standard_route["distanceKm"]), 2)
+        detour_mins = max(0, safe_route["etaMinutes"] - standard_route["etaMinutes"])
+        avoided_hazard = max(0, standard_route["highHazardSegments"] - safe_route["highHazardSegments"])
+        avoided_blocked = max(0, standard_route["blockedSegmentsCount"] - safe_route["blockedSegmentsCount"])
+        risk_reduction = round(max(0.0, standard_route["maxRiskScore"] - safe_route["maxRiskScore"]), 1)
+        exposure_reduction = round(max(0.0, standard_route["maxExposureCost"] - safe_route["maxExposureCost"]), 1)
+    else:
+        detour_km = 0.0
+        detour_mins = 0
+        avoided_hazard = 0
+        avoided_blocked = 0
+        risk_reduction = 0.0
+        exposure_reduction = 0.0
+
+    route_limitations = [
         f"{vehicle_profile['label']} screening ceiling: Effective Exposure Cost <= {max_screen_risk:.0f} (distinct from 0-100 riskScore).",
-        "Missing local drainage capacity adds an explicit +8.0 exposure penalty (never treated as dry/safe).",
-        "Hazard-aware screening route only — NOT a guarantee of road passability; road evidence may be incomplete or stale.",
+        "Arterial OSM backbone only (1,183 nodes / 1,968 edges) — residential side streets and live traffic speeds are not modelled.",
+        "Missing local SWD drainage capacity adds +8.0 exposure margin and never marks a road verified safe.",
+        "Operator-verified road closures and severe verified blocking incidents are strictly excluded from safe routing.",
     ]
+    ambiguous_seen: dict[str, dict[str, Any]] = {}
+    for h in hydro_map.values():
+        for amb in h.get("ambiguous_closures_nearby", []):
+            key_a = str(amb.get("id") or amb.get("label") or f"{amb.get('lat')},{amb.get('lng')}")
+            ambiguous_seen.setdefault(key_a, amb)
+    ambiguous_closures = list(ambiguous_seen.values())
+    if ambiguous_closures:
+        route_limitations.append(
+            f"{len(ambiguous_closures)} verified closure/subway alert(s) could not be mapped unambiguously to a single arterial OSM edge; nearby ground corridors carry caution penalties and manual verification is advised."
+        )
+    if any(
+        "live_weather_precipitation_unavailable" in (h.get("missing_inputs") or [])
+        or h.get("data_freshness") in ("stale", "unavailable", "invalid_timestamp")
+        for h in hydro_map.values()
+    ):
+        route_limitations.append(
+            "Weather forcing unavailable or stale — non-bridge corridors retain conservative terrain uncertainty and must not be assumed dry."
+        )
     if origin_snap_m > 350 or dest_snap_m > 350:
-        assumptions.append(
+        route_limitations.append(
             f"Snapped to mapped OSM road backbone (origin {origin_snap_m:.0f}m, destination {dest_snap_m:.0f}m in UTM 43N)."
         )
 
     return {
         "coverageSupported": True,
+        "safeRouteFound": safe_route is not None,
+        "noSafeRouteReason": no_safe_route_reason,
         "vehicleType": vehicle_type,
         "vehicleScreeningMaxRisk": max_screen_risk,
         "originSnapMeters": origin_snap_m,
         "destSnapMeters": dest_snap_m,
         "isSimulated": allow_simulated,
-        "screeningAssumptions": assumptions,
+        "excludedBlockedSegments": excluded_blocked[:25],
+        "excludedBlockedCount": len(excluded_blocked),
+        "ambiguousClosures": ambiguous_closures[:25],
+        "routeLimitations": route_limitations,
+        "screeningAssumptions": route_limitations,
         "safeRoute": safe_route,
         "standardRoute": standard_route,
         "comparison": {
             "detourExtraKm": detour_km,
             "detourExtraMins": detour_mins,
             "avoidedHighHazardSegments": avoided_hazard,
+            "avoidedBlockedSegments": avoided_blocked,
             "riskScoreReduction": risk_reduction,
             "exposureCostReduction": exposure_reduction,
         },

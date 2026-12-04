@@ -19,7 +19,11 @@ export default function OfflineBanner({
   queuedCount = 0,
   onRetrySync,
 }: OfflineBannerProps) {
-  const isOfflineSnapshot = offlineMode || sourceLabel === 'cached-monsoon-fallback';
+  const isOfflineSnapshot =
+    offlineMode ||
+    sourceLabel === 'unavailable' ||
+    sourceLabel === 'simulated-monsoon-demo' ||
+    sourceLabel === 'cached-monsoon-fallback';
   if (!isOfflineSnapshot && queuedCount === 0) {
     return null;
   }

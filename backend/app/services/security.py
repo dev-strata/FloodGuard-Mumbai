@@ -3,10 +3,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import secrets
 import time
 from collections import defaultdict, deque
+from urllib.parse import urlsplit
 
 from fastapi import Cookie, Header, HTTPException, Request, status
 
@@ -14,6 +16,7 @@ from app.config import settings
 
 OPERATOR_COOKIE_NAME = "fg_operator_session"
 DEVICE_COOKIE_NAME = "fg_device_token"
+NOTIFY_COOKIE_NAME = "fg_notify_session"
 _DEV_EPHEMERAL_SESSION_SECRET = secrets.token_hex(32)
 
 
@@ -141,15 +144,107 @@ def verify_device_cookie_token(cookie_value: str | None) -> str | None:
     return hash_device_id(device_id)
 
 
+NOTIFY_TOKEN_TTL_SECONDS = 86400 * 30  # 30 days
+
+
+def hash_notify_client_id(client_id: str) -> str:
+    """Separate domain-separated HMAC hash for notification client ownership (never reused from fg_device_token)."""
+    key = _effective_signing_key()
+    return hmac.new(key.encode("utf-8"), f"notify-hash:{client_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mint_notify_client_token(
+    client_id: str | None = None,
+    *,
+    ttl_seconds: int = NOTIFY_TOKEN_TTL_SECONDS,
+) -> tuple[str, str]:
+    """Mint (signed_notify_token, irreversible_client_hash) with embedded expiry, isolated from fg_device_token."""
+    cid = client_id or secrets.token_hex(16)
+    exp_s = int(time.time()) + max(60, int(ttl_seconds))
+    key = _effective_signing_key()
+    sig = hmac.new(key.encode("utf-8"), f"notify-client:{cid}:{exp_s}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{cid}.{exp_s}.{sig}", hash_notify_client_id(cid)
+
+
+def parse_and_verify_notify_client_token(
+    token_value: str | None,
+    *,
+    now_epoch_s: int | None = None,
+) -> tuple[str, str] | None:
+    """Verify signed notification client credential + expiry; return (client_id, client_hash) or None."""
+    if not token_value:
+        return None
+    parts = token_value.strip().split(".")
+    if len(parts) != 3:
+        return None
+    client_id, exp_str, sig = parts
+    if not client_id or not exp_str or not sig:
+        return None
+    try:
+        exp_s = int(exp_str)
+    except ValueError:
+        return None
+    now_s = int(time.time()) if now_epoch_s is None else int(now_epoch_s)
+    if exp_s < now_s:
+        return None
+    key = _effective_signing_key()
+    expected = hmac.new(key.encode("utf-8"), f"notify-client:{client_id}:{exp_s}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return client_id, hash_notify_client_id(client_id)
+
+
+def verify_notify_client_token(token_value: str | None) -> str | None:
+    """Verify signed notification client credential and return its irreversible client hash."""
+    parsed = parse_and_verify_notify_client_token(token_value)
+    return parsed[1] if parsed else None
+
+
+def renew_notify_client_token(
+    token_value: str | None,
+    *,
+    ttl_seconds: int = NOTIFY_TOKEN_TTL_SECONDS,
+) -> tuple[str, str] | None:
+    """Renew a valid, non-expired notification token while preserving the same client_id and ownership hash."""
+    parsed = parse_and_verify_notify_client_token(token_value)
+    if not parsed:
+        return None
+    client_id, _ = parsed
+    return mint_notify_client_token(client_id=client_id, ttl_seconds=ttl_seconds)
+
+
+def normalize_cors_origins(raw_origins: str) -> list[str]:
+    """
+    Normalize configured CORS / CSRF origins:
+      - Trim whitespace and redundant trailing slashes
+      - Reject wildcard `*` origins when credentialed cookies are enabled
+      - Preserve valid http/https scheme + host[:port] origins uniquely
+    """
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for part in (raw_origins or "").split(","):
+        cleaned = part.strip().rstrip("/")
+        if not cleaned or "*" in cleaned:
+            continue
+        parsed = urlsplit(cleaned)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            continue
+        canonical = f"{parsed.scheme}://{parsed.netloc}".lower()
+        if canonical not in seen:
+            seen.add(canonical)
+            normalized.append(canonical)
+    return normalized
+
+
 def _allowed_origin_set() -> set[str]:
-    return {o.strip().rstrip("/") for o in settings.cors_allowed_origins.split(",") if o.strip()}
+    return set(normalize_cors_origins(settings.cors_allowed_origins))
 
 
 def _check_csrf_origin_for_cookie_mutation(request: Request) -> None:
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
-    origin = (request.headers.get("origin") or "").strip().rstrip("/")
-    referer = (request.headers.get("referer") or "").strip()
+    origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
+    referer = (request.headers.get("referer") or "").strip().lower()
     allowed = _allowed_origin_set()
 
     if origin:
@@ -219,20 +314,40 @@ def require_operator(
     )
 
 
+def _is_trusted_proxy_ip(ip_str: str, trusted_entries: set[str]) -> bool:
+    if not ip_str or ip_str == "unknown":
+        return False
+    if ip_str in trusted_entries:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    for entry in trusted_entries:
+        if "/" not in entry:
+            continue
+        try:
+            if ip_obj in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def resolve_client_ip(request: Request) -> str:
     """
     Resolve client IP safely: trust X-Forwarded-For ONLY when the direct peer
-    (request.client.host) is in settings.trusted_proxies.
+    (request.client.host) matches an exact IP or CIDR in settings.trusted_proxies.
     """
     peer_ip = request.client.host if request.client else "unknown"
     trusted = {p.strip() for p in settings.trusted_proxies.split(",") if p.strip()}
-    if peer_ip in trusted:
+    if _is_trusted_proxy_ip(peer_ip, trusted):
         xff = request.headers.get("x-forwarded-for", "")
         if xff:
             parts = [p.strip() for p in xff.split(",") if p.strip()]
             # Pick right-most non-trusted proxy hop
             for ip in reversed(parts):
-                if ip not in trusted:
+                if not _is_trusted_proxy_ip(ip, trusted):
                     return ip
             if parts:
                 return parts[0]
@@ -280,6 +395,14 @@ auth_rate_limiter = SlidingWindowRateLimiter(
     settings.auth_rate_limit_per_min,
     detail="Too many authentication attempts. Wait 60 seconds before trying again.",
 )
+automation_rate_limiter = SlidingWindowRateLimiter(
+    settings.n8n_rate_limit_per_min,
+    detail="Automation service rate limit exceeded. Wait before polling again.",
+)
+notify_rate_limiter = SlidingWindowRateLimiter(
+    settings.notify_rate_limit_per_min,
+    detail="Too many notification/device registration requests. Wait 60 seconds before retrying.",
+)
 
 
 def rate_limit_reports(request: Request) -> None:
@@ -290,15 +413,98 @@ def rate_limit_auth(request: Request) -> None:
     auth_rate_limiter.check(resolve_client_ip(request))
 
 
+def rate_limit_automation(request: Request) -> None:
+    automation_rate_limiter.check(f"auto:{resolve_client_ip(request)}")
+
+
+def rate_limit_notifications(request: Request) -> None:
+    notify_rate_limiter.check(f"notify:{resolve_client_ip(request)}")
+
+
+def optional_notify_client(
+    request: Request,
+    x_notify_client_token: str | None = Header(default=None, alias="X-Notify-Client-Token"),
+    fg_notify_session: str | None = Cookie(default=None, alias=NOTIFY_COOKIE_NAME),
+) -> str | None:
+    """Resolve verified citizen notification client hash if present (header preferred for mobile, cookie for web)."""
+    if x_notify_client_token:
+        return verify_notify_client_token(x_notify_client_token)
+    if fg_notify_session:
+        client_hash = verify_notify_client_token(fg_notify_session)
+        if client_hash:
+            _check_csrf_origin_for_cookie_mutation(request)
+            return client_hash
+    return None
+
+
+def resolve_notify_client(
+    request: Request,
+    x_notify_client_token: str | None = Header(default=None, alias="X-Notify-Client-Token"),
+    fg_notify_session: str | None = Cookie(default=None, alias=NOTIFY_COOKIE_NAME),
+) -> str:
+    """Require valid signed notification client credential (cookie or X-Notify-Client-Token)."""
+    if x_notify_client_token:
+        client_hash = verify_notify_client_token(x_notify_client_token)
+        if client_hash:
+            return client_hash
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid notification client token.",
+        )
+    if fg_notify_session:
+        client_hash = verify_notify_client_token(fg_notify_session)
+        if client_hash:
+            _check_csrf_origin_for_cookie_mutation(request)
+            return client_hash
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Notification client session required. Register via /api/notifications/session first.",
+    )
+
+
+def require_automation_service(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_automation_token: str | None = Header(default=None, alias="X-Automation-Token"),
+) -> str:
+    """
+    Dedicated service-to-service authentication for external n8n workflows.
+    Never reuses the human OPERATOR_PASSCODE and fails closed when N8N_SERVICE_TOKEN is unset.
+    """
+    expected = settings.n8n_service_token.strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Automation service token (N8N_SERVICE_TOKEN) is not configured.",
+        )
+    rate_limit_automation(request)
+    token = _extract_token(authorization, x_automation_token)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Automation service token required (X-Automation-Token or Bearer).",
+        )
+    if not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid automation service token.",
+        )
+    return "n8n_automation_service"
+
+
+LOCAL_DEV_HTTP_HOSTS = {"localhost", "127.0.0.1", "testserver", "10.0.2.2", ""}
+
+
 def cookie_security_params(request: Request) -> dict[str, object]:
     """
     Cross-site HTTPS (e.g. Vercel -> Render) requires SameSite=None; Secure=True.
-    In local HTTP development (localhost/127.0.0.1 without HTTPS), fall back to
-    SameSite=Lax; Secure=False so browsers accept session/device cookies over HTTP.
+    In local HTTP development (localhost, 127.0.0.1, testserver, Android emulator 10.0.2.2
+    without HTTPS), fall back to SameSite=Lax; Secure=False so dev clients accept cookies over HTTP.
+    Production environments and unknown hosts ALWAYS enforce Secure=True; SameSite=None.
     """
     fwd_proto = (request.headers.get("x-forwarded-proto") or "").strip().lower()
     is_https = request.url.scheme == "https" or fwd_proto == "https"
     host = (request.url.hostname or "").strip().lower()
-    if is_development_env() and not is_https and host in ("localhost", "127.0.0.1", "testserver", ""):
+    if is_development_env() and not is_https and host in LOCAL_DEV_HTTP_HOSTS:
         return {"samesite": "lax", "secure": False}
     return {"samesite": "none", "secure": True}

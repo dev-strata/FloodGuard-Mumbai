@@ -62,13 +62,15 @@ def compute_medical_isolation(
         lower_hazard_edges = [
             (u, v, k)
             for u, v, k, ed in g.edges(keys=True, data=True)
-            if compute_edge_hazard_cost(ed, hydro_map[(u, v, k)], allow_simulated=allow_simulated) <= amb_max_risk
+            if not hydro_map[(u, v, k)].get("is_hard_blocked")
+            and compute_edge_hazard_cost(ed, hydro_map[(u, v, k)], allow_simulated=allow_simulated) <= amb_max_risk
         ]
     else:
         lower_hazard_edges = [
             (u, v)
             for u, v, ed in g.edges(data=True)
-            if compute_edge_hazard_cost(ed, hydro_map[(u, v)], allow_simulated=allow_simulated) <= amb_max_risk
+            if not hydro_map[(u, v)].get("is_hard_blocked")
+            and compute_edge_hazard_cost(ed, hydro_map[(u, v)], allow_simulated=allow_simulated) <= amb_max_risk
         ]
     passable_g = g.edge_subgraph(lower_hazard_edges)
 
@@ -165,6 +167,7 @@ def compute_medical_isolation(
     for idx, spot in enumerate(hotspots):
         s_lat, s_lng = float(spot["lat"]), float(spot["lng"])
         ev = resolve_corridor_evidence(s_lat, s_lng, reports, active_sensors, radius_m=550.0)
+        rain_avail = bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None))
         hydro = compute_segment_risk(
             elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=0.45,
@@ -176,13 +179,15 @@ def compute_medical_isolation(
             near_mapped_pumping_station=True,
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
             structure_class="underpass" if "subway" in spot["name"].lower() else "surface",
-            rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
-            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
-            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
-            tide_height_m=float(telemetry["tideHeightM"]),
-            drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
-            data_freshness=str(prov.get("status", "live")),
+            rainfall_1h_mm=float(telemetry["rainfall1hMm"]) if rain_avail and telemetry.get("rainfall1hMm") is not None else (float(telemetry["rainfallMmHr"]) if rain_avail and telemetry.get("rainfallMmHr") is not None else None),
+            rainfall_6h_mm=float(telemetry["rainfall6hMm"]) if rain_avail and telemetry.get("rainfall6hMm") is not None else None,
+            rainfall_24h_mm=float(telemetry["rainfall24hMm"]) if rain_avail and telemetry.get("rainfall24hMm") is not None else None,
+            forecast_next_6h_mm=float(telemetry["forecastNext6hMm"]) if rain_avail and telemetry.get("forecastNext6hMm") is not None else None,
+            tide_height_m=float(telemetry["tideHeightM"]) if telemetry.get("tideHeightM") is not None else None,
+            rainfall_available=rain_avail,
+            marine_available=bool(telemetry.get("marineAvailable", telemetry.get("tideHeightM") is not None)),
+            drainage_efficiency_pct=float(telemetry.get("drainageEfficiencyPct") or 85.0),
+            data_freshness=str(prov.get("weatherStatus") or prov.get("status", "live")),
             is_weather_fallback=bool(prov.get("isFallback", False)),
             citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
             citizen_report_evidence_status=ev["evidence_status"],
@@ -286,7 +291,7 @@ def compute_civic_playbook(
     reports: list[dict[str, Any]],
     sensors: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    tide = float(telemetry["tideHeightM"])
+    tide = float(telemetry["tideHeightM"]) if telemetry.get("tideHeightM") is not None else None
     tidal_lock = bool(telemetry.get("tidalLockActive", False))
     prov = telemetry.get("provenance", {})
     freshness = str(prov.get("status", "live"))
@@ -309,12 +314,14 @@ def compute_civic_playbook(
             near_mapped_pumping_station=True,
             basin_factor=float(spot.get("basin_depth_factor", 1.25)),
             structure_class="underpass" if "subway" in spot["name"].lower() else "surface",
-            rainfall_1h_mm=float(telemetry.get("rainfall1hMm", telemetry["rainfallMmHr"])),
-            rainfall_6h_mm=float(telemetry.get("rainfall6hMm", 0.0)),
-            rainfall_24h_mm=float(telemetry.get("rainfall24hMm", 0.0)),
-            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm", 0.0)),
+            rainfall_1h_mm=float(telemetry.get("rainfall1hMm") if telemetry.get("rainfall1hMm") is not None else (telemetry.get("rainfallMmHr") or 0.0)),
+            rainfall_6h_mm=float(telemetry.get("rainfall6hMm") or 0.0),
+            rainfall_24h_mm=float(telemetry.get("rainfall24hMm") or 0.0),
+            forecast_next_6h_mm=float(telemetry.get("forecastNext6hMm") or 0.0),
             tide_height_m=tide,
-            drainage_efficiency_pct=float(telemetry["drainageEfficiencyPct"]),
+            rainfall_available=bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None)),
+            marine_available=bool(telemetry.get("marineAvailable", tide is not None)),
+            drainage_efficiency_pct=float(telemetry.get("drainageEfficiencyPct") or 85.0),
             data_freshness=freshness,
             is_weather_fallback=bool(prov.get("isFallback", False)),
             citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
@@ -379,7 +386,7 @@ def compute_civic_playbook(
                 }
             )
 
-    if tidal_lock:
+    if tidal_lock and tide is not None:
         actions.insert(
             0,
             {

@@ -425,3 +425,282 @@ def test_routing_disconnected_graph_and_vehicle_profiles():
     assert ped["coverageSupported"] is True
     assert ped["vehicleScreeningMaxRisk"] < suv["vehicleScreeningMaxRisk"]
     assert ped["standardRoute"]["etaMinutes"] >= suv["standardRoute"]["etaMinutes"]
+
+
+def _build_diamond_test_graph() -> nx.DiGraph:
+    """Directed graph: SRC -> MID_CLOSED -> DST (short 400m) and SRC -> ALT_OPEN -> DST (longer 900m)."""
+    dg = nx.DiGraph()
+    dg.add_node("SRC", x=72.8400, y=19.0100)
+    dg.add_node("MID_CLOSED", x=72.8420, y=19.0100)
+    dg.add_node("ALT_OPEN", x=72.8420, y=19.0135)
+    dg.add_node("DST", x=72.8440, y=19.0100)
+    common = {
+        "elevation_m": 8.0,
+        "ground_elevation_m": 8.0,
+        "slope_pct": 1.2,
+        "hand_proxy_m": 5.0,
+        "imperviousness_proxy_pct": 75.0,
+        "drainage_capacity_known": 0,
+        "is_elevated": 0,
+        "structure_class": "surface",
+        "highway": "primary",
+    }
+    dg.add_edge("SRC", "MID_CLOSED", edge_id="e_src_mid", length_m=200.0, name="Short Direct Road", **common)
+    dg.add_edge("MID_CLOSED", "DST", edge_id="e_mid_dst", length_m=200.0, name="Short Direct Road", **common)
+    dg.add_edge("SRC", "ALT_OPEN", edge_id="e_src_alt", length_m=450.0, name="Detour Avenue", **common)
+    dg.add_edge("ALT_OPEN", "DST", edge_id="e_alt_dst", length_m=450.0, name="Detour Avenue", **common)
+    return dg
+
+
+def test_closure_incident_oneway_and_no_safe_route_rules():
+    from app.services.hydrology import evaluate_graph_hydrology
+
+    dry_telemetry = {
+        "rainfallMmHr": 0.0,
+        "rainfall1hMm": 0.0,
+        "rainfall6hMm": 0.0,
+        "rainfall24hMm": 0.0,
+        "forecastNext6hMm": 0.0,
+        "tideHeightM": 2.2,
+        "drainageEfficiencyPct": 85,
+        "rainfallAvailable": True,
+        "marineAvailable": True,
+        "provenance": {"status": "live", "isFallback": False},
+    }
+    dg = _build_diamond_test_graph()
+
+    # 1. Ordinary dry-weather route picks short direct road when unobstructed
+    h_clear = evaluate_graph_hydrology(dg, dry_telemetry, reports=[], sensors=[], incidents=[])
+    r_clear = compute_vehicle_safe_and_standard_routes(
+        dg, h_clear, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_clear["safeRouteFound"] is True
+    assert "Via Short Direct Road" in r_clear["safeRoute"]["turnHints"][0]
+    assert r_clear["safeRoute"]["unknownSegments"] > 0
+
+    # 2. Unverified 'reported' road_closure warns & raises cost slightly, does NOT hard-exclude
+    unverified_closure = [
+        {
+            "id": "rep-unver",
+            "lat": 19.0100,
+            "lng": 72.8410,
+            "locationName": "Short Direct Road",
+            "hazardType": "road_closure",
+            "evidenceStatus": "reported",
+            "operationalStatus": "active",
+            "depthUnknown": True,
+            "reportedDepthCm": None,
+        }
+    ]
+    h_unver = evaluate_graph_hydrology(dg, dry_telemetry, reports=unverified_closure, sensors=[], incidents=[])
+    r_unver = compute_vehicle_safe_and_standard_routes(
+        dg, h_unver, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_unver["excludedBlockedCount"] == 0
+    assert r_unver["safeRouteFound"] is True
+
+    # 3. Corroborated report increases risk/exposure without fabricating closure
+    corrob_rep = [dict(unverified_closure[0], id="rep-cor", evidenceStatus="corroborated")]
+    h_cor = evaluate_graph_hydrology(dg, dry_telemetry, reports=corrob_rep, sensors=[], incidents=[])
+    assert compute_edge_hazard_cost(dg["SRC"]["MID_CLOSED"], h_cor[("SRC", "MID_CLOSED")]) > compute_edge_hazard_cost(
+        dg["SRC"]["MID_CLOSED"], h_unver[("SRC", "MID_CLOSED")]
+    )
+
+    # 4. Operator-verified road closure excludes Short Direct Road cleanly -> detours via Detour Avenue
+    ver_closure = [dict(unverified_closure[0], id="rep-ver", evidenceStatus="verified")]
+    h_ver = evaluate_graph_hydrology(dg, dry_telemetry, reports=ver_closure, sensors=[], incidents=[])
+    r_ver = compute_vehicle_safe_and_standard_routes(
+        dg, h_ver, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_ver["excludedBlockedCount"] >= 1
+    assert r_ver["safeRouteFound"] is True
+    assert all("Short Direct Road" not in h for h in r_ver["safeRoute"]["turnHints"])
+    assert any("Detour Avenue" in h for h in r_ver["safeRoute"]["turnHints"])
+
+    # 5. Resolved closure removes the block
+    resolved_closure = [dict(ver_closure[0], operationalStatus="resolved")]
+    h_res = evaluate_graph_hydrology(dg, dry_telemetry, reports=resolved_closure, sensors=[], incidents=[])
+    r_res = compute_vehicle_safe_and_standard_routes(
+        dg, h_res, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_res["excludedBlockedCount"] == 0
+
+    # 6. Active verified blocked incident excludes Detour Avenue too -> NO SAFE ROUTE FOUND (never reintroduces blocked roads!)
+    blocking_inc = [
+        {
+            "id": "inc-blk-1",
+            "title": "Road Closed — Barricaded Fallen Tree",
+            "locationName": "Detour Avenue",
+            "lat": 19.0135,
+            "lng": 72.8420,
+            "severity": "severe",
+            "evidenceClassification": "verified",
+            "status": "assigned",
+            "isSimulated": False,
+        }
+    ]
+    h_both_blocked = evaluate_graph_hydrology(dg, dry_telemetry, reports=ver_closure, sensors=[], incidents=blocking_inc)
+    r_none = compute_vehicle_safe_and_standard_routes(
+        dg, h_both_blocked, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_none["coverageSupported"] is True
+    assert r_none["safeRouteFound"] is False
+    assert r_none["safeRoute"] is None
+    assert "No safe route found" in r_none["noSafeRouteReason"]
+    assert r_none["standardRoute"]["safetyScreened"] is False
+    assert "Not safety-screened" in r_none["standardRoute"]["unscreenedWarning"]
+
+    # 7. Resolving the incident restores Detour Avenue
+    resolved_inc = [dict(blocking_inc[0], status="resolved")]
+    h_inc_res = evaluate_graph_hydrology(dg, dry_telemetry, reports=ver_closure, sensors=[], incidents=resolved_inc)
+    r_restored = compute_vehicle_safe_and_standard_routes(
+        dg, h_inc_res, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0100, dest_lng=72.8440, vehicle_type="sedan"
+    )
+    assert r_restored["safeRouteFound"] is True
+
+    # 8. Directional one-way road restriction respected (DST -> SRC has no reverse edge in DiGraph)
+    r_rev = compute_vehicle_safe_and_standard_routes(
+        dg, h_clear, origin_lat=19.0100, origin_lng=72.8440, dest_lat=19.0100, dest_lng=72.8400, vehicle_type="sedan"
+    )
+    assert r_rev["coverageSupported"] is False
+    assert r_rev["safeRoute"] is None
+
+
+def test_divided_carriageways_side_street_subway_and_ambiguous_matching():
+    from app.services.hydrology import evaluate_graph_hydrology
+    from app.services.verification import map_closures_and_incidents_with_ambiguity
+
+    dry_telemetry = {
+        "rainfallMmHr": 0.0,
+        "rainfall1hMm": 0.0,
+        "rainfall6hMm": 0.0,
+        "rainfall24hMm": 0.0,
+        "forecastNext6hMm": 0.0,
+        "tideHeightM": 2.2,
+        "drainageEfficiencyPct": 85,
+        "rainfallAvailable": True,
+        "marineAvailable": True,
+        "provenance": {"status": "live", "isFallback": False},
+    }
+
+    # Build realistic OSM-style MultiDiGraph:
+    # - Divided carriageway on "Western Arterial" using DISTINCT node pairs:
+    #     NB: N1 -> N2 (x=72.8400, y=19.0100..19.0200)
+    #     SB: S2 -> S1 (x=72.8402, y=19.0200..19.0100, ~21m east)
+    # - Nearby differently-named parallel service road "Parallel Service Road" (x=72.8404, ~42m east)
+    # - Elevated flyover "Arterial Flyover" directly above ground road (s_class="bridge_deck")
+    mg = nx.MultiDiGraph()
+    mg.add_node("N1", x=72.8400, y=19.0100)
+    mg.add_node("N2", x=72.8400, y=19.0200)
+    mg.add_node("S2", x=72.8402, y=19.0200)
+    mg.add_node("S1", x=72.8402, y=19.0100)
+    mg.add_node("P1", x=72.8404, y=19.0100)
+    mg.add_node("P2", x=72.8404, y=19.0200)
+    mg.add_node("F1", x=72.8401, y=19.0100)
+    mg.add_node("F2", x=72.8401, y=19.0200)
+    base = {
+        "elevation_m": 6.0,
+        "ground_elevation_m": 6.0,
+        "slope_pct": 1.0,
+        "hand_proxy_m": 4.0,
+        "imperviousness_proxy_pct": 75.0,
+        "drainage_capacity_known": 0,
+        "length_m": 1100.0,
+    }
+    mg.add_edge("N1", "N2", edge_id="e_nb", name="Western Arterial", highway="trunk", structure_class="surface", is_elevated=0, **base)
+    mg.add_edge("S2", "S1", edge_id="e_sb", name="Western Arterial", highway="trunk", structure_class="surface", is_elevated=0, **base)
+    mg.add_edge("P1", "P2", edge_id="e_par", name="Parallel Service Road", highway="primary", structure_class="surface", is_elevated=0, **base)
+    mg.add_edge("F1", "F2", edge_id="e_fly", name="Arterial Flyover", highway="trunk", structure_class="bridge_deck", is_elevated=1, **base)
+
+    # 1. Generic closure on divided corridor blocks BOTH NB and SB carriageways, NOT differently-named Parallel Service Road or Flyover
+    gen_rep = [{
+        "id": "r-div-all",
+        "lat": 19.0150,
+        "lng": 72.8400,
+        "locationName": "Western Arterial",
+        "hazardType": "road_closure",
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    pe_gen, amb_gen = map_closures_and_incidents_with_ambiguity(mg, gen_rep)
+    assert pe_gen[("N1", "N2", 0)]["is_hard_blocked"] is True
+    assert pe_gen[("S2", "S1", 0)]["is_hard_blocked"] is True
+    assert ("P1", "P2", 0) not in pe_gen or not pe_gen[("P1", "P2", 0)]["is_hard_blocked"]
+    assert ("F1", "F2", 0) not in pe_gen
+
+    # 2. Northbound-only closure blocks ONLY N1->N2 while preserving S2->S1 southbound
+    nb_rep = [{
+        "id": "r-nb-only",
+        "lat": 19.0150,
+        "lng": 72.8401,
+        "locationName": "Western Arterial Northbound",
+        "hazardType": "road_closure",
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    pe_nb, _ = map_closures_and_incidents_with_ambiguity(mg, nb_rep)
+    assert pe_nb[("N1", "N2", 0)]["is_hard_blocked"] is True
+    assert ("S2", "S1", 0) not in pe_nb or not pe_nb[("S2", "S1", 0)]["is_hard_blocked"]
+
+    # 3. Side street 278m away (~0.0025 deg lng east) must NOT hijack trunk road; marked ambiguous instead
+    side_rep = [{
+        "id": "r-side-278",
+        "lat": 19.0150,
+        "lng": 72.8430,
+        "locationName": "Bandra Colony Internal Lane 4",
+        "hazardType": "road_closure",
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    pe_side, amb_side = map_closures_and_incidents_with_ambiguity(mg, side_rep)
+    assert not any(v.get("is_hard_blocked") for v in pe_side.values())
+    assert len(amb_side) == 1
+    assert "Bandra Colony" in amb_side[0]["label"]
+
+    # 4. Subway flood directly below flyover never blocks elevated bridge_deck, even when mentioning location
+    sub_rep = [{
+        "id": "r-sub-only",
+        "lat": 19.0150,
+        "lng": 72.8401,
+        "locationName": "Western Arterial Subway",
+        "hazardType": "subway_flood",
+        "severity": "critical",
+        "reportedDepthCm": 55.0,
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    pe_sub, _ = map_closures_and_incidents_with_ambiguity(mg, sub_rep)
+    assert ("F1", "F2", 0) not in pe_sub or not pe_sub[("F1", "F2", 0)]["is_hard_blocked"]
+
+    # 5. Explicit bridge closure DOES close the flyover deck
+    br_rep = [{
+        "id": "r-bridge-exp",
+        "lat": 19.0150,
+        "lng": 72.8401,
+        "locationName": "Arterial Flyover",
+        "hazardType": "road_closure",
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    pe_br, _ = map_closures_and_incidents_with_ambiguity(mg, br_rep)
+    assert pe_br[("F1", "F2", 0)]["is_hard_blocked"] is True
+
+    # 6. Far unmapped closure (>320m) produces no false block and surfaces ambiguousClosure in routing limitations
+    far_rep = [{
+        "id": "r-far-none",
+        "lat": 19.0150,
+        "lng": 72.8455,
+        "locationName": "Unmapped Subway Outside Trunk",
+        "hazardType": "road_closure",
+        "evidenceStatus": "verified",
+        "operationalStatus": "active",
+    }]
+    h_amb = evaluate_graph_hydrology(mg, dry_telemetry, reports=far_rep, sensors=[], incidents=[])
+    r_amb = compute_vehicle_safe_and_standard_routes(
+        mg, h_amb, origin_lat=19.0100, origin_lng=72.8400, dest_lat=19.0200, dest_lng=72.8400, vehicle_type="sedan"
+    )
+    assert r_amb["excludedBlockedCount"] == 0
+    assert len(r_amb["ambiguousClosures"]) == 1
+    assert any("could not be mapped unambiguously" in lim.lower() for lim in r_amb["routeLimitations"])
+
+

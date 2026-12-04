@@ -86,7 +86,7 @@ In `backend/app/services/routing.py`:
   - Uploaded JPEG (`APP1–APP15` EXIF/XMP/IPTC segments) and PNG (`eXIf`, `tEXt`, `zTXt`, `iTXt`, `tIME`) ancillary metadata are stripped in-memory (`sanitize_uploaded_image_base64`).
 - **Rate Limiting & Proxies**:
   - In-memory sliding-window limiter assumes **`EXPECTED_WORKERS=1`** (logged clearly on startup; a multi-worker deployment must swap in Redis/external rate limiting).
-  - `X-Forwarded-For` is honoured only when `request.client.host` is listed in `TRUSTED_PROXIES`.
+  - `X-Forwarded-For` is honoured only when `request.client.host` matches an exact IP or CIDR subnet configured in `TRUSTED_PROXIES` (set explicitly to your Render ingress subnet in production; never wildcarded to `0.0.0.0/0`). Automation rate limiting (`N8N_RATE_LIMIT_PER_MIN`) is kept independent from human operator/report limits.
 - **PostgreSQL / Supabase Hardening (`001_research_alignment_hardening.sql` & `002_verification_hardening.sql`)**:
   - `SUPABASE_SERVICE_ROLE_KEY` is used exclusively by the backend (`service_role` bypasses RLS by design, so all authorization is enforced in FastAPI dependencies).
   - Direct `SELECT`/`INSERT`/`UPDATE`/`DELETE` on raw `flood_reports`, `report_confirmations`, `simulated_sensors`, `incidents`, and `operator_audit_log` are revoked from `anon` and `authenticated`; public callers read via sanitised `security_barrier` views (`public_flood_reports_view`, `public_simulated_sensors_view`, `public_incidents_view`).
@@ -110,6 +110,19 @@ In `backend/app/services/routing.py`:
 2. Submit a hazard report in **Report Hazard** -> verify `Pending Offline Queue (1)` banner displays the truncated `clientReportId`.
 3. Force-close and reopen the app -> confirm the queued report reloads from persistent storage.
 4. Restore connectivity / toggle back to `LIVE` -> verify automatic background sync removes the queue entry once the backend confirms `id` and `evidenceStatus: "reported"`.
+
+- **Weather & Marine Resilience & Persistent Caching (`backend/app/services/weather_tide.py`, Migration `004_weather_snapshots.sql`)**:
+  - Open-Meteo Forecast and Marine APIs execute independently (`weather_timeout_seconds = 8.0`, `marine_timeout_seconds = 8.0`, bounded retries) so a Marine outage never drops rainfall and vice versa.
+  - Normalized last-known-good snapshots persist to PostgreSQL `weather_snapshots` (service-role only, throttled every `300s`) so Render restarts recover `CACHED` (`<= 15m`) or `STALE` (`<= 6h`) state instead of reverting to synthetic heavy-monsoon numbers. When neither live nor recent LKG data exists, status returns `UNAVAILABLE` with `null` numeric fields; `monsoon_fallback_snapshot.json` is strictly confined to explicit `SIMULATED / DEMO` mode (`offline_mode=true`).
+  - Raw Open-Meteo `seaLevelMslM` is preserved alongside the provisional `+2.55 m` Mumbai Chart Datum context proxy (`datumProvisional = true`).
+
+- **Closure & Incident-Aware Safe Routing (`backend/app/services/verification.py`, `routing.py`)**:
+  - Verified `road_closure` reports, severe verified subway floods, and active verified blocking `incidents` snap surgically onto nearest `EPSG:32643` edge polylines (`<= 220 m`, protecting elevated `bridge_deck` lanes from ground/subway bleed) and are hard-excluded (`is_hard_blocked`) from safe routing.
+  - Unverified (`reported`) and `corroborated` reports add warnings and conservative exposure adjustments without acting as confirmed closures. Resolving a report or incident clears the exclusion.
+  - When no safe unblocked path exists, `safeRoute` returns `null` with `"No safe route found with currently available road information."`, never silently reintroducing closed segments.
+
+- **n8n External Automation Readiness (`backend/app/services/automation.py`, Migration `005_automation_outbox.sql`)**:
+  - Optional durable, idempotent `automation_outbox` (`event_key` unique constraint) with isolated `N8N_SERVICE_TOKEN` auth (`require_automation_service`) and non-blocking event enqueueing (`docs/N8N_INTEGRATION_GUIDE.md`). No Tavily, Ollama, or auto-verification exists.
 
 ---
 

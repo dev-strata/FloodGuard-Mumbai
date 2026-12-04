@@ -10,11 +10,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import emergency, incidents, memory, reports, risk, routing, sensors
+from app.routers import automation, emergency, incidents, memory, notifications, reports, risk, routing, sensors
 from app.services.audit import audit_store
 from app.services.incidents import incident_store
 from app.services.memory import memory_store
-from app.services.security import is_operator_auth_configured
+from app.services.security import is_operator_auth_configured, normalize_cors_origins
 from app.services.sensors import sensor_store
 from app.services.storage_utils import is_production_env, persistence_health
 from app.services.supabase_db import report_store
@@ -64,18 +64,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-allowed_origins = [
-    origin.strip()
-    for origin in settings.cors_allowed_origins.split(",")
-    if origin.strip() and origin.strip() != "*"
-]
+allowed_origins = normalize_cors_origins(settings.cors_allowed_origins)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Operator-Token", "X-CSRF-Protection"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Operator-Token", "X-CSRF-Protection", "X-Notify-Client-Token"],
 )
 
 app.include_router(risk.router)
@@ -85,6 +81,8 @@ app.include_router(reports.router)
 app.include_router(sensors.router)
 app.include_router(incidents.router)
 app.include_router(memory.router)
+app.include_router(automation.router)
+app.include_router(notifications.router)
 
 
 @app.get("/health")

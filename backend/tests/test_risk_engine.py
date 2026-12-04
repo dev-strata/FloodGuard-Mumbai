@@ -151,7 +151,8 @@ def test_risk_api_model_version_provenance_and_explainability(isolated_client):
     assert explain.status_code == 200
     edata = explain.json()
     assert edata["modelVersion"] == "v2.1-heuristic"
-    assert edata["dataFreshness"] == "offline"
+    assert edata["dataFreshness"] == "simulated"
+    assert edata["telemetry"]["provenance"]["isDemo"] is True
     assert edata["dataQualityLevel"] == "low"
     assert "depthCm" not in edata
     assert len(edata["factors"]) >= 4

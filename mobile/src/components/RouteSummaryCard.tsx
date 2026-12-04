@@ -5,17 +5,56 @@ import { URBAN_PALETTE } from '../lib/constants';
 
 interface RouteSummaryCardProps {
   route: RouteResponse;
+  cacheMeta?: {
+    isCached: boolean;
+    cachedAt: string | null;
+    ageMinutes: number | null;
+    freshlyScreened: boolean;
+  } | null;
 }
 
-export default function RouteSummaryCard({ route }: RouteSummaryCardProps) {
-  if (!route.coverageSupported || !route.safeRoute || !route.standardRoute) {
+export default function RouteSummaryCard({ route, cacheMeta }: RouteSummaryCardProps) {
+  const weatherStatus = String(route.telemetry?.provenance?.status || 'unavailable').toUpperCase();
+  const statusBannerText = cacheMeta?.isCached
+    ? `CACHED DEVICE ROUTE • Saved ${cacheMeta.ageMinutes ?? 0}m ago (${cacheMeta.cachedAt || 'unknown'}) • NOT freshly screened against live road closures`
+    : cacheMeta?.freshlyScreened
+    ? `FRESHLY SCREENED • Telemetry: ${weatherStatus}`
+    : `Telemetry: ${weatherStatus}`;
+  if (!route.coverageSupported) {
     return (
       <View style={styles.unsupportedBox}>
         <Text style={styles.unsupportedText}>
-          {route.unsupportedReason || 'Origin or destination lies outside covered Mumbai road graph.'}
+          {route.unsupportedReason || 'Origin or destination lies outside covered Mumbai arterial graph.'}
         </Text>
       </View>
     );
+  }
+
+  if (!route.safeRoute) {
+    return (
+      <View style={styles.unsupportedBox}>
+        <Text style={[styles.unsupportedText, { fontSize: 11, marginBottom: 4 }]}>{statusBannerText}</Text>
+        <Text style={styles.unsupportedText}>
+          {route.noSafeRouteReason || 'No safe route found with currently available road information.'}
+        </Text>
+        {(route.excludedBlockedCount ?? 0) > 0 && (
+          <Text style={[styles.unsupportedText, { marginTop: 4, fontWeight: '500' }]}>
+            Excluded {route.excludedBlockedCount} verified closed/blocked road segment(s).
+          </Text>
+        )}
+        {route.standardRoute && (
+          <Text style={[styles.unsupportedText, { marginTop: 6 }]}>
+            {route.standardRoute.unscreenedWarning ||
+              'Not safety-screened — closures or hazards may make this route unsafe.'}{' '}
+            ({route.standardRoute.distanceKm} km, ~{route.standardRoute.etaMinutes} min)
+          </Text>
+        )}
+      </View>
+    );
+  }
+
+  if (!route.standardRoute) {
+    return null;
   }
 
   const safe = route.safeRoute;
@@ -23,6 +62,11 @@ export default function RouteSummaryCard({ route }: RouteSummaryCardProps) {
 
   return (
     <View style={styles.card}>
+      <View style={[styles.savingPill, { marginTop: 0, marginBottom: 8, backgroundColor: cacheMeta?.isCached ? '#FDF5E6' : '#F3F6F8' }]}>
+        <Text style={[styles.savingText, { color: cacheMeta?.isCached ? '#85580A' : URBAN_PALETTE.navy }]}>
+          {statusBannerText}
+        </Text>
+      </View>
       <View style={styles.topRow}>
         <View style={styles.metricCol}>
           <Text style={styles.badgeLower}>LOWER EST. EXPOSURE</Text>

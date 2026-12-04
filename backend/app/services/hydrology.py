@@ -84,11 +84,13 @@ def compute_segment_risk(
     basin_factor: float = 1.0,
     structure_class: str = "unclassified",
     is_elevated: bool = False,
-    rainfall_1h_mm: float = 0.0,
-    rainfall_6h_mm: float = 0.0,
-    rainfall_24h_mm: float = 0.0,
-    forecast_next_6h_mm: float = 0.0,
-    tide_height_m: float = 3.0,
+    rainfall_1h_mm: float | None = 0.0,
+    rainfall_6h_mm: float | None = 0.0,
+    rainfall_24h_mm: float | None = 0.0,
+    forecast_next_6h_mm: float | None = 0.0,
+    tide_height_m: float | None = 3.0,
+    rainfall_available: bool = True,
+    marine_available: bool = True,
     drainage_efficiency_pct: float = 85.0,
     data_freshness: str = "live",
     is_weather_fallback: bool = False,
@@ -123,11 +125,13 @@ def compute_segment_risk(
         imperviousness_proxy_pct if imperviousness_proxy_pct is not None else (impervious_pct if impervious_pct is not None else 82.0),
     )
     basin_v = _ensure_finite("basin_factor", basin_factor)
-    r1h = max(0.0, _ensure_finite("rainfall_1h_mm", rainfall_1h_mm))
-    r6h = max(0.0, _ensure_finite("rainfall_6h_mm", rainfall_6h_mm))
-    r24h = max(0.0, _ensure_finite("rainfall_24h_mm", rainfall_24h_mm))
-    f6h = max(0.0, _ensure_finite("forecast_next_6h_mm", forecast_next_6h_mm))
-    tide_v = _ensure_finite("tide_height_m", tide_height_m)
+    rain_avail = bool(rainfall_available and rainfall_1h_mm is not None)
+    marine_avail = bool(marine_available and tide_height_m is not None)
+    r1h = max(0.0, _ensure_finite("rainfall_1h_mm", rainfall_1h_mm)) if rain_avail else 0.0
+    r6h = max(0.0, _ensure_finite("rainfall_6h_mm", rainfall_6h_mm if rainfall_6h_mm is not None else 0.0)) if rain_avail else 0.0
+    r24h = max(0.0, _ensure_finite("rainfall_24h_mm", rainfall_24h_mm if rainfall_24h_mm is not None else 0.0)) if rain_avail else 0.0
+    f6h = max(0.0, _ensure_finite("forecast_next_6h_mm", forecast_next_6h_mm if forecast_next_6h_mm is not None else 0.0)) if rain_avail else 0.0
+    tide_v = _ensure_finite("tide_height_m", tide_height_m) if marine_avail else None
     eff_v = _clamp(_ensure_finite("drainage_efficiency_pct", drainage_efficiency_pct), 0.0, 100.0)
 
     # Resolve structure semantics cleanly without blind binary cap
@@ -148,11 +152,18 @@ def compute_segment_risk(
         + 0.15 * (r24h / 8.0)
         + 0.20 * (f6h / 3.0)
     )
-    # Continuous monotonic gate from exact 0.0 at 0mm up to 1.0 at >= 12 weighted mm/hr
-    rain_gate = _clamp((effective_rain / 12.0) ** 0.7, 0.0, 1.0) if effective_rain > 0.0 else 0.0
+    # Continuous monotonic gate from exact 0.0 at 0mm up to 1.0 at >= 12 weighted mm/hr.
+    # CRITICAL: Unknown or stale weather must NOT masquerade as a verified 0.0mm dry-weather gate.
+    stale_weather = data_freshness in ("stale", "invalid_timestamp", "unavailable")
+    if rain_avail:
+        rain_gate = _clamp((effective_rain / 12.0) ** 0.7, 0.0, 1.0) if effective_rain > 0.0 else 0.0
+        exposure_gate = max(rain_gate, 0.25 if stale_weather else 0.0)
+    else:
+        rain_gate = 0.0
+        exposure_gate = 0.45
 
-    # 1. Meteorological forcing (0.0 - 38.0 pts)
-    rain_pts = min(38.0, effective_rain * 0.42)
+    # 1. Meteorological forcing (0.0 - 38.0 pts; 0 when unavailable — never fabricated)
+    rain_pts = min(38.0, effective_rain * 0.42) if rain_avail else 0.0
 
     # 2. Topography: HAND proxy + slope + basin factor (strictly clamped 0.0 - 28.0 pts)
     hand_vuln = _clamp((8.0 - h_proxy) / 7.5, 0.05, 1.0)
@@ -170,29 +181,32 @@ def compute_segment_risk(
     # 5. Coastal/tidal context modifier (0.0 - 12.0 pts; never claimed as tide gauge truth)
     tidal_pts = 0.0
     if (
-        s_class != "bridge_deck"
+        tide_v is not None
+        and s_class != "bridge_deck"
         and tide_v >= 4.0
         and (is_coastal_ward or dist_drain <= 1800.0)
         and h_proxy < 4.5
-        and rain_gate > 0.0
+        and exposure_gate > 0.0
     ):
         tide_excess = _clamp((tide_v - 3.9) / 1.1, 0.0, 1.0)
-        tidal_pts = 12.0 * tide_excess * hand_vuln * rain_gate
+        tidal_pts = 12.0 * tide_excess * hand_vuln * exposure_gate
 
     # Continuous dry-weather baseline susceptibility (added smoothly so 0 -> eps is strictly non-decreasing)
     if s_class == "bridge_deck":
         # Bridge/viaduct decks shed surface ponding, though extreme cloudburst visibility/runoff remains non-zero
-        terrain_pts = 2.0 * rain_gate
-        impervious_pts = 1.5 * rain_gate
-        drainage_pts = 1.0 * rain_gate
+        deck_gate = rain_gate if rain_avail else 0.15
+        terrain_pts = 2.0 * deck_gate
+        impervious_pts = 1.5 * deck_gate
+        drainage_pts = 1.0 * deck_gate
         raw_total = rain_pts * 0.35 + terrain_pts + impervious_pts + drainage_pts
         risk_score = round(_clamp(raw_total, 0.0, 35.0), 1)
     else:
         dry_susceptibility = 4.0 * hand_vuln
-        terrain_pts = raw_terrain * rain_gate
-        impervious_pts = raw_impervious * rain_gate
-        drainage_pts = raw_drainage * rain_gate
-        base_sum = dry_susceptibility + rain_pts + terrain_pts + impervious_pts + drainage_pts + tidal_pts
+        terrain_pts = raw_terrain * exposure_gate
+        impervious_pts = raw_impervious * exposure_gate
+        drainage_pts = raw_drainage * exposure_gate
+        weather_uncert_floor = (6.0 * hand_vuln) if not rain_avail else (3.0 * hand_vuln if (stale_weather and effective_rain <= 0.0) else 0.0)
+        base_sum = dry_susceptibility + rain_pts + terrain_pts + impervious_pts + drainage_pts + tidal_pts + weather_uncert_floor
         # Tunnels and low-HAND railway subways carry concentrated ponding structural vulnerability
         struct_mult = 1.15 if s_class in ("tunnel", "underpass") else (1.05 if s_class == "bridge_approach" else 1.0)
         risk_score = round(_clamp(base_sum * struct_mult, 0.0, 100.0), 1)
@@ -203,13 +217,19 @@ def compute_segment_risk(
         missing_inputs.append("local_swd_drainage_capacity")
     if s_class == "unclassified":
         missing_inputs.append("verified_road_structure_classification")
-    if is_weather_fallback or data_freshness in ("stale", "offline", "invalid_timestamp"):
+    if not rain_avail:
+        missing_inputs.append("live_weather_precipitation_unavailable")
+    if not marine_avail:
+        missing_inputs.append("coastal_sea_level_estimate_unavailable")
+    if is_weather_fallback or not rain_avail or data_freshness in ("stale", "offline", "unavailable", "invalid_timestamp"):
         missing_inputs.append("fresh_weather_model_fetch")
+    if rain_avail and stale_weather:
+        missing_inputs.append("stale_weather_model_uncertainty")
     missing_inputs.append("official_imd_rain_gauge_and_colaba_tide_gauge")
     if citizen_report_evidence_status not in ("corroborated", "verified"):
         missing_inputs.append("verified_field_observation")
 
-    if is_weather_fallback or data_freshness in ("stale", "offline", "invalid_timestamp"):
+    if is_weather_fallback or not rain_avail or data_freshness in ("stale", "offline", "unavailable", "invalid_timestamp"):
         data_quality_level = "low"
     elif not drain_known or s_class == "unclassified" or len(missing_inputs) >= 5:
         data_quality_level = "low" if len(missing_inputs) >= 5 else "medium"
@@ -224,9 +244,17 @@ def compute_segment_risk(
     factors = [
         {
             "label": "Rainfall & 6h Forecast (NWP Model)",
-            "value": f"{r1h:.1f} mm/hr • 6h {r6h:.0f}mm • +6h {f6h:.0f}mm",
+            "value": (
+                f"{r1h:.1f} mm/hr • 6h {r6h:.0f}mm • +6h {f6h:.0f}mm"
+                if rain_avail
+                else "Unavailable (not assumed zero; terrain uncertainty applied)"
+            ),
             "impactPct": int(round((rain_pts / total_pts) * 100)),
-            "description": "Weighted Open-Meteo 1h/6h/24h/forecast rainfall forcing index (0–38 pts).",
+            "description": (
+                "Weighted Open-Meteo 1h/6h/24h/forecast rainfall forcing index (0–38 pts)."
+                if rain_avail
+                else "Open-Meteo rainfall feed unavailable; zero synthetic rain substituted, conservative terrain/drainage uncertainty applied."
+            ),
         },
         {
             "label": "DEM Terrain, Structure & HAND Proxy",
@@ -253,12 +281,16 @@ def compute_segment_risk(
         },
         {
             "label": "Coastal Tidal Model Context",
-            "value": f"{tide_v:.2f}m (+{tidal_pts:.1f} pts)",
+            "value": (f"{tide_v:.2f}m (+{tidal_pts:.1f} pts)" if tide_v is not None else "Unavailable"),
             "impactPct": int(round((tidal_pts / total_pts) * 100)),
             "description": (
-                "Approximate sea-level outfall modifier on low-HAND coastal/creek basins (0–12 pts)."
+                "Provisional coastal sea-level outfall modifier on low-HAND basins (0–12 pts)."
                 if tidal_pts > 0
-                else "Below scenario tide threshold or non-coastal/bridge-deck corridor."
+                else (
+                    "Marine coastal sea-level estimate currently unavailable."
+                    if tide_v is None
+                    else "Below scenario tide threshold or non-coastal/bridge-deck corridor."
+                )
             ),
         },
     ]
@@ -299,33 +331,48 @@ def evaluate_graph_hydrology(
     telemetry: dict[str, Any],
     reports: list[dict[str, Any]],
     sensors: list[dict[str, Any]] | None = None,
+    incidents: list[dict[str, Any]] | None = None,
 ) -> dict[Any, dict[str, Any]]:
     """
-    Evaluate v2.1-heuristic risk scores, data quality levels, and strictly
-    separated citizen observational evidence vs simulated sensor correlations.
+    Evaluate v2.1-heuristic risk scores, data quality levels, surgical segment-level
+    road-closure/incident mapping, and strictly separated citizen vs simulated evidence.
     """
-    from app.services.verification import resolve_corridor_evidence
+    from app.services.verification import map_closures_and_incidents_with_ambiguity, resolve_corridor_evidence
 
-    r1h = float(telemetry.get("rainfall1hMm", telemetry.get("rainfallMmHr", 0.0)))
-    r6h = float(telemetry.get("rainfall6hMm", 0.0))
-    r24h = float(telemetry.get("rainfall24hMm", 0.0))
-    f6h = float(telemetry.get("forecastNext6hMm", 0.0))
-    tide = float(telemetry["tideHeightM"])
-    eff = float(telemetry["drainageEfficiencyPct"])
+    rain_avail = bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None))
+    marine_avail = bool(telemetry.get("marineAvailable", telemetry.get("tideHeightM") is not None))
+    r1h = float(telemetry["rainfall1hMm"]) if rain_avail and telemetry.get("rainfall1hMm") is not None else (float(telemetry["rainfallMmHr"]) if rain_avail and telemetry.get("rainfallMmHr") is not None else None)
+    r6h = float(telemetry["rainfall6hMm"]) if rain_avail and telemetry.get("rainfall6hMm") is not None else None
+    r24h = float(telemetry["rainfall24hMm"]) if rain_avail and telemetry.get("rainfall24hMm") is not None else None
+    f6h = float(telemetry["forecastNext6hMm"]) if rain_avail and telemetry.get("forecastNext6hMm") is not None else None
+    tide = float(telemetry["tideHeightM"]) if telemetry.get("tideHeightM") is not None else None
+    eff = float(telemetry.get("drainageEfficiencyPct") or 85.0)
     prov = telemetry.get("provenance", {})
-    freshness = str(prov.get("status", "live"))
+    freshness = str(prov.get("weatherStatus") or prov.get("status", "live"))
     is_fallback = bool(prov.get("isFallback", False))
     active_sensors = sensors or []
+    active_incidents = incidents or []
+    segment_closures, ambiguous_closures = map_closures_and_incidents_with_ambiguity(g, reports, active_incidents)
 
     results: dict[Any, dict[str, Any]] = {}
     is_multi = isinstance(g, nx.MultiDiGraph)
     edge_iter = g.edges(keys=True, data=True) if is_multi else ((u, v, 0, d) for u, v, d in g.edges(data=True))
 
     for u, v, k, data in edge_iter:
+        key = (u, v, k) if is_multi else (u, v)
         u_n, v_n = g.nodes[u], g.nodes[v]
         mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
         mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
-        ev = resolve_corridor_evidence(mid_lat, mid_lng, reports, active_sensors, radius_m=520.0)
+        s_class = str(data.get("structure_class", "bridge_deck" if int(data.get("is_elevated", 0)) == 1 else "surface"))
+        ev = resolve_corridor_evidence(mid_lat, mid_lng, reports, active_sensors, radius_m=420.0, incidents=active_incidents)
+        seg_meta = segment_closures.get(key, {})
+        # Prevent ground/subway-only radius bleed from falsely overriding an elevated flyover deck
+        ev_status = ev["evidence_status"]
+        cit_depth = ev["citizen_reported_depth_cm"]
+        if s_class == "bridge_deck" and not seg_meta.get("is_hard_blocked") and not seg_meta.get("verified_hazards"):
+            ev_status = "predicted_risk"
+            cit_depth = None
+
         res = compute_segment_risk(
             elevation_m=float(data.get("elevation_m", 4.0)),
             ground_elevation_m=float(data.get("ground_elevation_m", data.get("elevation_m", 4.0))),
@@ -337,25 +384,41 @@ def evaluate_graph_hydrology(
             drainage_capacity_known=bool(int(data.get("drainage_capacity_known", 0))),
             near_mapped_pumping_station=bool(int(data.get("near_mapped_pumping_station", data.get("drainage_data_known", 0)))),
             basin_factor=float(data.get("basin_factor", 1.0)),
-            structure_class=str(data.get("structure_class", "bridge_deck" if int(data.get("is_elevated", 0)) == 1 else "surface")),
+            structure_class=s_class,
             is_elevated=bool(int(data.get("is_elevated", 0))),
             rainfall_1h_mm=r1h,
             rainfall_6h_mm=r6h,
             rainfall_24h_mm=r24h,
             forecast_next_6h_mm=f6h,
             tide_height_m=tide,
+            rainfall_available=rain_avail,
+            marine_available=marine_avail,
             drainage_efficiency_pct=eff,
             data_freshness=freshness,
             is_weather_fallback=is_fallback,
-            citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
-            citizen_report_evidence_status=ev["evidence_status"],
+            citizen_reported_depth_cm=cit_depth,
+            citizen_report_evidence_status=ev_status,
         )
-        res["evidence_status"] = ev["evidence_status"]
+        res["evidence_status"] = ev_status
         res["is_simulated_correlation"] = ev["is_simulated_correlation"]
         res["simulated_classification"] = ev["simulated_classification"]
         res["simulated_sensor_depth_cm"] = ev["simulated_sensor_depth_cm"]
         res["active_reports_count"] = ev["active_reports_count"]
+        res["is_hard_blocked"] = bool(seg_meta.get("is_hard_blocked", False))
+        res["block_reasons"] = list(seg_meta.get("block_reasons", []))
+        res["incident_warnings"] = list(seg_meta.get("incident_warnings", []))
+        res["verified_hazards"] = list(seg_meta.get("verified_hazards", []))
+        res["corroborated_reports"] = list(seg_meta.get("corroborated_reports", []))
+        res["report_warnings"] = list(seg_meta.get("report_warnings", []))
+        res["ambiguous_closures_nearby"] = (
+            [
+                dict(amb)
+                for amb in ambiguous_closures
+                if haversine_m(mid_lat, mid_lng, float(amb["lat"]), float(amb["lng"])) <= 650.0
+            ]
+            if s_class != "bridge_deck"
+            else []
+        )
 
-        key = (u, v, k) if is_multi else (u, v)
         results[key] = res
     return results

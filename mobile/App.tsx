@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -20,19 +20,33 @@ import ReportHazardScreen from './src/screens/ReportHazardScreen';
 import type {
   CitizenFloodReport,
   HotspotStatus,
+  InAppNotificationItem,
   MedicalIsolationResponse,
+  NotificationStatusResponse,
   PublicIncidentSummary,
   TelemetryCondition,
 } from '../shared/types';
 import { URBAN_PALETTE } from './src/lib/constants';
 import {
+  archiveMobileNotification,
+  ensureMobileNotifySession,
   fetchMobileHotspots,
+  fetchMobileInbox,
   fetchMobileIsolation,
   fetchMobilePublicIncidents,
   fetchMobileReports,
+  markAllMobileNotificationsRead,
+  markMobileNotificationRead,
   submitMobileFloodReport,
+  updateMobileNotificationPreferences,
   upvoteMobileReport,
 } from './src/lib/api';
+import {
+  attachMobileNotificationListeners,
+  configureForegroundPushHandler,
+  disableMobilePushNotifications,
+  enableMobilePushNotifications,
+} from './src/lib/pushNotifications';
 import {
   loadCachedHotspots,
   loadOfflineReportQueue,
@@ -61,6 +75,34 @@ export default function App() {
 
   const [queuedReports, setQueuedReports] = useState<QueuedFloodReport[]>([]);
   const [reconciledReports, setReconciledReports] = useState<ReconciledReportEntry[]>([]);
+  const [inboxItems, setInboxItems] = useState<InAppNotificationItem[]>([]);
+  const [inboxUnread, setInboxUnread] = useState(0);
+  const [inboxError, setInboxError] = useState<string | null>(null);
+  const [notifyStatus, setNotifyStatus] = useState<NotificationStatusResponse | null>(null);
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  const loadSeqRef = useRef(0);
+  const tabRef = useRef<CitizenMobileTab>(tab);
+  tabRef.current = tab;
+  const telemetryRef = useRef<TelemetryCondition | null>(null);
+  telemetryRef.current = telemetry;
+
+  const refreshInbox = useCallback(async () => {
+    if (offlineMode) return;
+    try {
+      const [status, inbox] = await Promise.all([
+        ensureMobileNotifySession(),
+        fetchMobileInbox({ limit: 25, offset: 0 }),
+      ]);
+      setNotifyStatus(status);
+      setInboxItems(inbox.items);
+      setInboxUnread(inbox.unreadCount);
+      setInboxError(null);
+    } catch (err) {
+      setInboxError(err instanceof Error ? err.message : 'Unable to sync notifications');
+    }
+  }, [offlineMode]);
 
   const refreshQueue = useCallback(async () => {
     const [q, r] = await Promise.all([loadOfflineReportQueue(), loadReconciledReports()]);
@@ -69,15 +111,26 @@ export default function App() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoadingCommunity(true);
     try {
-      if (offlineMode) throw new Error('Offline mode');
+      if (offlineMode) {
+        const spotsRes = await fetchMobileHotspots(true).catch(() => null);
+        if (loadSeqRef.current !== seq) return;
+        if (spotsRes) {
+          setTelemetry(spotsRes.telemetry);
+          setHotspots(spotsRes.hotspots);
+          return;
+        }
+        throw new Error('Offline mode');
+      }
       const [spotsRes, repsRes, pubIncRes, isoRes] = await Promise.all([
         fetchMobileHotspots(false),
         fetchMobileReports().catch(() => [] as CitizenFloodReport[]),
         fetchMobilePublicIncidents().catch(() => [] as PublicIncidentSummary[]),
         fetchMobileIsolation(false).catch(() => null),
       ]);
+      if (loadSeqRef.current !== seq) return;
       setTelemetry(spotsRes.telemetry);
       setHotspots(spotsRes.hotspots);
       setReports(repsRes);
@@ -86,12 +139,18 @@ export default function App() {
       const savedTs = await saveCachedHotspots(spotsRes);
       setCachedAt(savedTs);
     } catch {
-      const snap = await loadCachedHotspots();
-      setTelemetry(snap.data.telemetry);
-      setHotspots(snap.data.hotspots);
-      setCachedAt(snap.cachedAt);
+      if (loadSeqRef.current !== seq) return;
+      if (!telemetryRef.current) {
+        const snap = await loadCachedHotspots();
+        if (loadSeqRef.current !== seq) return;
+        setTelemetry(snap.data.telemetry);
+        setHotspots(snap.data.hotspots);
+        setCachedAt(snap.cachedAt);
+      }
     } finally {
-      setLoadingCommunity(false);
+      if (loadSeqRef.current === seq) {
+        setLoadingCommunity(false);
+      }
     }
   }, [offlineMode]);
 
@@ -120,7 +179,24 @@ export default function App() {
   useEffect(() => {
     refreshQueue();
     loadData();
-  }, [refreshQueue, loadData]);
+    void refreshInbox();
+  }, [refreshQueue, loadData, refreshInbox]);
+
+  useEffect(() => {
+    configureForegroundPushHandler(() => tabRef.current === 'alerts');
+    return attachMobileNotificationListeners({
+      onRefreshInbox: () => {
+        void refreshInbox();
+      },
+      onTapRoute: (route) => {
+        if (route.notificationId && !offlineMode) {
+          void markMobileNotificationRead(route.notificationId).catch(() => {});
+        }
+        setTab(route.tab);
+        void refreshInbox();
+      },
+    });
+  }, [offlineMode, refreshInbox]);
 
   useEffect(() => {
     if (!offlineMode) {
@@ -144,8 +220,15 @@ export default function App() {
     try {
       const updated = await upvoteMobileReport(id);
       setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    } catch {
-      Alert.alert('Offline / Busy', 'Unable to confirm observation right now.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('403')) {
+        Alert.alert('Cannot Confirm', 'You cannot confirm your own submission or lack a valid session cookie.');
+      } else if (msg.includes('409')) {
+        Alert.alert('Already Confirmed', 'This device already confirmed this observation.');
+      } else {
+        Alert.alert('Offline / Busy', 'Unable to confirm observation right now.');
+      }
     }
   };
 
@@ -213,7 +296,98 @@ export default function App() {
           />
         )}
         {tab === 'alerts' && (
-          <AlertsScreen hotspots={hotspots} publicIncidents={publicIncidents} />
+          <AlertsScreen
+            telemetry={telemetry}
+            hotspots={hotspots}
+            publicIncidents={publicIncidents}
+            offlineMode={offlineMode}
+            inboxItems={inboxItems}
+            unreadCount={inboxUnread}
+            inboxError={inboxError}
+            notifyStatus={notifyStatus}
+            pushFeedback={pushFeedback}
+            pushBusy={pushBusy}
+            onRefreshInbox={() => void refreshInbox()}
+            onMarkRead={(notificationId) => {
+              void markMobileNotificationRead(notificationId).then(() => {
+                setInboxItems((prev) =>
+                  prev.map((x) => (x.id === notificationId ? { ...x, isRead: true } : x))
+                );
+                setInboxUnread((c) => Math.max(0, c - 1));
+              });
+            }}
+            onMarkAllRead={() => {
+              void markAllMobileNotificationsRead().then(() => {
+                setInboxItems((prev) => prev.map((x) => ({ ...x, isRead: true })));
+                setInboxUnread(0);
+              });
+            }}
+            onArchive={(notificationId) => {
+              void archiveMobileNotification(notificationId).then(() => {
+                setInboxItems((prev) => prev.filter((x) => x.id !== notificationId));
+                void refreshInbox();
+              });
+            }}
+            onToggleNotificationsEnabled={(enabled) => {
+              void updateMobileNotificationPreferences({ notificationsEnabled: enabled }).then(
+                (prefs) => {
+                  setNotifyStatus((prev) => (prev ? { ...prev, preferences: prefs } : prev));
+                  void refreshInbox();
+                }
+              );
+            }}
+            onToggleWardWatch={(ward) => {
+              const current = notifyStatus?.preferences?.subscribedWards || [];
+              const next = current.includes(ward)
+                ? current.filter((w) => w !== ward)
+                : [...current, ward];
+              void updateMobileNotificationPreferences({ subscribedWards: next }).then((prefs) => {
+                setNotifyStatus((prev) => (prev ? { ...prev, preferences: prefs } : prev));
+              });
+            }}
+            onEnablePush={async () => {
+              setPushBusy(true);
+              setPushFeedback(null);
+              try {
+                const res = await enableMobilePushNotifications(
+                  notifyStatus?.preferences?.subscribedWards
+                );
+                if (res.registered) {
+                  setPushFeedback('Device registered cleanly for verified ward & report push alerts.');
+                  await refreshInbox();
+                } else {
+                  setPushFeedback(res.error || `Push setup status: ${res.status}`);
+                }
+                return res;
+              } finally {
+                setPushBusy(false);
+              }
+            }}
+            onDisablePush={async () => {
+              setPushBusy(true);
+              try {
+                const res = await disableMobilePushNotifications(
+                  notifyStatus?.preferences?.subscribedWards
+                );
+                setPushFeedback(
+                  `Revoked ${res.revokedCount} push device registration(s). In-app inbox remains available.`
+                );
+                await refreshInbox();
+              } finally {
+                setPushBusy(false);
+              }
+            }}
+            onNavigateFromNotification={(item) => {
+              if (!item.isRead) {
+                void markMobileNotificationRead(item.id).catch(() => {});
+              }
+              if (item.category === 'road_closure') {
+                setTab('travel');
+              } else if (item.reportId) {
+                setTab('community');
+              }
+            }}
+          />
         )}
         {tab === 'help' && <HelpScreen isolation={isolation} />}
       </View>
@@ -240,7 +414,9 @@ export default function App() {
               accessibilityState={{ selected: active }}
             >
               <Icon size={20} color={color} />
-              <Text style={[styles.tabLabel, { color }]}>{label}</Text>
+              <Text style={[styles.tabLabel, { color }]}>
+                {id === 'alerts' && inboxUnread > 0 ? `${label} (${inboxUnread})` : label}
+              </Text>
             </TouchableOpacity>
           );
         })}

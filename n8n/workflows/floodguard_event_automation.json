@@ -1,0 +1,876 @@
+{
+  "name": "FloodGuard Mumbai — Event Outbox Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "fg-schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/claim' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workerId: 'n8n-floodguard-worker', limit: 5, leaseSeconds: 180 }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "fg-claim-events",
+      "name": "Claim Outbox Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{ json: { ok: false, stage: 'claim', error: err.message || err.error || 'Claim API request failed or timed out', timestamp: new Date().toISOString() } }];"
+      },
+      "id": "fg-claim-error",
+      "name": "Handle Claim Timeout / Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-claimed-events",
+              "leftValue": "={{ Number($json.claimedCount || 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "fg-if-has-events",
+      "name": "Has Claimed Events?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "fg-no-events-noop",
+      "name": "No Pending Events",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        920,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "events",
+        "options": {}
+      },
+      "id": "fg-split-events",
+      "name": "Split Outbox Events",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        920,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "fg-loop-events",
+      "name": "Process Each Event",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1140,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-report-created",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "report.created",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report.created"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-report-threshold",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "report.confirmation_threshold",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report.confirmation_threshold"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-report-verified",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "report.verified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report.verified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-report-transition",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "report.transition",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report.transition"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-road-closure",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "road_closure.recorded",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "road_closure.recorded"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-incident-created",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "incident.created",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "incident.created"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-incident-resolved",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "incident.resolved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "incident.resolved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-weather-updated",
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "weather.updated",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "weather.updated"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "fg-route-by-type",
+      "name": "Route by Event Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1380,
+        240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "fg-batch-done",
+      "name": "Batch Complete",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ev = $input.first().json;\nconst p = ev.payload || {};\nconst ward = p.ward || 'Mumbai';\nconst t = ev.eventType;\n\nlet title = `[FloodGuard Mumbai] ${t}`;\nlet body = `Event ${ev.eventKey}`;\nlet priority = 'normal';\n\nswitch (t) {\n  case 'report.created':\n    title = `New Citizen Report (Ward ${ward})`;\n    body = `Hazard: ${p.hazardType || 'waterlogging'} | Severity: ${p.severity || 'unknown'} | Evidence: ${p.evidenceStatus || 'reported'} | Report ID: ${p.reportId || ev.entityId}`;\n    break;\n  case 'report.confirmation_threshold':\n    title = `Peer Confirmation Threshold Reached (Ward ${ward})`;\n    body = `Report ${p.reportId || ev.entityId} reached ${p.upvotes || 3} peer confirmations (status: ${p.evidenceStatus || 'reported'}). Ready for operator review.`;\n    priority = 'high';\n    break;\n  case 'report.verified':\n    title = `Operator Verified Hazard (Ward ${ward})`;\n    body = `Verified ${p.hazardType || 'hazard'} report ${p.reportId || ev.entityId} (ops status: ${p.operationalStatus || 'active'}).`;\n    priority = 'high';\n    break;\n  case 'report.transition':\n    title = `Report Status Updated (Ward ${ward})`;\n    body = `Report ${p.reportId || ev.entityId} -> Evidence: ${p.evidenceStatus || 'n/a'}, Ops: ${p.operationalStatus || 'n/a'}.`;\n    break;\n  case 'road_closure.recorded':\n    title = `URGENT Verified Road Closure (Ward ${ward})`;\n    body = `Safe routing now excludes verified ${p.hazardType || 'road_closure'} on report ${p.reportId || ev.entityId} (ops: ${p.operationalStatus || 'active'}).`;\n    priority = 'urgent';\n    break;\n  case 'incident.created':\n    title = `New Dispatch Incident (Ward ${ward})`;\n    body = `Incident ${p.incidentId || ev.entityId} created | Severity: ${p.severity || 'high'} | Status: ${p.status || 'new'} | Classification: ${p.evidenceClassification || 'predicted_risk'}.`;\n    priority = 'high';\n    break;\n  case 'incident.resolved':\n    title = `Incident Resolved (Ward ${ward})`;\n    body = `Incident ${p.incidentId || ev.entityId} marked resolved at ${p.resolvedAt || ev.createdAt || 'unknown'}.`;\n    break;\n  case 'weather.updated':\n    title = `Weather Snapshot Updated`;\n    body = `Weather telemetry update event (${ev.eventKey}): status ${p.status || 'n/a'}.`;\n    break;\n  default:\n    title = `[FloodGuard] Unrecognized Event: ${t}`;\n    body = `Raw payload key ${ev.eventKey}`;\n    break;\n}\n\nreturn [{\n  json: {\n    eventId: ev.id,\n    eventKey: ev.eventKey,\n    eventType: t,\n    entityId: ev.entityId,\n    ward,\n    priority,\n    summaryTitle: title,\n    summaryText: body,\n    attempts: ev.attempts || 0,\n    createdAt: ev.createdAt,\n    payload: p\n  }\n}];"
+      },
+      "id": "fg-format-summary",
+      "name": "Format Event Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1640,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'dead_letter', error: ('Unsupported FloodGuard eventType: ' + String($('Process Each Event').first().json.eventType || 'unknown')).slice(0, 280) }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "fg-ack-dead-letter",
+      "name": "Ack Dead Letter (Unsupported Type)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        480
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Permanent rejection for unsupported eventType -> immediately dead-lettered for operator review without wasting retries."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/process-outbox-event' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ outboxEventId: $('Process Each Event').first().json.id }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "fg-process-notifications",
+      "name": "Process Event Notifications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1880,
+        240
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Persists idempotent in-app notifications and queues pending Expo push jobs on FloodGuard backend. Only acknowledges outbox delivered on 2xx."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "fg-push-schedule",
+      "name": "Schedule Trigger (Expo Push & Receipts)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/push/dispatch?limit=25&worker_id=n8n-expo-dispatcher' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "fg-dispatch-expo-push",
+      "name": "Dispatch Expo Push Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        700
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Claims pending Expo push jobs via backend FOR UPDATE SKIP LOCKED and sends batched notifications to Expo Push API without exposing raw tokens to n8n."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/push/check-receipts?limit=50' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "fg-check-expo-receipts",
+      "name": "Check Expo Push Receipts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        660
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Polls Expo Push Receipts for submitted tickets, records confirmed delivery vs retry, and revokes DeviceNotRegistered tokens automatically."
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{ json: { ok: false, stage: 'expo_push_dispatch', error: err.message || err.error || 'Push dispatch endpoint failed or timed out', timestamp: new Date().toISOString() } }];"
+      },
+      "id": "fg-push-dispatch-error",
+      "name": "Handle Push Dispatch Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'delivered' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "fg-ack-delivered",
+      "name": "Ack Delivered",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2140,
+        140
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'retry_waiting', error: String($json.error?.message || $json.message || 'Downstream notification delivery failed or timed out').slice(0, 280) }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "fg-ack-retry",
+      "name": "Ack Retry Waiting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2140,
+        380
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "FloodGuard Automation Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Claim Outbox Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Outbox Events": {
+      "main": [
+        [
+          {
+            "node": "Has Claimed Events?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Claim Timeout / Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Claimed Events?": {
+      "main": [
+        [
+          {
+            "node": "Split Outbox Events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Pending Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Outbox Events": {
+      "main": [
+        [
+          {
+            "node": "Process Each Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Each Event": {
+      "main": [
+        [
+          {
+            "node": "Batch Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route by Event Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Event Type": {
+      "main": [
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Event Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ack Dead Letter (Unsupported Type)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Event Summary": {
+      "main": [
+        [
+          {
+            "node": "Process Event Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Dead Letter (Unsupported Type)": {
+      "main": [
+        [
+          {
+            "node": "Process Each Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Event Notifications": {
+      "main": [
+        [
+          {
+            "node": "Ack Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ack Retry Waiting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger (Expo Push & Receipts)": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Expo Push Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch Expo Push Jobs": {
+      "main": [
+        [
+          {
+            "node": "Check Expo Push Receipts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Push Dispatch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Push Dispatch Error": {
+      "main": [
+        [
+          {
+            "node": "Check Expo Push Receipts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Delivered": {
+      "main": [
+        [
+          {
+            "node": "Process Each Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Retry Waiting": {
+      "main": [
+        [
+          {
+            "node": "Process Each Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "fg-mumbai-outbox-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {}
+}

@@ -28,6 +28,7 @@ import MapCanvas, {
   type MapLayerVisibility,
 } from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
+import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import {
   EmptyState,
   MapLegendPanel,
@@ -194,12 +195,20 @@ export default function CitizenHomeTab({
           </div>
 
           <MetricCard
-            label="Rainfall & +6h Forecast"
-            value={telemetry ? `${telemetry.rainfall1hMm.toFixed(1)} mm/hr` : '—'}
+            label="Mumbai Ref. Rainfall & +6h"
+            value={
+              telemetry?.rainfallAvailable && telemetry?.rainfall1hMm !== null && telemetry?.rainfall1hMm !== undefined
+                ? `${telemetry.rainfall1hMm.toFixed(1)} mm/hr`
+                : 'Unavailable'
+            }
             subtext={
-              telemetry
-                ? `6h total ${telemetry.rainfall6hMm.toFixed(0)} mm • Next 6h +${telemetry.forecastNext6hMm.toFixed(0)} mm`
-                : 'Weather data unavailable'
+              telemetry?.rainfallAvailable &&
+              telemetry?.rainfall6hMm !== null &&
+              telemetry?.rainfall6hMm !== undefined &&
+              telemetry?.forecastNext6hMm !== null &&
+              telemetry?.forecastNext6hMm !== undefined
+                ? `6h ${telemetry.rainfall6hMm.toFixed(0)} mm • Next 6h +${telemetry.forecastNext6hMm.toFixed(0)} mm`
+                : telemetry?.weather?.error || 'Live/cached rainfall unavailable'
             }
             icon={<CloudRain className="w-4 h-4 text-[#176B70]" />}
           />
@@ -238,6 +247,11 @@ export default function CitizenHomeTab({
                     local_swd_drainage_capacity: 'underground SWD drain capacity',
                     live_tidal_gauge: 'official tide-station reading',
                     live_imd_rain_gauge: 'physical rain-gauge reading',
+                    live_weather_precipitation_unavailable: 'live Open-Meteo rainfall feed',
+                    coastal_sea_level_estimate_unavailable: 'coastal sea-level model feed',
+                    official_imd_rain_gauge_and_colaba_tide_gauge: 'IMD rain gauge & Colaba tide gauge',
+                    official_imd_rain_gauge: 'IMD physical rain gauge',
+                    official_colaba_apollo_bunder_tide_gauge: 'Colaba tide gauge',
                   }[s] || s.replaceAll('_', ' '))
                 )
                 .join(' · ')}{' '}
@@ -253,6 +267,47 @@ export default function CitizenHomeTab({
           </div>
         )}
       </section>
+
+      <WeatherSummaryCard telemetry={telemetry} offlineMode={offlineMode} compact showTide />
+
+      {(() => {
+        const verifiedClosures = reports.filter(
+          (r) =>
+            r.evidenceStatus === 'verified' &&
+            r.operationalStatus === 'active' &&
+            (r.hazardType === 'road_closure' || r.hazardType === 'subway_flood')
+        );
+        if (verifiedClosures.length === 0) return null;
+        return (
+          <section className="rounded-2xl border border-[#C65B50]/45 bg-[#FCEBE9] p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-bold text-[#8A2E25] flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>Active Operator-Verified Closures / Subway Hazards ({verifiedClosures.length})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('travel')}
+                className="text-xs font-semibold text-[#8A2E25] underline"
+              >
+                Check safe routes →
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs text-[#8A2E25]">
+              {verifiedClosures.slice(0, 4).map((vc) => (
+                <button
+                  key={vc.id}
+                  type="button"
+                  onClick={() => onMapInspect(vc.lat, vc.lng)}
+                  className="rounded-lg border border-[#C65B50]/35 bg-white px-2.5 py-1 font-medium hover:bg-[#FFF5F4]"
+                >
+                  {vc.locationName} (Ward {vc.ward})
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* E. Quick Actions */}
       <section aria-label="Quick actions" className="grid grid-cols-2 lg:grid-cols-4 gap-3">

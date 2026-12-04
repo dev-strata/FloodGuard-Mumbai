@@ -162,3 +162,39 @@ test('concurrent sync calls share in-flight lock and never double-submit', async
   assert.equal(a.syncedCount, 1);
   assert.equal(b.syncedCount, 1);
 });
+
+test('HTTP 409 duplicate conflict reconciles cleanly while 5xx retains queued report with error state', async () => {
+  const storage = createMemoryStorage();
+  const manager = createOfflineReportQueueManager(storage);
+  await manager.enqueue({
+    clientReportId: 'cid-dup-409',
+    lat: 19.0434,
+    lng: 72.8617,
+    locationName: 'Sion Circle',
+    reportedDepthCm: 25,
+    description: 'Duplicate retry test',
+    vehicleStuck: false,
+  });
+  await manager.enqueue({
+    clientReportId: 'cid-fail-503',
+    lat: 19.0076,
+    lng: 72.8424,
+    locationName: 'Hindmata',
+    reportedDepthCm: 35,
+    description: 'Server unavailable test',
+    vehicleStuck: false,
+  });
+
+  const outcome = await manager.sync(async (payload) => {
+    if (payload.clientReportId === 'cid-dup-409') {
+      throw new Error('HTTP 409');
+    }
+    throw new Error('HTTP 503');
+  });
+
+  assert.equal(outcome.syncedCount, 1);
+  assert.equal(outcome.remainingCount, 1);
+  const rem = await manager.loadQueue();
+  assert.equal(rem[0].clientReportId, 'cid-fail-503');
+  assert.equal(rem[0].lastError, 'HTTP 503');
+});

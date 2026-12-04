@@ -6,8 +6,10 @@ export type TelemetryStatus =
   | 'live'
   | 'cached'
   | 'stale'
+  | 'partial'
   | 'simulated'
   | 'offline'
+  | 'unavailable'
   | 'invalid_timestamp';
 
 export type EvidenceStatus =
@@ -33,42 +35,107 @@ export interface DataProvenance {
   sourceType?: string;
   measurementType?: string;
   licence: string;
-  fetchedAt: string;
+  fetchedAt: string | null;
   dataTimestamp: string | null;
   snapshotCreatedAt?: string;
+  validUntil?: string | null;
   ageMinutes: number | null;
   timestampValid?: boolean;
   isFallback: boolean;
   isSimulated: boolean;
+  isDemo?: boolean;
+  partialAvailability?: boolean;
+  weatherStatus?: TelemetryStatus;
+  marineStatus?: TelemetryStatus;
+  weatherFetchedAt?: string | null;
+  marineFetchedAt?: string | null;
+  weatherDataTimestamp?: string | null;
+  marineDataTimestamp?: string | null;
+  locationScope?: string;
   scenarioDurationHours?: number;
   drainInterventionBoostPct?: number;
-  tideContextNote?: string;
+  tideContextNote?: string | null;
   note?: string;
 }
 
-export interface TelemetryCondition {
-  rainfallMmHr: number;
-  rainfall1hMm: number;
-  rainfall6hMm: number;
-  rainfall24hMm: number;
-  forecastNext1hMm: number;
-  forecastNext6hMm: number;
-  tideHeightM: number;
-  tideTrend: 'rising' | 'falling' | 'peak' | 'low';
+export interface WeatherProviderBlock {
+  status: TelemetryStatus;
+  source: string;
+  sourceType?: string;
+  measurementType?: string;
+  licence: string;
+  currentPrecipitationMmHr: number | null;
+  past1hMm: number | null;
+  past6hMm: number | null;
+  past24hMm: number | null;
+  next1hForecastMm: number | null;
+  next6hForecastMm: number | null;
+  windSpeedKmh: number | null;
+  humidityPct: number | null;
+  fetchedAt: string | null;
+  dataTimestamp: string | null;
+  validUntil: string | null;
+  ageMinutes: number | null;
+  timestampValid?: boolean;
+  locationScope: string;
+  coordinates: { lat: number; lng: number };
+  missingInputs: string[];
+  error?: string | null;
+}
+
+export interface MarineProviderBlock {
+  status: TelemetryStatus;
+  source: string;
+  sourceType?: string;
+  measurementType?: string;
+  licence: string;
+  seaLevelMslM: number | null;
+  provisionalChartDatumTideM: number | null;
+  datumOffsetM: number;
+  datumProvisional: boolean;
+  tideTrend: 'rising' | 'falling' | 'peak' | 'low' | 'unavailable';
   nextHighTideTime: string;
-  nextHighTideHeightM: number;
+  nextHighTideM: number | null;
+  waveHeightM?: number | null;
+  fetchedAt: string | null;
+  dataTimestamp: string | null;
+  validUntil: string | null;
+  ageMinutes: number | null;
+  timestampValid?: boolean;
+  locationScope: string;
+  coordinates: { lat: number; lng: number };
+  tideContextNote: string;
+  missingInputs: string[];
+  error?: string | null;
+}
+
+export interface TelemetryCondition {
+  rainfallMmHr: number | null;
+  rainfall1hMm: number | null;
+  rainfall6hMm: number | null;
+  rainfall24hMm: number | null;
+  forecastNext1hMm: number | null;
+  forecastNext6hMm: number | null;
+  tideHeightM: number | null;
+  seaLevelMslM?: number | null;
+  tideTrend: 'rising' | 'falling' | 'peak' | 'low' | 'unavailable';
+  nextHighTideTime: string;
+  nextHighTideHeightM: number | null;
   tidalLockActive: boolean;
   drainageEfficiencyPct: number;
-  source:
-    | 'open-meteo-live'
-    | 'open-meteo-cached'
-    | 'open-meteo-stale'
-    | 'cached-monsoon-fallback'
-    | 'simulated';
+  rainfallAvailable?: boolean;
+  marineAvailable?: boolean;
+  partialAvailability?: boolean;
+  locationScope?: string;
+  dataQualityLevel?: DataQualityLevel;
+  missingInputs?: string[];
+  weather?: WeatherProviderBlock;
+  marine?: MarineProviderBlock;
+  source: string;
   provenance: DataProvenance;
   updatedAt: string;
-  windSpeedKmh: number;
-  humidityPct: number;
+  windSpeedKmh: number | null;
+  humidityPct: number | null;
 }
 
 export type RiskCategory = 'low' | 'moderate' | 'high' | 'severe';
@@ -108,6 +175,8 @@ export interface RiskSegmentFeature {
     severity: SeverityLevel;
     tidalLockPenalty: number;
     citizenOverrideActive: boolean;
+    isHardBlocked?: boolean;
+    blockReasons?: string[];
     lengthM: number;
   };
 }
@@ -127,6 +196,7 @@ export interface RiskGridResponse {
     uncertainDrainageSegments: number;
     predictedOnlySegments: number;
     observedOrCorroboratedSegments: number;
+    hardBlockedSegments?: number;
   };
   features: RiskSegmentFeature[];
 }
@@ -234,6 +304,8 @@ export interface RouteWarning {
 export interface ComputedRoute {
   found: boolean;
   strategy: 'lower_risk_candidate_route' | 'shortest_standard' | 'conservative_fallback';
+  safetyScreened?: boolean;
+  unscreenedWarning?: string | null;
   distanceKm: number;
   etaMinutes: number;
   maxRiskScore: number;
@@ -241,7 +313,9 @@ export interface ComputedRoute {
   maxExposureCost: number;
   avgExposureCost: number;
   highHazardSegments: number;
+  blockedSegmentsCount?: number;
   uncertainDrainageSegments: number;
+  unknownSegments?: number;
   staleDataSegments: number;
   corroboratedSegments: number;
   meetsScreeningCriteria: boolean;
@@ -253,14 +327,41 @@ export interface ComputedRoute {
   turnHints: string[];
 }
 
+export interface ExcludedBlockedSegment {
+  edgeId: string;
+  segmentName: string;
+  reason: string;
+  evidenceStatus: EvidenceStatus;
+  lat: number;
+  lng: number;
+}
+
+export interface AmbiguousClosureNote {
+  id?: string;
+  label: string;
+  lat: number;
+  lng: number;
+  hazardType: string;
+  nearestCandidateName?: string | null;
+  nearestDistanceM?: number | null;
+  evidenceStatus?: EvidenceStatus;
+  reason: string;
+}
+
 export interface RouteResponse {
   coverageSupported: boolean;
+  safeRouteFound?: boolean;
+  noSafeRouteReason?: string | null;
   unsupportedReason?: string;
   vehicleType: VehicleType;
   vehicleScreeningMaxRisk: number;
   originSnapMeters: number;
   destSnapMeters: number;
   isSimulated: boolean;
+  excludedBlockedSegments?: ExcludedBlockedSegment[];
+  excludedBlockedCount?: number;
+  ambiguousClosures?: AmbiguousClosureNote[];
+  routeLimitations?: string[];
   screeningAssumptions: string[];
   telemetry: TelemetryCondition;
   safeRoute: ComputedRoute | null;
@@ -269,6 +370,7 @@ export interface RouteResponse {
     detourExtraKm: number;
     detourExtraMins: number;
     avoidedHighHazardSegments: number;
+    avoidedBlockedSegments?: number;
     riskScoreReduction: number;
     exposureCostReduction: number;
   };
@@ -637,4 +739,111 @@ export interface SimulatedCorrelation {
   distanceM: number;
   handProxyM: number;
   note: string;
+}
+
+export type NotificationPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export type NotificationCategory =
+  | 'citizen_report'
+  | 'verification'
+  | 'road_closure'
+  | 'incident'
+  | 'weather';
+
+export type NotificationWorkspace = 'citizen' | 'civic' | 'emergency';
+
+export interface InAppNotificationItem {
+  id: string;
+  recipientRecordId: string;
+  eventKey: string;
+  eventType: string;
+  title: string;
+  message: string;
+  priority: NotificationPriority;
+  category: NotificationCategory | string;
+  targetWorkspace: string;
+  reportId?: string | null;
+  incidentId?: string | null;
+  ward?: string | null;
+  sourceVerificationStatus: string;
+  metadata?: Record<string, unknown>;
+  isRead: boolean;
+  readAt?: string | null;
+  isArchived?: boolean;
+  createdAt: string;
+}
+
+export interface NotificationPreferences {
+  clientIdHash?: string;
+  notificationsEnabled: boolean;
+  pushEnabled: boolean;
+  subscribedWards: string[];
+  enabledCategories: string[];
+  updatedAt?: string | null;
+}
+
+export interface PushDeviceSummary {
+  id: string;
+  platform: 'android' | 'ios';
+  appId: string;
+  appVersion?: string | null;
+  tokenPreview: string;
+  tokenStatus: 'active' | 'revoked' | 'invalid_token';
+  lastRegisteredAt?: string | null;
+  lastError?: string | null;
+}
+
+export interface NotificationStatusResponse {
+  registered: boolean;
+  activeDeviceCount: number;
+  devices: PushDeviceSummary[];
+  preferences: NotificationPreferences;
+  clientToken?: string;
+}
+
+export interface NotificationInboxResponse {
+  items: InAppNotificationItem[];
+  unreadCount: number;
+  total: number;
+  hasMore: boolean;
+}
+
+export interface NotificationOutboxSummary {
+  id: string;
+  event_key: string;
+  event_type: string;
+  priority: NotificationPriority;
+  category: string;
+  ward?: string | null;
+  source_verification_status?: string | null;
+  created_at: string;
+}
+
+export interface NotificationDeliveryRecord {
+  id: string;
+  notification_id: string;
+  channel: 'in_app' | 'expo_push';
+  delivery_status:
+    | 'pending'
+    | 'processing'
+    | 'submitted'
+    | 'delivered'
+    | 'retry_waiting'
+    | 'failed'
+    | 'invalid_token'
+    | 'dead_letter';
+  attempt_count: number;
+  expo_ticket_id?: string | null;
+  expo_receipt_id?: string | null;
+  last_error?: string | null;
+  last_attempt_at?: string | null;
+  next_retry_at?: string | null;
+  delivered_at?: string | null;
+  created_at: string;
+}
+
+export interface NotificationDeliveryAuditResponse {
+  notifications: NotificationOutboxSummary[];
+  deliveries: NotificationDeliveryRecord[];
+  deliverySummary: Record<string, number>;
 }

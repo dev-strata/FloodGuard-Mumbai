@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app.services.hydrology import evaluate_graph_hydrology
+from app.services.incidents import incident_store
 from app.services.routing import compute_vehicle_safe_and_standard_routes
 from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
@@ -39,8 +40,9 @@ async def calculate_safe_route(request: Request, body: RouteRequestBody):
         offline_mode=body.offlineMode,
     )
     reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if body.allowSimulated else []
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
 
     result = compute_vehicle_safe_and_standard_routes(
         g,

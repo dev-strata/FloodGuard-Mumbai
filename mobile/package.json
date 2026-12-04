@@ -8,18 +8,22 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/__tests__/offlineCache.test.mjs"
+    "test": "node --test src/lib/__tests__/offlineCache.test.mjs src/lib/__tests__/routeCache.test.mjs src/lib/__tests__/pushNotifications.test.mjs"
   },
   "dependencies": {
-    "@react-native-async-storage/async-storage": "2.1.0",
+    "@react-native-async-storage/async-storage": "1.23.1",
     "@supabase/supabase-js": "^2.45.4",
     "expo": "~52.0.25",
+    "expo-constants": "~17.0.8",
+    "expo-device": "~7.0.3",
     "expo-image-picker": "~16.0.4",
     "expo-location": "~18.0.5",
+    "expo-notifications": "~0.29.14",
+    "expo-secure-store": "~14.0.1",
     "expo-status-bar": "~2.0.1",
     "lucide-react-native": "^0.453.0",
     "react": "18.3.1",
-    "react-native": "0.76.6",
+    "react-native": "0.76.9",
     "react-native-svg": "15.8.0",
     "react-native-webview": "13.12.5"
   },
@@ -27,6 +31,9 @@
     "@babel/core": "^7.25.2",
     "@types/react": "~18.3.12",
     "typescript": "^5.6.3"
+  },
+  "overrides": {
+    "postcss": "^8.5.23"
   },
   "private": true
 }

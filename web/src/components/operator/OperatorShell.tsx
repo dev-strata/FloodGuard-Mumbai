@@ -13,12 +13,18 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { SystemHealthStatus, TelemetryCondition } from '@shared/types';
+import type {
+  InAppNotificationItem,
+  NotificationWorkspace,
+  SystemHealthStatus,
+  TelemetryCondition,
+} from '@shared/types';
 import {
   FreshnessIndicator,
   OfflineBanner,
   ToastNotice,
 } from '@/components/ui/Primitives';
+import { NotificationBell } from '@/components/notifications/NotificationCentre';
 
 export interface OperatorNavItem {
   id: string;
@@ -47,6 +53,8 @@ interface OperatorShellProps {
   authError: string | null;
   toast: { msg: string; tone: 'info' | 'success' | 'error' } | null;
   onDismissToast: () => void;
+  workspaceNotificationScope?: NotificationWorkspace;
+  onNavigateNotification?: (item: InAppNotificationItem) => void;
   children: React.ReactNode;
 }
 
@@ -70,6 +78,8 @@ export default function OperatorShell({
   authError,
   toast,
   onDismissToast,
+  workspaceNotificationScope,
+  onNavigateNotification,
   children,
 }: OperatorShellProps) {
   const [passcode, setPasscode] = useState('');
@@ -147,6 +157,16 @@ export default function OperatorShell({
               <RefreshCw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Refresh</span>
             </button>
+
+            {authenticated && workspaceNotificationScope && (
+              <NotificationBell
+                workspace={workspaceNotificationScope}
+                variant="dark"
+                enabled={authenticated}
+                offlineMode={offlineMode}
+                onNavigateNotification={onNavigateNotification}
+              />
+            )}
 
             {authenticated && (
               <button

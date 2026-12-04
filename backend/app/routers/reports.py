@@ -7,12 +7,14 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import settings
+from app.services.automation import outbox_store
 from app.services.security import (
     DEVICE_COOKIE_NAME,
     cookie_security_params,
     create_report_tracking_token,
     is_development_env,
     mint_device_cookie_token,
+    optional_notify_client,
     rate_limit_reports,
     require_operator,
     verify_device_cookie_token,
@@ -173,11 +175,14 @@ async def create_report(
     request: Request,
     response: Response,
     fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),
+    notify_client_hash: str | None = Depends(optional_notify_client),
 ):
     creator_hash = _ensure_device_cookie(request, response, fg_device_token)
     try:
         record, deduplicated = report_store.create_report(
-            body.model_dump(), creator_token_hash=creator_hash
+            body.model_dump(),
+            creator_token_hash=creator_hash,
+            creator_notify_hash=notify_client_hash,
         )
     except DuplicateReportError as exc:
         raise HTTPException(
@@ -214,6 +219,20 @@ async def create_report(
     sanitized = report_store._normalize_record(record, include_operator_details=False)
     sanitized["clientReportId"] = record.get("clientReportId")
     tracking_token = create_report_tracking_token(record["id"])
+    if not deduplicated:
+        outbox_store.enqueue_event(
+            event_key=f"report.created:{record['id']}",
+            event_type="report.created",
+            entity_id=record["id"],
+            payload={
+                "reportId": record["id"],
+                "ward": sanitized.get("ward"),
+                "hazardType": sanitized.get("hazardType"),
+                "severity": sanitized.get("severity"),
+                "evidenceStatus": sanitized.get("evidenceStatus"),
+                "createdAt": sanitized.get("createdAt"),
+            },
+        )
     return {"report": sanitized, "trackingToken": tracking_token, "deduplicated": deduplicated}
 
 
@@ -235,6 +254,25 @@ async def transition_report_status(report_id: str, body: TransitionReportBody):
 
     if not updated:
         raise HTTPException(status_code=404, detail="Report not found")
+    ev_type = "report.transition"
+    if updated.get("evidenceStatus") == "verified":
+        ev_type = (
+            "road_closure.recorded"
+            if updated.get("hazardType") in ("road_closure", "subway_flood")
+            else "report.verified"
+        )
+    outbox_store.enqueue_event(
+        event_key=f"{ev_type}:{report_id}:{body.targetStatus}:{updated.get('operationalStatus')}",
+        event_type=ev_type,
+        entity_id=report_id,
+        payload={
+            "reportId": report_id,
+            "ward": updated.get("ward"),
+            "hazardType": updated.get("hazardType"),
+            "evidenceStatus": updated.get("evidenceStatus"),
+            "operationalStatus": updated.get("operationalStatus"),
+        },
+    )
     return {"report": updated}
 
 
@@ -264,4 +302,16 @@ async def upvote_report(
         )
     if not updated:
         raise HTTPException(status_code=404, detail="Report not found")
+    if int(updated.get("upvotes", 1)) >= 3:
+        outbox_store.enqueue_event(
+            event_key=f"report.confirmation_threshold:{report_id}",
+            event_type="report.confirmation_threshold",
+            entity_id=report_id,
+            payload={
+                "reportId": report_id,
+                "ward": updated.get("ward"),
+                "upvotes": updated.get("upvotes"),
+                "evidenceStatus": updated.get("evidenceStatus"),
+            },
+        )
     return {"report": updated}

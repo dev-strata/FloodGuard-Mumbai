@@ -21,7 +21,8 @@
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "CAMERA"
+        "CAMERA",
+        "POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#020617"
@@ -39,7 +40,14 @@
         {
           "cameraPermission": "Allow FloodGuard Mumbai to capture street waterlogging photos."
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "flood_alerts"
+        }
+      ],
+      "expo-secure-store"
     ]
   }
 }

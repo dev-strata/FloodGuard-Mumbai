@@ -18,6 +18,7 @@ import type {
   CitizenFloodReport,
   ExplainResponse,
   HotspotStatus,
+  InAppNotificationItem,
   MedicalIsolationResponse,
   PublicIncidentSummary,
   RiskGridResponse,
@@ -25,6 +26,7 @@ import type {
   SystemHealthStatus,
   TelemetryCondition,
 } from '@shared/types';
+import { NotificationBell } from '@/components/notifications/NotificationCentre';
 import {
   calculateSafeRoute,
   fetchExplain,
@@ -52,6 +54,7 @@ import {
   type SubmittedReportRecord,
 } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
+import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
 import {
   ErrorBanner,
   FreshnessIndicator,
@@ -123,6 +126,7 @@ export default function CitizenWorkspace() {
   } | null>(null);
   const [explainData, setExplainData] = useState<ExplainResponse | null>(null);
   const explainSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
 
   // Reporting, tracking & community confirmation
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -157,6 +161,7 @@ export default function CitizenWorkspace() {
   };
 
   const refreshWorld = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     try {
       setBackendError(null);
       const q = { offlineMode, includeSimulated: false };
@@ -168,6 +173,7 @@ export default function CitizenWorkspace() {
         fetchMedicalIsolation(q).catch(() => null),
         fetchSystemHealth().catch(() => null),
       ]);
+      if (refreshSeqRef.current !== seq) return;
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
@@ -203,19 +209,22 @@ export default function CitizenWorkspace() {
         }
       }
     } catch (err) {
+      if (refreshSeqRef.current !== seq) return;
       setBackendError(
         err instanceof Error ? err.message : 'Unable to reach FloodGuard intelligence API'
       );
     } finally {
-      setInitialLoading(false);
+      if (refreshSeqRef.current === seq) {
+        setInitialLoading(false);
+      }
     }
   }, [offlineMode]);
 
   useEffect(() => {
     refreshWorld();
-    const timer = setInterval(refreshWorld, 45000);
-    return () => clearInterval(timer);
   }, [refreshWorld]);
+
+  useWorkspacePolling({ intervalMs: 45000, onRefresh: refreshWorld });
 
   useEffect(() => {
     const unsub = subscribeToLiveReports(() => {
@@ -451,6 +460,22 @@ export default function CitizenWorkspace() {
               queuedCount={offlineQueue.length}
             />
 
+            <NotificationBell
+              workspace="citizen"
+              variant="light"
+              offlineMode={offlineMode}
+              onOpenPreferences={() => setActiveTab('alerts')}
+              onNavigateNotification={(item: InAppNotificationItem) => {
+                if (item.reportId) {
+                  const found = reports.find((r) => r.id === item.reportId) || null;
+                  if (found) setSelectedCommunityReport(found);
+                  setActiveTab('community');
+                } else {
+                  setActiveTab('alerts');
+                }
+              }}
+            />
+
             <button
               type="button"
               onClick={() => setOfflineMode((o) => !o)}
@@ -481,7 +506,10 @@ export default function CitizenWorkspace() {
       <main className="mx-auto max-w-7xl px-4 sm:px-6 py-5 space-y-5">
         <OfflineBanner
           offlineMode={offlineMode}
-          isOfflineSnapshot={telemetry?.provenance?.status === 'offline'}
+          isOfflineSnapshot={
+            telemetry?.provenance?.status === 'unavailable' ||
+            telemetry?.provenance?.status === 'offline'
+          }
           cachedAt={telemetry?.updatedAt}
           queuedCount={offlineQueue.length}
           onRetrySync={syncOfflineQueue}
@@ -613,6 +641,15 @@ export default function CitizenWorkspace() {
                 submittedHistory={submittedHistory}
                 prefs={prefs}
                 onUpdatePrefs={handleUpdatePrefs}
+                onNavigateNotification={(item: InAppNotificationItem) => {
+                  if (item.reportId) {
+                    const found = reports.find((r) => r.id === item.reportId) || null;
+                    if (found) setSelectedCommunityReport(found);
+                    setActiveTab('community');
+                  } else {
+                    setActiveTab('home');
+                  }
+                }}
               />
             )}
 

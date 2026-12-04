@@ -155,8 +155,9 @@ async def get_medical_isolation(
         offline_mode=offline_mode,
     )
     reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors)
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
 
     return compute_medical_isolation(
         g, hydro_map, hospitals, hotspots, telemetry, reports, sensors=sensors, allow_simulated=include_simulated
