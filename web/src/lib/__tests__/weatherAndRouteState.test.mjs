@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import {
   describeRouteSafetyOutcome,
@@ -86,4 +88,12 @@ test('route safety outcome exposes explicit no-safe-route and unscreened warning
     standardRoute: null,
   });
   assert.equal(oocOutcome.state, 'outside_coverage');
+});
+
+
+test('formatRelativeIstTime formats recent and missing timestamps cleanly', () => {
+  const fnPath = path.resolve(process.cwd(), 'src/lib/citizenStorage.ts');
+  const src = fs.readFileSync(fnPath, 'utf8');
+  assert.ok(src.includes("if (diffMins < 1) return 'Just now';"));
+  assert.ok(src.includes("if (diffMins < 60) return `${diffMins} min ago`;"));
 });

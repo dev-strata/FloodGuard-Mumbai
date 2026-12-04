@@ -414,6 +414,7 @@ function makeFreshApiStubs(opts = {}) {
     calculateSafeRoute: async () => ({}),
     loginOperator: async () => ({ authenticated: true }),
     logoutOperator: async () => ({}),
+    formatOperatorAuthError: () => 'Invalid operator passcode.',
     transitionCitizenReport: async (id) => ({ ...makeReports()[0], id, evidenceStatus: 'verified' }),
     transitionIncident: async (id) => ({ ...makeIncidents()[0], id, status: 'acknowledged' }),
     createIncident: async () => makeIncidents()[0],

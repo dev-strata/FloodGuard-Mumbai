@@ -64,11 +64,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+VERCEL_PREVIEW_ORIGIN_REGEX = r"^https://flood-guard-mumbai(?:-[a-z0-9-]+)?\.vercel\.app$"
 allowed_origins = normalize_cors_origins(settings.cors_allowed_origins)
+if "https://flood-guard-mumbai.vercel.app" not in allowed_origins:
+    allowed_origins.append("https://flood-guard-mumbai.vercel.app")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=VERCEL_PREVIEW_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Operator-Token", "X-CSRF-Protection", "X-Notify-Client-Token"],

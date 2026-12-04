@@ -404,19 +404,19 @@ export default function CitizenWorkspace() {
       {/* Citizen Shell Header */}
       <header className="sticky top-0 z-30 border-b border-[#DCE4E9] bg-white/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2.5 text-[#102A43] hover:opacity-90"
+              className="flex items-center gap-2.5 text-[#102A43] hover:opacity-90 min-w-0"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#102A43] text-white">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#102A43] text-white">
                 <Shield className="w-5 h-5" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="text-base font-bold leading-tight tracking-tight">
                   FloodGuard <span className="text-[#176B70]">Mumbai</span>
                 </div>
-                <div className="text-[11px] font-medium text-[#627586]">
+                <div className="text-[11px] font-medium text-[#627586] leading-snug break-words">
                   Know before you go • Citizen Portal
                 </div>
               </div>

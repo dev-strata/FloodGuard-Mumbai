@@ -48,6 +48,7 @@ import {
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
+  formatOperatorAuthError,
   loginOperator,
   logoutOperator,
   transitionIncident,
@@ -258,11 +259,7 @@ export default function EmergencyWorkspace() {
       setAuthenticated(true);
       await refreshWorld();
     } catch (err) {
-      setAuthError(
-        err instanceof ApiError && err.status === 503
-          ? 'Operator authentication is not configured safely on the server.'
-          : 'Invalid operator passcode.'
-      );
+      setAuthError(formatOperatorAuthError(err));
     }
   };
 

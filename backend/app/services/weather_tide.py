@@ -279,6 +279,19 @@ def _extract_rain_windows(
     )
 
 
+def _sanitize_provider_error(provider_label: str, exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code if exc.response is not None else 0
+        if code == 429:
+            return f"{provider_label} rate-limited (HTTP 429); using cached snapshot if available."
+        return f"{provider_label} returned HTTP {code}."
+    if isinstance(exc, httpx.TimeoutException):
+        return f"{provider_label} request timed out."
+    if isinstance(exc, httpx.RequestError):
+        return f"{provider_label} network connection failed."
+    return f"{provider_label} returned an invalid or unavailable response."
+
+
 async def _get_with_retry(
     client: httpx.AsyncClient,
     url: str,
@@ -289,12 +302,27 @@ async def _get_with_retry(
     for attempt in range(retries + 1):
         try:
             resp = await client.get(url)
-            if resp.status_code == 429 or resp.status_code >= 500:
+            if resp.status_code == 429:
+                retry_after_raw = resp.headers.get("Retry-After")
+                delay_s: float | None = None
+                if retry_after_raw:
+                    try:
+                        delay_s = float(retry_after_raw.strip())
+                    except ValueError:
+                        delay_s = None
+                # Avoid aggressive retries on 429: fail fast to persisted LKG if Retry-After > 2s or already retried
+                if attempt >= 1 or (delay_s is not None and delay_s > 2.0):
+                    resp.raise_for_status()
+                await asyncio.sleep(min(2.0, max(0.25, delay_s if delay_s is not None else base_delay_s)))
+                continue
+            if resp.status_code >= 500:
                 resp.raise_for_status()
             resp.raise_for_status()
             return resp
         except Exception as exc:
             last_exc = exc
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code == 429:
+                raise
             if attempt < retries:
                 await asyncio.sleep(base_delay_s * (2**attempt))
     assert last_exc is not None
@@ -372,9 +400,8 @@ async def _fetch_weather_provider(now: datetime) -> tuple[dict[str, Any] | None,
         }
         return payload, None
     except Exception as exc:
-        err_msg = f"Open-Meteo weather request failed ({type(exc).__name__}: {exc})"
-        logger.warning("%s", err_msg)
-        return None, err_msg
+        logger.warning("Open-Meteo weather request failed (%s).", type(exc).__name__)
+        return None, _sanitize_provider_error("Open-Meteo weather provider", exc)
 
 
 async def _fetch_marine_provider(now: datetime) -> tuple[dict[str, Any] | None, str | None]:
@@ -469,9 +496,8 @@ async def _fetch_marine_provider(now: datetime) -> tuple[dict[str, Any] | None, 
         }
         return payload, None
     except Exception as exc:
-        err_msg = f"Open-Meteo marine request failed ({type(exc).__name__}: {exc})"
-        logger.warning("%s", err_msg)
-        return None, err_msg
+        logger.warning("Open-Meteo marine request failed (%s).", type(exc).__name__)
+        return None, _sanitize_provider_error("Open-Meteo marine provider", exc)
 
 
 def _classify_persisted_snapshot(

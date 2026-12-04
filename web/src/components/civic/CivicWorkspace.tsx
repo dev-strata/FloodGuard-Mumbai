@@ -55,6 +55,7 @@ import {
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
+  formatOperatorAuthError,
   ingestSimulatedSensor,
   loginOperator,
   logoutOperator,
@@ -359,11 +360,7 @@ export default function CivicWorkspace() {
       setAuthenticated(true);
       await refreshWorld();
     } catch (err) {
-      setAuthError(
-        err instanceof ApiError && err.status === 503
-          ? 'Operator authentication is not configured safely on backend.'
-          : 'Invalid operator passcode.'
-      );
+      setAuthError(formatOperatorAuthError(err));
     }
   };
 

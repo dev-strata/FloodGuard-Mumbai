@@ -623,3 +623,33 @@ def test_expo_receipt_expiry_and_overlap_protection(isolated_client):
         assert overlap.get("skippedOverlap") is True
     finally:
         notification_store._receipt_lease_until = None
+
+
+def test_production_and_preview_cors_preflight_and_credentials(isolated_client):
+    for origin in (
+        "https://flood-guard-mumbai.vercel.app",
+        "https://flood-guard-mumbai-git-research-aligned-v2.vercel.app",
+    ):
+        for path in ("/health", "/api/reports", "/api/notifications/session", "/api/auth/operator-login"):
+            res = isolated_client.options(
+                path,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "PUT" if "notifications" in path else "POST",
+                    "Access-Control-Request-Headers": "Content-Type, X-CSRF-Protection, X-Notify-Client-Token",
+                },
+            )
+            assert res.status_code == 200
+            assert res.headers.get("access-control-allow-origin") == origin
+            assert res.headers.get("access-control-allow-credentials") == "true"
+
+    # Arbitrary *.vercel.app origin must NOT be allowed
+    bad = isolated_client.options(
+        "/api/reports",
+        headers={
+            "Origin": "https://arbitrary-other-app.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert bad.headers.get("access-control-allow-origin") != "https://arbitrary-other-app.vercel.app"

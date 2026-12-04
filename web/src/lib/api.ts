@@ -74,6 +74,22 @@ export class ApiError extends Error {
   }
 }
 
+export function formatOperatorAuthError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 503) {
+      return 'Operator authentication is not configured safely on the server.';
+    }
+    if (err.status === 401 || err.status === 403) {
+      return 'Invalid operator passcode.';
+    }
+    if (err.status === 429) {
+      return 'Too many login attempts. Please wait 60 seconds and try again.';
+    }
+    return `Backend error (HTTP ${err.status}). Please retry.`;
+  }
+  return 'Unable to reach FloodGuard backend (network or CORS error). Check server connection.';
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
   const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';

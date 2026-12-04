@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -240,15 +241,25 @@ def _allowed_origin_set() -> set[str]:
     return set(normalize_cors_origins(settings.cors_allowed_origins))
 
 
+VERCEL_PREVIEW_ORIGIN_RE = re.compile(r"^https://flood-guard-mumbai(?:-[a-z0-9-]+)?\.vercel\.app$")
+
+
+def _is_trusted_origin(origin: str) -> bool:
+    if not origin:
+        return False
+    if origin in _allowed_origin_set() or origin == "https://flood-guard-mumbai.vercel.app":
+        return True
+    return bool(VERCEL_PREVIEW_ORIGIN_RE.match(origin))
+
+
 def _check_csrf_origin_for_cookie_mutation(request: Request) -> None:
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
     origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
     referer = (request.headers.get("referer") or "").strip().lower()
-    allowed = _allowed_origin_set()
 
     if origin:
-        if origin not in allowed:
+        if not _is_trusted_origin(origin):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Cross-origin cookie mutation blocked (untrusted Origin).",
@@ -256,7 +267,9 @@ def _check_csrf_origin_for_cookie_mutation(request: Request) -> None:
         return
 
     if referer:
-        if not any(referer.startswith(o) for o in allowed):
+        parsed_ref = urlsplit(referer)
+        ref_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}".lower() if parsed_ref.scheme and parsed_ref.netloc else ""
+        if not _is_trusted_origin(ref_origin):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Cross-origin cookie mutation blocked (untrusted Referer).",

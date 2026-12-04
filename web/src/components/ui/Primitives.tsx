@@ -280,7 +280,7 @@ export function FreshnessIndicator({
   const [open, setOpen] = React.useState(false);
 
   const hasTelemetry = Boolean(telemetry?.provenance?.status);
-  const apiConnected = apiReachable ?? Boolean(health || hasTelemetry);
+  const apiConnected = Boolean(health) && apiReachable !== false;
   const weatherTone = telemetryToBadgeTone(telemetry?.provenance?.status, offlineMode);
   const age = telemetry?.provenance?.ageMinutes;
   const sourceLabel = telemetry?.provenance?.source || 'No feed loaded';

@@ -536,3 +536,39 @@ def test_mixed_partial_provenance_and_missing_weather_hydrology(isolated_client)
     assert any("weather forcing unavailable or stale" in lim.lower() for lim in route_unavail["routeLimitations"])
 
 
+
+
+def test_weather_429_fallback_and_sanitized_provider_errors(isolated_client):
+    w_json, m_json = _mock_open_meteo_payloads()
+
+    async def ok_get(self, url, **kwargs):
+        req = httpx.Request("GET", url)
+        return httpx.Response(200, json=m_json if "marine-api" in url else w_json, request=req)
+
+    with patch.object(httpx.AsyncClient, "get", new=ok_get):
+        live = isolated_client.get("/api/telemetry").json()
+    assert live["provenance"]["status"] == "live"
+
+    # Clear RAM cache and simulate HTTP 429 with Retry-After -> falls back to persisted snapshot
+    weather_tide._weather_cache.clear()
+    weather_tide._marine_cache.clear()
+    weather_tide._last_known_good_weather = None
+    weather_tide._last_known_good_marine = None
+
+    async def rate_limited_get(self, url, **kwargs):
+        req = httpx.Request("GET", url)
+        return httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "rate limit"}, request=req)
+
+    with patch.object(httpx.AsyncClient, "get", new=rate_limited_get):
+        fallback = isolated_client.get("/api/telemetry").json()
+    assert fallback["rainfallAvailable"] is True
+    assert fallback["provenance"]["status"] in ("cached", "stale")
+
+    # When NO cached weather exists, return unavailable with sanitized error (no raw URL)
+    weather_tide.reset_weather_cache()
+    with patch.object(httpx.AsyncClient, "get", new=rate_limited_get):
+        unavail = isolated_client.get("/api/telemetry").json()
+    assert unavail["rainfallAvailable"] is False
+    assert unavail["provenance"]["status"] == "unavailable"
+    note_txt = str(unavail["provenance"].get("note") or "")
+    assert "https://api.open-meteo.com" not in note_txt
