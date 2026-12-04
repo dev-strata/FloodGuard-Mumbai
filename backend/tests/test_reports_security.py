@@ -180,8 +180,12 @@ def test_report_rate_limiting_and_untrusted_xff_ignored(isolated_client):
 
 
 def test_operator_cookie_auth_csrf_cors_and_prod_fail_closed(isolated_client):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as anon:
+        assert anon.get("/api/civic-playbook?offline_mode=true").status_code == 401
     no_auth = isolated_client.get("/api/civic-playbook?offline_mode=true")
-    assert no_auth.status_code == 401
+    assert no_auth.status_code == 403
 
     bad_auth = isolated_client.get(
         "/api/civic-playbook?offline_mode=true",
@@ -228,7 +232,7 @@ def test_operator_cookie_auth_csrf_cors_and_prod_fail_closed(isolated_client):
     # Logout clears cookie
     logout = isolated_client.post("/api/auth/operator-logout", headers={"Origin": "http://localhost:3000"})
     assert logout.status_code == 200
-    assert isolated_client.get("/api/civic-playbook?offline_mode=true").status_code == 401
+    assert isolated_client.get("/api/civic-playbook?offline_mode=true").status_code == 403
 
     # Production mode MUST fail closed (503) if operator secrets are unset
     orig_env, orig_pw = settings.app_env, settings.operator_passcode
@@ -265,7 +269,7 @@ def test_operator_session_expiry_and_invalid_cookie_rejected(isolated_client, mo
     # Tampered cookie must fail verification and be rejected on protected routes
     isolated_client.cookies.set(OPERATOR_COOKIE_NAME, cookie_val + "tamper")
     assert isolated_client.get("/api/auth/operator-session").json()["authenticated"] is False
-    assert isolated_client.get("/api/incidents").status_code == 401
+    assert isolated_client.get("/api/incidents").status_code == 403
 
     # Expired cookie past TTL must also fail
     isolated_client.cookies.set(OPERATOR_COOKIE_NAME, cookie_val)
@@ -273,7 +277,7 @@ def test_operator_session_expiry_and_invalid_cookie_rejected(isolated_client, mo
     future = sec_mod.time.time() + float(sec_mod.settings.operator_session_ttl_seconds + 60)
     monkeypatch.setattr(sec_mod.time, "time", lambda: future)
     assert isolated_client.get("/api/auth/operator-session").json()["authenticated"] is False
-    assert isolated_client.get("/api/incidents").status_code == 401
+    assert isolated_client.get("/api/incidents").status_code == 403
 
 
 def test_upvote_self_confirm_duplicate_and_rate_limit(isolated_client):
@@ -304,6 +308,7 @@ def test_upvote_self_confirm_duplicate_and_rate_limit(isolated_client):
 
     # Second distinct citizen session obtains cookie via GET /api/reports -> 1st upvote succeeds, 2nd returns 409
     with TestClient(app) as peer_client:
+        peer_client.headers["Authorization"] = isolated_client.headers["Authorization"]
         assert peer_client.get("/api/reports").status_code == 200
         assert "fg_device_token" in peer_client.cookies
         up1 = peer_client.post(f"/api/reports/{rep_id}/upvote")
@@ -480,6 +485,7 @@ def test_upvote_rejects_expired_resolved_and_rejected_reports(isolated_client):
             r["expiresAt"] = (datetime.now(IST) - timedelta(minutes=10)).isoformat()
 
     with TestClient(app) as peer:
+        peer.headers["Authorization"] = isolated_client.headers["Authorization"]
         assert peer.get("/api/reports").status_code == 200
         assert peer.post(f"/api/reports/{c_res['id']}/upvote").status_code == 409
         assert peer.post(f"/api/reports/{c_rej['id']}/upvote").status_code == 409
@@ -522,3 +528,52 @@ def test_auto_corroboration_failure_does_not_mask_reported_state(isolated_client
     assert r2.status_code == 200
     assert r2.json()["report"]["evidenceStatus"] == "reported"
     monkeypatch.setattr(report_store, "transition_status", orig_transition)
+
+
+def test_civic_emergency_role_isolation(isolated_client, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setattr(settings, "emergency_passcode", "emerg-test-passcode")
+    civic_headers = {"X-Operator-Token": settings.operator_passcode}
+    emerg_headers = {"X-Operator-Token": settings.emergency_passcode}
+    auto_headers = {"X-Automation-Token": settings.n8n_service_token}
+
+    # 1. Unauthenticated requests receive 401
+    with TestClient(app) as anon:
+        assert anon.get("/api/civic-playbook?offline_mode=true").status_code == 401
+        assert anon.get("/api/medical-isolation?offline_mode=true").status_code == 401
+        assert anon.get("/api/audit-log").status_code == 401
+        assert anon.get("/api/admin/outbox").status_code == 401
+        assert anon.get("/api/notifications/admin/deliveries").status_code == 401
+        assert anon.get("/api/notifications/operator?workspace=civic").status_code == 401
+        assert anon.get("/api/incidents").status_code == 401
+
+    # 2. Citizen JWT and automation token cannot bypass operator authorization (403)
+    assert isolated_client.get("/api/civic-playbook?offline_mode=true").status_code == 403
+    assert isolated_client.get("/api/medical-isolation?offline_mode=true").status_code == 403
+    assert isolated_client.get("/api/civic-playbook?offline_mode=true", headers=auto_headers).status_code == 403
+    assert isolated_client.get("/api/medical-isolation?offline_mode=true", headers=auto_headers).status_code == 403
+
+    # 3. Civic-only endpoints allow Civic (200) and reject Emergency (403)
+    for path in (
+        "/api/civic-playbook?offline_mode=true",
+        "/api/audit-log",
+        "/api/admin/outbox",
+        "/api/notifications/admin/deliveries",
+        "/api/notifications/operator?workspace=civic",
+    ):
+        assert isolated_client.get(path, headers=civic_headers).status_code == 200
+        assert isolated_client.get(path, headers=emerg_headers).status_code == 403
+
+    # 4. Emergency-only endpoints allow Emergency (200) and reject Civic (403)
+    for path in (
+        "/api/medical-isolation?offline_mode=true",
+        "/api/notifications/operator?workspace=emergency",
+    ):
+        assert isolated_client.get(path, headers=emerg_headers).status_code == 200
+        assert isolated_client.get(path, headers=civic_headers).status_code == 403
+
+    # 5. Explicitly shared endpoints allow both Civic and Emergency (200)
+    assert isolated_client.get("/api/incidents", headers=civic_headers).status_code == 200
+    assert isolated_client.get("/api/incidents", headers=emerg_headers).status_code == 200

@@ -6,6 +6,7 @@ import {
   SafeAreaView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -27,6 +28,7 @@ import type {
   TelemetryCondition,
 } from '../shared/types';
 import { URBAN_PALETTE } from './src/lib/constants';
+import { supabase } from './src/lib/supabase';
 import {
   archiveMobileNotification,
   ensureMobileNotifySession,
@@ -61,6 +63,14 @@ type CitizenMobileTab = 'home' | 'travel' | 'community' | 'alerts' | 'help';
 
 export default function App() {
   const [tab, setTab] = useState<CitizenMobileTab>('home');
+  const [citizenUser, setCitizenUser] = useState<{ email?: string } | null>(null);
+  const [sessionChecking, setSessionChecking] = useState(true);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [selectedAreaIdx, setSelectedAreaIdx] = useState(1);
@@ -232,6 +242,144 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (!supabase) {
+      setSessionChecking(false);
+      return;
+    }
+    let active = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setCitizenUser(data.session?.user ? { email: data.session.user.email } : null);
+        setSessionChecking(false);
+      })
+      .catch(() => {
+        if (active) setSessionChecking(false);
+      });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setCitizenUser(session?.user ? { email: session.user.email } : null);
+      setSessionChecking(false);
+    });
+    return () => {
+      active = false;
+      sub?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleCitizenAuth = async () => {
+    if (!supabase) {
+      setAuthError('Supabase Auth is not configured (EXPO_PUBLIC_SUPABASE_URL / ANON_KEY).');
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else if (!data.session) {
+          setAuthNotice('Check your email to verify your account before signing in.');
+        } else {
+          setCitizenUser({ email: data.user?.email });
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else if (data.session) {
+          setCitizenUser({ email: data.user?.email });
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleCitizenLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    setCitizenUser(null);
+  };
+
+  if (sessionChecking) {
+    return (
+      <SafeAreaView style={styles.authRoot}>
+        <StatusBar style="dark" />
+        <View style={styles.authCard}>
+          <Text style={styles.authTitle}>Restoring Citizen Session...</Text>
+          <Text style={styles.authSub}>Checking Supabase authentication state.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!citizenUser) {
+    return (
+      <SafeAreaView style={styles.authRoot}>
+        <StatusBar style="dark" />
+        <View style={styles.authCard}>
+          <Text style={styles.authTitle}>
+            {authMode === 'signin' ? 'Citizen Sign-In' : 'Create Citizen Account'}
+          </Text>
+          <Text style={styles.authSub}>
+            Sign in with your Supabase account to access FloodGuard Mumbai.
+          </Text>
+          <TextInput
+            value={authEmail}
+            onChangeText={setAuthEmail}
+            placeholder="Email"
+            autoCapitalize="none"
+            keyboardType="email-address"
+            style={styles.authInput}
+          />
+          <TextInput
+            value={authPassword}
+            onChangeText={setAuthPassword}
+            placeholder="Password (min 6 chars)"
+            secureTextEntry
+            style={styles.authInput}
+          />
+          {authError && <Text style={styles.authErr}>{authError}</Text>}
+          {authNotice && <Text style={styles.authNotice}>{authNotice}</Text>}
+          <TouchableOpacity
+            disabled={authBusy}
+            onPress={() => void handleCitizenAuth()}
+            style={styles.authBtn}
+          >
+            <Text style={styles.authBtnText}>
+              {authBusy ? 'Please wait...' : authMode === 'signin' ? 'Sign In' : 'Sign Up'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setAuthMode((m) => (m === 'signin' ? 'signup' : 'signin'));
+              setAuthError(null);
+              setAuthNotice(null);
+            }}
+          >
+            <Text style={styles.authSwitch}>
+              {authMode === 'signin' ? 'Need an account? Sign Up' : 'Already have an account? Sign In'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
@@ -246,14 +394,19 @@ export default function App() {
             {(telemetry?.provenance?.status || 'offline').toUpperCase()} • CITIZEN PORTAL
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={() => setOfflineMode((o) => !o)}
-          style={[styles.pillBtn, offlineMode && { backgroundColor: '#FDF5E6' }]}
-        >
-          <Text style={[styles.pillText, offlineMode && { color: '#85580A' }]}>
-            {offlineMode ? 'OFFLINE SIM' : 'LIVE MODE'}
-          </Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity
+            onPress={() => setOfflineMode((o) => !o)}
+            style={[styles.pillBtn, offlineMode && { backgroundColor: '#FDF5E6' }]}
+          >
+            <Text style={[styles.pillText, offlineMode && { color: '#85580A' }]}>
+              {offlineMode ? 'OFFLINE SIM' : 'LIVE MODE'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => void handleCitizenLogout()} style={styles.pillBtn}>
+            <Text style={styles.pillText}>SIGN OUT</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Main Content */}
@@ -481,4 +634,14 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   tabLabel: { fontSize: 11, fontWeight: '700' },
+  authRoot: { flex: 1, backgroundColor: URBAN_PALETTE.mist, justifyContent: 'center', padding: 16 },
+  authCard: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: URBAN_PALETTE.border, padding: 20, gap: 12 },
+  authTitle: { fontSize: 18, fontWeight: '800', color: URBAN_PALETTE.navy },
+  authSub: { fontSize: 13, color: URBAN_PALETTE.textSecondary },
+  authInput: { borderWidth: 1, borderColor: URBAN_PALETTE.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: URBAN_PALETTE.navy, backgroundColor: '#F8FAFB' },
+  authErr: { fontSize: 12, color: '#8A2E25', fontWeight: '600' },
+  authNotice: { fontSize: 12, color: '#115256', fontWeight: '600' },
+  authBtn: { backgroundColor: URBAN_PALETTE.teal, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  authBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  authSwitch: { fontSize: 12, color: URBAN_PALETTE.teal, fontWeight: '700', textAlign: 'center', marginTop: 4 },
 });

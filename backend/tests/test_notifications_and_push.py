@@ -527,15 +527,20 @@ def test_outbox_exact_lookup_beyond_500_events_and_operator_workspace_isolation(
     # Operator workspace isolation: road_closure has target_workspace='all' -> both civic & emergency get it
     op_hdr = {"X-Operator-Token": settings.operator_passcode, "X-CSRF-Protection": "1"}
     civic_before = isolated_client.get("/api/notifications/operator?workspace=civic", headers=op_hdr).json()
-    emerg_before = isolated_client.get("/api/notifications/operator?workspace=emergency", headers=op_hdr).json()
     assert civic_before["unreadCount"] >= 1
-    assert emerg_before["unreadCount"] >= 1
 
     # Civic Mark All Read must NOT mark Emergency notifications read
     isolated_client.post("/api/notifications/operator/read-all?workspace=civic", headers=op_hdr)
     civic_after = isolated_client.get("/api/notifications/operator?workspace=civic", headers=op_hdr).json()
-    emerg_after = isolated_client.get("/api/notifications/operator?workspace=emergency", headers=op_hdr).json()
     assert civic_after["unreadCount"] == 0
+
+    # Login as emergency_operator and verify emergency inbox still has unread notification
+    isolated_client.post(
+        "/api/auth/operator-login",
+        headers={"X-CSRF-Protection": "1"},
+        json={"passcode": settings.operator_passcode, "workspace": "emergency"},
+    )
+    emerg_after = isolated_client.get("/api/notifications/operator?workspace=emergency").json()
     assert emerg_after["unreadCount"] >= 1
 
 
@@ -653,3 +658,89 @@ def test_production_and_preview_cors_preflight_and_credentials(isolated_client):
         },
     )
     assert bad.headers.get("access-control-allow-origin") != "https://arbitrary-other-app.vercel.app"
+
+
+def test_operator_role_isolation_and_session_expiry(isolated_client):
+    csrf = {"X-CSRF-Protection": "1"}
+    # Login as Civic operator
+    civic_login = isolated_client.post(
+        "/api/auth/operator-login",
+        headers=csrf,
+        json={"passcode": settings.operator_passcode, "workspace": "civic"},
+    )
+    assert civic_login.status_code == 200
+    assert civic_login.json()["role"] == "civic_operator"
+
+    # Civic session is valid for civic workspace, NOT for emergency workspace
+    assert isolated_client.get("/api/auth/operator-session?workspace=civic").json()["authenticated"] is True
+    assert isolated_client.get("/api/auth/operator-session?workspace=emergency").json()["authenticated"] is False
+
+    # Civic operator cannot access Emergency operator inbox (403)
+    assert isolated_client.get("/api/notifications/operator?workspace=emergency").status_code == 403
+    assert isolated_client.get("/api/notifications/operator?workspace=civic").status_code == 200
+
+    # Logout clears session cleanly
+    isolated_client.headers.pop("Authorization", None)
+    assert isolated_client.post("/api/auth/operator-logout", headers=csrf).status_code == 200
+    assert isolated_client.get("/api/auth/operator-session?workspace=civic").json()["authenticated"] is False
+    assert isolated_client.get("/api/notifications/operator?workspace=civic").status_code == 401
+
+
+def test_citizen_supabase_jwt_enforcement_and_production_emergency_passcode(isolated_client):
+    import time as _t
+    import jwt as pyjwt
+
+    # 1. Unauthenticated citizen endpoints must reject with 401
+    isolated_client.cookies.clear()
+    isolated_client.headers.pop("Authorization", None)
+    assert isolated_client.get("/api/risk-grid").status_code == 401
+    assert isolated_client.get("/api/hotspots").status_code == 401
+    assert isolated_client.get("/api/reports").status_code == 401
+    assert isolated_client.get("/api/notifications/inbox").status_code == 401
+    # Health & telemetry remain public
+    assert isolated_client.get("/health").status_code == 200
+
+    # 2. Valid Supabase HS256 JWT grants Citizen access; expired JWT is rejected (401)
+    orig_secret = settings.supabase_jwt_secret
+    settings.supabase_jwt_secret = "test-supabase-jwt-secret-min-32-chars"
+    try:
+        now_s = int(_t.time())
+        valid_jwt = pyjwt.encode(
+            {"sub": "user-uuid-123", "aud": "authenticated", "exp": now_s + 300},
+            settings.supabase_jwt_secret,
+            algorithm="HS256",
+        )
+        expired_jwt = pyjwt.encode(
+            {"sub": "user-uuid-123", "aud": "authenticated", "exp": now_s - 60},
+            settings.supabase_jwt_secret,
+            algorithm="HS256",
+        )
+        assert isolated_client.get("/api/risk-grid", headers={"Authorization": f"Bearer {valid_jwt}"}).status_code == 200
+        assert isolated_client.get("/api/risk-grid", headers={"Authorization": f"Bearer {expired_jwt}"}).status_code in (401, 403)
+        assert isolated_client.get("/api/notifications/inbox", headers={"Authorization": f"Bearer {expired_jwt}"}).status_code == 401
+
+        # 3. Operator cookie cannot substitute for Citizen notification identity
+        isolated_client.post(
+            "/api/auth/operator-login",
+            headers={"X-CSRF-Protection": "1"},
+            json={"passcode": settings.operator_passcode, "workspace": "civic"},
+        )
+        assert isolated_client.get("/api/notifications/inbox").status_code == 401
+    finally:
+        settings.supabase_jwt_secret = orig_secret
+
+    # 4. Production mode requires separate EMERGENCY_PASSCODE
+    orig_env = settings.app_env
+    orig_em = settings.emergency_passcode
+    settings.app_env = "production"
+    settings.emergency_passcode = ""
+    try:
+        res = isolated_client.post(
+            "/api/auth/operator-login",
+            headers={"X-CSRF-Protection": "1"},
+            json={"passcode": settings.operator_passcode, "workspace": "emergency"},
+        )
+        assert res.status_code == 401
+    finally:
+        settings.app_env = orig_env
+        settings.emergency_passcode = orig_em

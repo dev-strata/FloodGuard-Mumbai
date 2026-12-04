@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
@@ -18,6 +19,8 @@ from app.services.security import (
     is_development_env,
     is_operator_auth_configured,
     rate_limit_auth,
+    require_civic_operator,
+    require_emergency_operator,
     require_operator,
     resolve_client_ip,
     verify_operator_session_token,
@@ -33,6 +36,7 @@ router = APIRouter(prefix="/api", tags=["emergency"])
 
 class OperatorLoginBody(BaseModel):
     passcode: str
+    workspace: Literal["civic", "emergency"] = "civic"
 
 
 def _set_operator_cookie(request: Request, response: Response, session_token: str) -> None:
@@ -57,13 +61,14 @@ async def login_operator(body: OperatorLoginBody, request: Request, response: Re
             detail="Operator authentication is not configured safely on the server.",
         )
     peer = resolve_client_ip(request)
-    if not verify_operator_token(body.passcode.strip()):
+    role = verify_operator_token(body.passcode.strip(), workspace=body.workspace)
+    if not role:
         try:
             audit_store.record_entry(
                 action="operator_login_failed",
                 target_id=None,
                 operator_role="unauthenticated",
-                notes=f"Invalid operator passcode attempt from {peer}.",
+                notes=f"Invalid {body.workspace} operator passcode attempt from {peer}.",
                 strict_db=False,
             )
         except Exception:
@@ -72,27 +77,28 @@ async def login_operator(body: OperatorLoginBody, request: Request, response: Re
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid operator passcode.",
         )
-    session_token, exp_s = create_operator_session_token()
+    session_token, exp_s = create_operator_session_token(role=role)
     _set_operator_cookie(request, response, session_token)
     try:
         audit_store.record_entry(
             action="operator_login_succeeded",
             target_id="operator_session",
-            operator_role="civic_operator",
-            notes=f"Signed HttpOnly session issued for host {request.url.hostname or 'unknown'}.",
+            operator_role=role,
+            notes=f"Signed HttpOnly session issued for {body.workspace} on {request.url.hostname or 'unknown'}.",
             strict_db=False,
         )
     except Exception:
         pass
     return {
         "authenticated": True,
-        "role": "civic_operator",
+        "role": role,
         "expiresAt": datetime.fromtimestamp(exp_s, tz=timezone.utc).isoformat(),
     }
 
 
 @router.get("/auth/operator-session")
 async def get_operator_session(
+    workspace: Literal["civic", "emergency"] | None = Query(default=None),
     fg_operator_session: str | None = Cookie(default=None, alias=OPERATOR_COOKIE_NAME),
 ):
     if not is_operator_auth_configured():
@@ -100,10 +106,15 @@ async def get_operator_session(
     payload = verify_operator_session_token(fg_operator_session)
     if not payload:
         return {"authenticated": False, "configured": True}
+    role = str(payload.get("sub", "civic_operator"))
+    if workspace == "civic" and role != "civic_operator":
+        return {"authenticated": False, "configured": True, "role": role}
+    if workspace == "emergency" and role != "emergency_operator":
+        return {"authenticated": False, "configured": True, "role": role}
     return {
         "authenticated": True,
         "configured": True,
-        "role": payload.get("sub", "civic_operator"),
+        "role": role,
         "expiresAt": datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc).isoformat(),
     }
 
@@ -131,7 +142,7 @@ async def logout_operator(request: Request, response: Response):
     return {"authenticated": False}
 
 
-@router.get("/medical-isolation")
+@router.get("/medical-isolation", dependencies=[Depends(require_emergency_operator)])
 async def get_medical_isolation(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -164,7 +175,7 @@ async def get_medical_isolation(
     )
 
 
-@router.get("/civic-playbook", dependencies=[Depends(require_operator)])
+@router.get("/civic-playbook", dependencies=[Depends(require_civic_operator)])
 async def get_civic_playbook(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -197,7 +208,7 @@ class AssessmentLogBody(BaseModel):
     notes: str = ""
 
 
-@router.get("/audit-log", dependencies=[Depends(require_operator)])
+@router.get("/audit-log", dependencies=[Depends(require_civic_operator)])
 async def get_audit_log(limit: int = Query(default=60, ge=1, le=200)):
     supa_configured = bool(
         settings.supabase_url.strip()
@@ -224,7 +235,7 @@ async def get_audit_log(limit: int = Query(default=60, ge=1, le=200)):
     }
 
 
-@router.post("/audit-log/assessment", dependencies=[Depends(require_operator)])
+@router.post("/audit-log/assessment", dependencies=[Depends(require_civic_operator)])
 async def record_playbook_assessment(body: AssessmentLogBody):
     try:
         entry = audit_store.record_entry(

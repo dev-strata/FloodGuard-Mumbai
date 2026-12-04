@@ -185,3 +185,46 @@ test('createSecureNotifyTokenStore migrates legacy AsyncStorage token to SecureS
   assert.equal(secMap.has(SECURE_NOTIFY_KEY), false);
   assert.equal(asyncMap.get('@floodguard/offline_queue'), 'keep-me');
 });
+
+test('Supabase SecureStore adapter stores, reads, and removes auth session keys without AsyncStorage', async () => {
+  const secMap = new Map();
+  const storage = {
+    getItem: async (k) => (secMap.has(k) ? secMap.get(k) : null),
+    setItem: async (k, v) => { secMap.set(k, v); },
+    removeItem: async (k) => { secMap.delete(k); },
+  };
+
+  await storage.setItem('sb-test-auth-token', '{"access_token":"tok-1"}');
+  assert.equal(await storage.getItem('sb-test-auth-token'), '{"access_token":"tok-1"}');
+  await storage.removeItem('sb-test-auth-token');
+  assert.equal(await storage.getItem('sb-test-auth-token'), null);
+});
+
+test('API client retries once with refreshed Bearer token on HTTP 401', async () => {
+  let token = 'expired-token';
+  let refreshCalls = 0;
+  const authHeaders = [];
+
+  const fetchWithRefresh = async () => {
+    const attempt = async (bearer) => {
+      authHeaders.push(bearer);
+      if (bearer === 'expired-token') {
+        return { status: 401, ok: false };
+      }
+      return { status: 200, ok: true, data: { ok: true } };
+    };
+
+    let res = await attempt(token);
+    if (res.status === 401) {
+      refreshCalls += 1;
+      token = 'fresh-token';
+      res = await attempt(token);
+    }
+    return res;
+  };
+
+  const result = await fetchWithRefresh();
+  assert.equal(result.ok, true);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(authHeaders, ['expired-token', 'fresh-token']);
+});

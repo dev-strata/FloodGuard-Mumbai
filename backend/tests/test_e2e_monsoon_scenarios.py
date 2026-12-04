@@ -88,6 +88,7 @@ def test_e2e_monsoon_scenarios_a_through_e(isolated_client):
     from app.main import app
 
     with TestClient(app) as peer_client:
+        peer_client.headers["Authorization"] = isolated_client.headers["Authorization"]
         peer_client.get("/api/reports")
         up1 = peer_client.post(f"/api/reports/{rep_id}/upvote")
         assert up1.status_code == 200

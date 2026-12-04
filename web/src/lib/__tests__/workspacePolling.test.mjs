@@ -461,7 +461,19 @@ function buildWorkspaceStubs(pollingMod, api) {
   return {
     '@/lib/api': api,
     '@/lib/useWorkspacePolling': pollingMod,
-    '@/lib/supabase': { subscribeToLiveReports: () => () => {} },
+    '@/lib/useTabHistory': { useTabHistory: (def) => React.useState(def) },
+    '@/lib/supabase': {
+      subscribeToLiveReports: () => () => {},
+      supabase: {
+        auth: {
+          getSession: async () => ({
+            data: { session: { user: { email: 'citizen@example.com' }, access_token: 'mock-jwt' } },
+          }),
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+          signOut: async () => ({}),
+        },
+      },
+    },
     '@/lib/citizenStorage': {
       formatRelativeIstTime: () => 'just now',
       loadCitizenPrefs: () => ({ neighbourhoodId: 'hindmata', savedPlaces: [] }),

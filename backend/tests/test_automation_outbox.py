@@ -4,13 +4,18 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from fastapi.testclient import TestClient
+
 from app.config import settings
+from app.main import app
 from app.services.automation import outbox_store
 
 
 def test_n8n_outbox_auth_isolation_idempotency_and_delivery(isolated_client):
-    # 1. Automation endpoints reject unauthenticated calls and REJECT human operator passcode
-    assert isolated_client.get("/api/automation/outbox").status_code == 401
+    # 1. Automation endpoints reject unauthenticated calls (401), Citizen JWT (403), and human operator passcode (403)
+    with TestClient(app) as anon_client:
+        assert anon_client.get("/api/automation/outbox").status_code == 401
+    assert isolated_client.get("/api/automation/outbox").status_code == 403
     assert (
         isolated_client.get(
             "/api/automation/outbox",
@@ -202,7 +207,11 @@ def test_outbox_retry_dead_letter_leases_replay_and_threshold(isolated_client):
         assert any(e["id"] == ev["id"] and e["attempts"] >= settings.outbox_max_attempts for e in dead_list)
 
         # Operator observability endpoint exposes dead letters while rejecting unauthenticated callers
-        assert isolated_client.get("/api/admin/outbox").status_code == 401
+        from fastapi.testclient import TestClient as _AnonTestClient
+        from app.main import app as _anon_app
+        with _AnonTestClient(_anon_app) as anon_client:
+            assert anon_client.get("/api/admin/outbox").status_code == 401
+        assert isolated_client.get("/api/admin/outbox").status_code == 403
         admin_outbox = isolated_client.get("/api/admin/outbox", headers=op_headers)
         assert admin_outbox.status_code == 200
         assert admin_outbox.json()["summary"]["dead_letter"] >= 1
@@ -258,6 +267,7 @@ def test_outbox_retry_dead_letter_leases_replay_and_threshold(isolated_client):
     ).json()["report"]["id"]
     for _ in range(4):
         with TestClient(app) as peer:
+            peer.headers["Authorization"] = isolated_client.headers["Authorization"]
             peer.get("/api/reports")
             peer.post(f"/api/reports/{sub}/upvote")
     thresh_events = [

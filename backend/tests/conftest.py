@@ -30,6 +30,7 @@ def isolated_client(tmp_path: Path):
     orig_app_env = settings.app_env
     orig_passcode = settings.operator_passcode
     orig_session_secret = settings.operator_session_secret
+    orig_jwt_secret = settings.supabase_jwt_secret
 
     orig_client = report_store._client
     orig_path = report_store._local_path
@@ -117,12 +118,24 @@ def isolated_client(tmp_path: Path):
     persistence_health.reset()
     reset_weather_cache()
 
+    if not settings.supabase_jwt_secret:
+        settings.supabase_jwt_secret = "test-supabase-jwt-secret-min-32-chars"
+    import time as _t
+    import jwt as pyjwt
+    default_citizen_jwt = pyjwt.encode(
+        {"sub": "test-citizen-user", "aud": "authenticated", "exp": int(_t.time()) + 3600},
+        settings.supabase_jwt_secret,
+        algorithm="HS256",
+    )
+
     with TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {default_citizen_jwt}"
         yield client
 
     settings.app_env = orig_app_env
     settings.operator_passcode = orig_passcode
     settings.operator_session_secret = orig_session_secret
+    settings.supabase_jwt_secret = orig_jwt_secret
 
     report_store._client = orig_client
     report_store._local_path = orig_path

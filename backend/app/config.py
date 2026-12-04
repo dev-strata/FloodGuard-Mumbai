@@ -17,12 +17,14 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""
 
     # Tightened CORS origins (comma-separated, never '*')
     cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # Operator authentication (NO hardcoded fallback password; must be set via backend/.env)
     operator_passcode: str = ""
+    emergency_passcode: str = ""
     operator_session_secret: str = ""
     operator_session_ttl_seconds: int = 28800  # 8 hours
 

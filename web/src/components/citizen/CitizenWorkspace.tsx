@@ -7,6 +7,8 @@ import {
   Bell,
   HelpCircle,
   Home,
+  Lock,
+  LogOut,
   Navigation,
   PlusCircle,
   Shield,
@@ -54,7 +56,9 @@ import {
   type SubmittedReportRecord,
 } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
+import { useTabHistory } from '@/lib/useTabHistory';
 import {
   ErrorBanner,
   FreshnessIndicator,
@@ -77,8 +81,18 @@ const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNod
   { id: 'help', label: 'Help', icon: <HelpCircle className="w-4 h-4" /> },
 ];
 
+const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'alerts', 'help'];
+
 export default function CitizenWorkspace() {
-  const [activeTab, setActiveTab] = useState<CitizenSection>('home');
+  const [activeTab, setActiveTab] = useTabHistory<CitizenSection>('home', CITIZEN_SECTIONS);
+  const [citizenUser, setCitizenUser] = useState<{ email?: string } | null>(null);
+  const [sessionChecking, setSessionChecking] = useState(true);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [prefs, setPrefs] = useState<CitizenPreferences>(() => loadCitizenPrefs());
 
@@ -395,6 +409,188 @@ export default function CitizenWorkspace() {
     }
   };
 
+  useEffect(() => {
+    if (!supabase) {
+      setSessionChecking(false);
+      return;
+    }
+    let active = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setCitizenUser(data.session?.user ? { email: data.session.user.email } : null);
+        setSessionChecking(false);
+      })
+      .catch(() => {
+        if (active) setSessionChecking(false);
+      });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setCitizenUser(session?.user ? { email: session.user.email } : null);
+      setSessionChecking(false);
+    });
+    return () => {
+      active = false;
+      sub?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleCitizenAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) {
+      setAuthError('Supabase Auth is not configured in web environment variables.');
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else if (!data.session) {
+          setAuthNotice('Check your email to verify your account before signing in.');
+        } else {
+          setCitizenUser({ email: data.user?.email });
+          if (typeof window !== 'undefined') {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else if (data.session) {
+          setCitizenUser({ email: data.user?.email });
+          if (typeof window !== 'undefined') {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleCitizenLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    setCitizenUser(null);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  };
+
+  if (sessionChecking) {
+    return (
+      <div className="min-h-screen bg-[#F3F6F8] flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-sm text-center space-y-2">
+          <div className="text-sm font-semibold text-[#102A43]">Restoring Citizen Session...</div>
+          <div className="text-xs text-[#627586]">Checking Supabase authentication state.</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!citizenUser) {
+    return (
+      <div className="min-h-screen bg-[#F3F6F8] flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-lg space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-[#E6F4F4] text-[#176B70]">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-[#102A43]">
+                {authMode === 'signin' ? 'Citizen Sign-In' : 'Create Citizen Account'}
+              </h1>
+              <p className="text-xs text-[#627586] mt-1 leading-relaxed">
+                Sign in with your Supabase account to access FloodGuard Mumbai citizen intelligence, routing, and reporting.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleCitizenAuth} className="space-y-3.5">
+            <div className="space-y-1">
+              <label htmlFor="citizen-email" className="block text-xs font-semibold text-[#102A43]">
+                Email
+              </label>
+              <input
+                id="citizen-email"
+                type="email"
+                required
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-sm text-[#172B3A] outline-none focus:border-[#176B70] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="citizen-password" className="block text-xs font-semibold text-[#102A43]">
+                Password
+              </label>
+              <input
+                id="citizen-password"
+                type="password"
+                required
+                minLength={6}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                placeholder="Minimum 6 characters"
+                className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-sm text-[#172B3A] outline-none focus:border-[#176B70] focus:bg-white"
+              />
+            </div>
+            {authError && (
+              <div role="alert" className="rounded-xl border border-[#C65B50]/40 bg-[#FCEBE9] px-3 py-2 text-xs text-[#8A2E25]">
+                {authError}
+              </div>
+            )}
+            {authNotice && (
+              <div className="rounded-xl border border-[#176B70]/40 bg-[#E6F4F4] px-3 py-2 text-xs text-[#115256]">
+                {authNotice}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="w-full rounded-xl bg-[#176B70] px-4 py-3 text-sm font-semibold text-white hover:bg-[#115256] disabled:opacity-50"
+            >
+              {authBusy ? 'Please wait...' : authMode === 'signin' ? 'Sign In' : 'Sign Up'}
+            </button>
+          </form>
+
+          <div className="border-t border-[#DCE4E9] pt-3 flex items-center justify-between text-xs text-[#627586]">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode((m) => (m === 'signin' ? 'signup' : 'signin'));
+                setAuthError(null);
+                setAuthNotice(null);
+              }}
+              className="font-semibold text-[#176B70] hover:underline"
+            >
+              {authMode === 'signin' ? 'Need an account? Sign Up' : 'Already have an account? Sign In'}
+            </button>
+            <Link href="/" className="font-semibold text-[#102A43] hover:underline">
+              ← Back Home
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`min-h-screen bg-[#F3F6F8] text-[#172B3A] pb-24 md:pb-10 ${
@@ -497,6 +693,16 @@ export default function CitizenWorkspace() {
             >
               <PlusCircle className="w-4 h-4" />
               <span>Report Waterlogging</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCitizenLogout}
+              aria-label="Sign Out"
+              className="inline-flex items-center gap-1 rounded-xl border border-[#DCE4E9] bg-white px-2.5 py-2 text-xs font-semibold text-[#627586] hover:text-[#102A43] min-h-[38px]"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>

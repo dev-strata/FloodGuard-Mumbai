@@ -66,6 +66,7 @@ import {
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
 import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
+import { useTabHistory } from '@/lib/useTabHistory';
 import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import MapCanvas from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
@@ -103,11 +104,14 @@ const VALID_INCIDENT_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 
   rejected: [],
 };
 
+const CIVIC_TABS: readonly CivicTab[] = ['overview', 'triage', 'verification', 'playbooks', 'whatif', 'memory', 'audit'];
+
 export default function CivicWorkspace() {
-  const [activeTab, setActiveTab] = useState<CivicTab>('overview');
+  const [activeTab, setActiveTab] = useTabHistory<CivicTab>('overview', CIVIC_TABS);
   const [offlineMode, setOfflineMode] = useState(false);
 
   const [authenticated, setAuthenticated] = useState(false);
+  const [sessionChecking, setSessionChecking] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(true);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -218,7 +222,7 @@ export default function CivicWorkspace() {
     setBackendError(null);
     try {
       const [sess, healthRes] = await Promise.all([
-        fetchOperatorSession().catch(
+        fetchOperatorSession('civic').catch(
           (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
             authenticated: false,
             configured: true,
@@ -309,6 +313,7 @@ export default function CivicWorkspace() {
     } finally {
       if (refreshSeqRef.current === seq) {
         setLoading(false);
+        setSessionChecking(false);
       }
     }
   }, [queryParams]);
@@ -355,9 +360,12 @@ export default function CivicWorkspace() {
   const handleLogin = async (passcode: string) => {
     setAuthError(null);
     try {
-      const res = await loginOperator(passcode);
+      const res = await loginOperator(passcode, 'civic');
       setSessionExpiresAt(res.expiresAt);
       setAuthenticated(true);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
       await refreshWorld();
     } catch (err) {
       setAuthError(formatOperatorAuthError(err));
@@ -370,6 +378,9 @@ export default function CivicWorkspace() {
     setIncidents([]);
     setReports([]);
     setAuditData(null);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
   };
 
   const handleReportDecision = async (
@@ -579,6 +590,7 @@ export default function CivicWorkspace() {
       activeTab={activeTab}
       onSelectTab={(id) => setActiveTab(id as CivicTab)}
       authenticated={authenticated}
+      sessionChecking={sessionChecking}
       authConfigured={authConfigured}
       sessionExpiresAt={sessionExpiresAt}
       telemetry={telemetry}

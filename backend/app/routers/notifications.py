@@ -14,6 +14,8 @@ from app.services.security import (
     rate_limit_notifications,
     renew_notify_client_token,
     require_automation_service,
+    require_citizen_user,
+    require_civic_operator,
     require_operator,
     resolve_notify_client,
 )
@@ -56,7 +58,7 @@ class ProcessOutboxEventBody(BaseModel):
 # ----------------------------------------------------------------------
 # Citizen Notification Client Identity, Preferences & Device Registration
 # ----------------------------------------------------------------------
-@router.post("/session", dependencies=[Depends(rate_limit_notifications)])
+@router.post("/session", dependencies=[Depends(require_citizen_user), Depends(rate_limit_notifications)])
 async def ensure_notification_session(
     request: Request,
     response: Response,
@@ -94,12 +96,12 @@ async def ensure_notification_session(
     }
 
 
-@router.get("/preferences")
+@router.get("/preferences", dependencies=[Depends(require_citizen_user)])
 async def get_citizen_preferences(client_hash: str = Depends(resolve_notify_client)):
     return {"preferences": notification_store.get_preferences("citizen_device", client_hash)}
 
 
-@router.put("/preferences", dependencies=[Depends(rate_limit_notifications)])
+@router.put("/preferences", dependencies=[Depends(require_citizen_user), Depends(rate_limit_notifications)])
 async def update_citizen_preferences(body: PreferencesBody, client_hash: str = Depends(resolve_notify_client)):
     try:
         prefs = notification_store.update_preferences(
@@ -115,7 +117,7 @@ async def update_citizen_preferences(body: PreferencesBody, client_hash: str = D
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
-@router.post("/devices/register", dependencies=[Depends(rate_limit_notifications)])
+@router.post("/devices/register", dependencies=[Depends(require_citizen_user), Depends(rate_limit_notifications)])
 async def register_citizen_push_device(body: RegisterDeviceBody, client_hash: str = Depends(resolve_notify_client)):
     try:
         dev = notification_store.register_device(
@@ -133,7 +135,7 @@ async def register_citizen_push_device(body: RegisterDeviceBody, client_hash: st
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
-@router.post("/devices/revoke", dependencies=[Depends(rate_limit_notifications)])
+@router.post("/devices/revoke", dependencies=[Depends(require_citizen_user), Depends(rate_limit_notifications)])
 async def revoke_citizen_push_device(body: RevokeDeviceBody, client_hash: str = Depends(resolve_notify_client)):
     count = notification_store.revoke_device(
         recipient_type="citizen_device",
@@ -143,7 +145,7 @@ async def revoke_citizen_push_device(body: RevokeDeviceBody, client_hash: str = 
     return {"revokedCount": count}
 
 
-@router.get("/devices/status")
+@router.get("/devices/status", dependencies=[Depends(require_citizen_user)])
 async def get_citizen_device_status(client_hash: str = Depends(resolve_notify_client)):
     return notification_store.get_device_status(recipient_type="citizen_device", recipient_id=client_hash)
 
@@ -151,7 +153,7 @@ async def get_citizen_device_status(client_hash: str = Depends(resolve_notify_cl
 # ----------------------------------------------------------------------
 # Citizen In-App Inbox (Private to Validated Notification Client)
 # ----------------------------------------------------------------------
-@router.get("/inbox")
+@router.get("/inbox", dependencies=[Depends(require_citizen_user)])
 async def get_citizen_inbox(
     unread_only: bool = Query(default=False),
     limit: int = Query(default=25, ge=1, le=100),
@@ -167,7 +169,7 @@ async def get_citizen_inbox(
     )
 
 
-@router.get("/inbox/{notification_id}")
+@router.get("/inbox/{notification_id}", dependencies=[Depends(require_citizen_user)])
 async def get_citizen_inbox_detail(notification_id: str, client_hash: str = Depends(resolve_notify_client)):
     item = notification_store.get_inbox_item(
         recipient_type="citizen_device",
@@ -179,13 +181,13 @@ async def get_citizen_inbox_detail(notification_id: str, client_hash: str = Depe
     return {"notification": item}
 
 
-@router.post("/inbox/read-all")
+@router.post("/inbox/read-all", dependencies=[Depends(require_citizen_user)])
 async def mark_all_citizen_read(client_hash: str = Depends(resolve_notify_client)):
     count = notification_store.mark_all_read(recipient_type="citizen_device", recipient_id=client_hash)
     return {"markedRead": count}
 
 
-@router.post("/inbox/{notification_id}/read")
+@router.post("/inbox/{notification_id}/read", dependencies=[Depends(require_citizen_user)])
 async def mark_citizen_read(notification_id: str, client_hash: str = Depends(resolve_notify_client)):
     updated = notification_store.mark_read(
         recipient_type="citizen_device",
@@ -197,7 +199,7 @@ async def mark_citizen_read(notification_id: str, client_hash: str = Depends(res
     return {"notification": updated}
 
 
-@router.post("/inbox/{notification_id}/archive")
+@router.post("/inbox/{notification_id}/archive", dependencies=[Depends(require_citizen_user)])
 async def archive_citizen_notification(notification_id: str, client_hash: str = Depends(resolve_notify_client)):
     ok = notification_store.archive_item(
         recipient_type="citizen_device",
@@ -229,13 +231,22 @@ async def reset_notification_session(request: Request, response: Response):
     return {"reset": True}
 
 
-@router.get("/operator", dependencies=[Depends(require_operator)])
+def _enforce_operator_workspace_role(workspace: Literal["all", "civic", "emergency"], role: str) -> None:
+    if workspace == "civic" and role != "civic_operator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Civic Operations role required.")
+    if workspace == "emergency" and role != "emergency_operator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Emergency Operations role required.")
+
+
+@router.get("/operator")
 async def get_operator_inbox(
     workspace: Literal["all", "civic", "emergency"] = Query(default="civic"),
     unread_only: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    role: str = Depends(require_operator),
 ):
+    _enforce_operator_workspace_role(workspace, role)
     return notification_store.list_inbox(
         recipient_type="operator",
         recipient_id=_operator_recipient_id(workspace),
@@ -246,10 +257,12 @@ async def get_operator_inbox(
     )
 
 
-@router.post("/operator/read-all", dependencies=[Depends(require_operator)])
+@router.post("/operator/read-all")
 async def mark_all_operator_read(
     workspace: Literal["all", "civic", "emergency"] = Query(default="civic"),
+    role: str = Depends(require_operator),
 ):
+    _enforce_operator_workspace_role(workspace, role)
     count = notification_store.mark_all_read(
         recipient_type="operator",
         recipient_id=_operator_recipient_id(workspace),
@@ -257,11 +270,13 @@ async def mark_all_operator_read(
     return {"markedRead": count, "workspace": workspace}
 
 
-@router.post("/operator/{notification_id}/read", dependencies=[Depends(require_operator)])
+@router.post("/operator/{notification_id}/read")
 async def mark_operator_read(
     notification_id: str,
     workspace: Literal["all", "civic", "emergency"] = Query(default="civic"),
+    role: str = Depends(require_operator),
 ):
+    _enforce_operator_workspace_role(workspace, role)
     updated = notification_store.mark_read(
         recipient_type="operator",
         recipient_id=_operator_recipient_id(workspace),
@@ -272,11 +287,13 @@ async def mark_operator_read(
     return {"notification": updated}
 
 
-@router.post("/operator/{notification_id}/archive", dependencies=[Depends(require_operator)])
+@router.post("/operator/{notification_id}/archive")
 async def archive_operator_notification(
     notification_id: str,
     workspace: Literal["all", "civic", "emergency"] = Query(default="civic"),
+    role: str = Depends(require_operator),
 ):
+    _enforce_operator_workspace_role(workspace, role)
     ok = notification_store.archive_item(
         recipient_type="operator",
         recipient_id=_operator_recipient_id(workspace),
@@ -303,7 +320,7 @@ async def register_operator_push_device(body: RegisterDeviceBody):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-@router.get("/admin/deliveries", dependencies=[Depends(require_operator)])
+@router.get("/admin/deliveries", dependencies=[Depends(require_civic_operator)])
 async def inspect_notification_deliveries(limit: int = Query(default=80, ge=1, le=200)):
     return notification_store.list_delivery_audit(limit=limit)
 

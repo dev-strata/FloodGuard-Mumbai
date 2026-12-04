@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.automation import SUPPORTED_AUTOMATION_EVENTS, outbox_store
-from app.services.security import require_automation_service, require_operator
+from app.services.security import require_automation_service, require_civic_operator
 
 router = APIRouter(prefix="/api", tags=["automation"])
 
@@ -71,7 +71,7 @@ async def trigger_outbox_dispatch(limit: int = Query(default=20, ge=1, le=100)):
     return await outbox_store.dispatch_pending_to_webhook(limit=limit)
 
 
-@router.get("/admin/outbox", dependencies=[Depends(require_operator)])
+@router.get("/admin/outbox", dependencies=[Depends(require_civic_operator)])
 async def operator_inspect_outbox(
     status_filter: Literal["pending", "processing", "retry_waiting", "delivered", "dead_letter", "failed", "all"] = Query(
         default="all", alias="status"

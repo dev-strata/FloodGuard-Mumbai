@@ -40,6 +40,7 @@ interface OperatorShellProps {
   activeTab: string;
   onSelectTab: (id: string) => void;
   authenticated: boolean;
+  sessionChecking?: boolean;
   authConfigured?: boolean;
   sessionExpiresAt?: string | null;
   telemetry: TelemetryCondition | null;
@@ -65,6 +66,7 @@ export default function OperatorShell({
   activeTab,
   onSelectTab,
   authenticated,
+  sessionChecking = false,
   authConfigured = true,
   sessionExpiresAt,
   telemetry,
@@ -182,7 +184,14 @@ export default function OperatorShell({
         </div>
       </header>
 
-      {!authenticated ? (
+      {sessionChecking && !authenticated ? (
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+          <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-sm text-center space-y-2">
+            <div className="text-sm font-semibold text-[#102A43]">Restoring {workspaceTitle} Session...</div>
+            <div className="text-xs text-[#627586]">Checking server-issued operator credentials.</div>
+          </div>
+        </main>
+      ) : !authenticated ? (
         <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
           <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-lg space-y-5">
             <div className="flex items-start gap-3">

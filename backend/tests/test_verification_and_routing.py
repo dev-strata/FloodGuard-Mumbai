@@ -76,7 +76,7 @@ def test_evidence_state_vs_operational_status_and_distinct_corroboration(isolate
         f"/api/reports/{d2['id']}/transition",
         json={"targetStatus": "verified", "operatorNotes": "Traffic unit confirmed"},
     )
-    assert unauth.status_code == 401
+    assert unauth.status_code == 403
 
     ver = isolated_client.post(
         f"/api/reports/{d2['id']}/transition",

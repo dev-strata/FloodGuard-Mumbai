@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import VEHICLE_THRESHOLDS, settings
+from app.services.security import require_citizen_or_operator
 from app.services.hydrology import (
     FORECAST_HORIZON,
     MODEL_VERSION,
@@ -61,7 +62,7 @@ def _iter_edges(g: nx.DiGraph | nx.MultiDiGraph):
             yield u, v, 0, data, (u, v)
 
 
-@router.get("/risk-grid")
+@router.get("/risk-grid", dependencies=[Depends(require_citizen_or_operator)])
 async def get_risk_grid(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -183,7 +184,7 @@ async def get_risk_grid(
     }
 
 
-@router.get("/hotspots")
+@router.get("/hotspots", dependencies=[Depends(require_citizen_or_operator)])
 async def get_hotspots(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -269,7 +270,7 @@ async def get_hotspots(
     return {"telemetry": telemetry, "hotspots": out}
 
 
-@router.get("/explain")
+@router.get("/explain", dependencies=[Depends(require_citizen_or_operator)])
 async def explain_location(
     request: Request,
     lat: float = Query(..., ge=-90.0, le=90.0, allow_inf_nan=False),

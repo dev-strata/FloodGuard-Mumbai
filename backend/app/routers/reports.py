@@ -16,6 +16,7 @@ from app.services.security import (
     mint_device_cookie_token,
     optional_notify_client,
     rate_limit_reports,
+    require_citizen_or_operator,
     require_operator,
     verify_device_cookie_token,
     verify_report_tracking_token,
@@ -101,7 +102,7 @@ def _ensure_device_cookie(
     return hashed
 
 
-@router.get("/reports")
+@router.get("/reports", dependencies=[Depends(require_citizen_or_operator)])
 async def list_public_reports(
     request: Request,
     response: Response,
@@ -118,7 +119,7 @@ async def list_public_reports(
     return out
 
 
-@router.get("/reports/track")
+@router.get("/reports/track", dependencies=[Depends(require_citizen_or_operator)])
 async def track_citizen_reports(
     tokens: str | None = Query(default=None, max_length=4000),
     ids: str | None = Query(default=None, max_length=1500),
@@ -169,7 +170,7 @@ async def list_admin_reports(include_closed: bool = Query(default=False)):
     }
 
 
-@router.post("/reports", dependencies=[Depends(rate_limit_reports)])
+@router.post("/reports", dependencies=[Depends(require_citizen_or_operator), Depends(rate_limit_reports)])
 async def create_report(
     body: CreateReportBody,
     request: Request,
@@ -276,7 +277,7 @@ async def transition_report_status(report_id: str, body: TransitionReportBody):
     return {"report": updated}
 
 
-@router.post("/reports/{report_id}/upvote", dependencies=[Depends(rate_limit_reports)])
+@router.post("/reports/{report_id}/upvote", dependencies=[Depends(require_citizen_or_operator), Depends(rate_limit_reports)])
 async def upvote_report(
     report_id: str,
     fg_device_token: str | None = Cookie(default=None, alias=DEVICE_COOKIE_NAME),

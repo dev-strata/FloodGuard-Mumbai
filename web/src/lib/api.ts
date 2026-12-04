@@ -1,3 +1,4 @@
+import { supabase } from '@/lib/supabase';
 import type {
   AuditLogEntry,
   AuditLogResponse,
@@ -93,12 +94,24 @@ export function formatOperatorAuthError(err: unknown): string {
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
   const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  let authHeader: Record<string, string> = {};
+  if (supabase && !(init?.headers && 'Authorization' in (init.headers as Record<string, string>))) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        authHeader = { Authorization: `Bearer ${data.session.access_token}` };
+      }
+    } catch {
+      // ignore session lookup failure
+    }
+  }
   const res = await fetch(url, {
     ...init,
     credentials: 'include',
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
+      ...authHeader,
       ...(isMutation ? { 'X-CSRF-Protection': '1' } : {}),
       ...(init?.headers || {}),
     },
@@ -111,21 +124,23 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function loginOperator(
-  passcode: string
+  passcode: string,
+  workspace: 'civic' | 'emergency' = 'civic'
 ): Promise<{ authenticated: boolean; role: string; expiresAt: string }> {
   return fetchJson(`${API_BASE_URL}/api/auth/operator-login`, {
     method: 'POST',
-    body: JSON.stringify({ passcode }),
+    body: JSON.stringify({ passcode, workspace }),
   });
 }
 
-export async function fetchOperatorSession(): Promise<{
+export async function fetchOperatorSession(workspace?: 'civic' | 'emergency'): Promise<{
   authenticated: boolean;
   configured?: boolean;
   role?: string;
   expiresAt?: string;
 }> {
-  return fetchJson(`${API_BASE_URL}/api/auth/operator-session`);
+  const qs = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
+  return fetchJson(`${API_BASE_URL}/api/auth/operator-session${qs}`);
 }
 
 export async function logoutOperator(): Promise<void> {

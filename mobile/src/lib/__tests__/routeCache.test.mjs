@@ -223,6 +223,15 @@ test('mobile App.tsx loadData lifecycle stays bounded when telemetry updates wit
     './src/screens/HelpScreen': () => null,
     './src/screens/ReportHazardScreen': () => null,
     './src/lib/constants': { URBAN_PALETTE: { teal: '#176B70', textSecondary: '#627586', navy: '#102A43', mist: '#F8FAFB', border: '#DCE4E9' } },
+    './src/lib/supabase': {
+      supabase: {
+        auth: {
+          getSession: async () => ({ data: { session: { user: { email: 'citizen@example.com' }, access_token: 'mock-jwt' } } }),
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+          signOut: async () => ({}),
+        },
+      },
+    },
     './src/lib/api': {
       fetchMobileHotspots: async () => {
         hotspotsCalls += 1;

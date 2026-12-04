@@ -11,6 +11,7 @@ import time
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
+import jwt
 from fastapi import Cookie, Header, HTTPException, Request, status
 
 from app.config import settings
@@ -40,14 +41,27 @@ def is_operator_auth_configured() -> bool:
     return bool(_effective_session_secret())
 
 
-def verify_operator_token(token: str) -> bool:
+ALLOWED_OPERATOR_ROLES = {"civic_operator", "emergency_operator"}
+
+
+def verify_operator_token(token: str, workspace: str = "civic") -> str | None:
+    if not token:
+        return None
+    if workspace == "emergency":
+        if is_development_env():
+            expected = settings.emergency_passcode.strip() or settings.operator_passcode.strip()
+        else:
+            expected = settings.emergency_passcode.strip()
+        if expected and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+            return "emergency_operator"
+        return None
     expected = settings.operator_passcode.strip()
-    if not expected or not token:
-        return False
-    return hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
+    if expected and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+        return "civic_operator"
+    return None
 
 
-def create_operator_session_token() -> tuple[str, int]:
+def create_operator_session_token(role: str = "civic_operator") -> tuple[str, int]:
     """Mint an HMAC-SHA256 signed HttpOnly session token."""
     secret = _effective_session_secret()
     if not secret:
@@ -55,10 +69,11 @@ def create_operator_session_token() -> tuple[str, int]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Operator session secret is not configured for production.",
         )
+    norm_role = role if role in ALLOWED_OPERATOR_ROLES else "civic_operator"
     now_s = int(time.time())
     exp_s = now_s + max(300, settings.operator_session_ttl_seconds)
     payload = {
-        "sub": "civic_operator",
+        "sub": norm_role,
         "iat": now_s,
         "exp": exp_s,
         "nonce": secrets.token_hex(8),
@@ -82,7 +97,7 @@ def verify_operator_session_token(cookie_value: str | None) -> dict | None:
         payload = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
         if int(payload.get("exp", 0)) < int(time.time()):
             return None
-        if payload.get("sub") != "civic_operator":
+        if payload.get("sub") not in ALLOWED_OPERATOR_ROLES:
             return None
         return payload
     except Exception:
@@ -314,8 +329,9 @@ def require_operator(
     # 2. Explicit API header token (CLI/service tests)
     token = _extract_token(authorization, x_operator_token)
     if token:
-        if verify_operator_token(token):
-            return "civic_operator"
+        role = verify_operator_token(token, "civic") or verify_operator_token(token, "emergency")
+        if role:
+            return role
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid operator passcode.",
@@ -325,6 +341,114 @@ def require_operator(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Operator authentication required. Sign in via /api/auth/operator-login or provide token.",
     )
+
+
+def require_civic_operator(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_operator_token: str | None = Header(default=None, alias="X-Operator-Token"),
+    fg_operator_session: str | None = Cookie(default=None, alias=OPERATOR_COOKIE_NAME),
+) -> str:
+    role = require_operator(request, authorization, x_operator_token, fg_operator_session)
+    if role != "civic_operator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Civic Operations role required.")
+    return role
+
+
+def require_emergency_operator(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_operator_token: str | None = Header(default=None, alias="X-Operator-Token"),
+    fg_operator_session: str | None = Cookie(default=None, alias=OPERATOR_COOKIE_NAME),
+) -> str:
+    role = require_operator(request, authorization, x_operator_token, fg_operator_session)
+    if role != "emergency_operator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Emergency Operations role required.")
+    return role
+
+
+_JWKS_CLIENT_CACHE: dict[str, jwt.PyJWKClient] = {}
+
+
+def _get_jwks_client(supabase_url: str) -> jwt.PyJWKClient:
+    base = supabase_url.rstrip("/")
+    if base not in _JWKS_CLIENT_CACHE:
+        _JWKS_CLIENT_CACHE[base] = jwt.PyJWKClient(f"{base}/auth/v1/.well-known/jwks.json", cache_keys=True)
+    return _JWKS_CLIENT_CACHE[base]
+
+
+def verify_supabase_citizen_token(token: str | None) -> str | None:
+    """
+    Cryptographically verify a Supabase-issued Citizen access token (JWT).
+    Prefers JWKS for asymmetric algorithms (RS256/ES256/EdDSA); falls back to
+    SUPABASE_JWT_SECRET for HS256. Validates signature, exp, aud='authenticated', iss, and sub.
+    """
+    if not token:
+        return None
+    cleaned = token.strip()
+    if not cleaned:
+        return None
+    try:
+        header = jwt.get_unverified_header(cleaned)
+        alg = str(header.get("alg") or "")
+        supa_url = settings.supabase_url.strip().rstrip("/")
+        issuer = f"{supa_url}/auth/v1" if supa_url else None
+
+        if alg in ("RS256", "ES256", "EdDSA") and supa_url:
+            signing_key = _get_jwks_client(supa_url).get_signing_key_from_jwt(cleaned).key
+            algs = [alg]
+        elif alg == "HS256" and settings.supabase_jwt_secret.strip():
+            signing_key = settings.supabase_jwt_secret.strip()
+            algs = ["HS256"]
+        else:
+            return None
+
+        decode_kwargs: dict[str, object] = {
+            "algorithms": algs,
+            "audience": "authenticated",
+            "options": {"require": ["exp", "sub"]},
+        }
+        if issuer:
+            decode_kwargs["issuer"] = issuer
+
+        payload = jwt.decode(cleaned, signing_key, **decode_kwargs)
+        sub = str(payload.get("sub") or "").strip()
+        return sub or None
+    except Exception:
+        return None
+
+
+def require_citizen_user(
+    authorization: str | None = Header(default=None),
+) -> str:
+    """Require a valid Supabase Citizen Bearer JWT. Operator cookies cannot substitute."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Citizen authentication required (Bearer token).",
+        )
+    token = authorization[7:].strip()
+    sub = verify_supabase_citizen_token(token)
+    if not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired citizen session token.",
+        )
+    return sub
+
+
+def require_citizen_or_operator(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_operator_token: str | None = Header(default=None, alias="X-Operator-Token"),
+    fg_operator_session: str | None = Cookie(default=None, alias=OPERATOR_COOKIE_NAME),
+) -> str:
+    """Allow either a verified Supabase Citizen JWT or an authenticated Operator session."""
+    if authorization and authorization.lower().startswith("bearer "):
+        sub = verify_supabase_citizen_token(authorization[7:].strip())
+        if sub:
+            return f"citizen:{sub}"
+    return require_operator(request, authorization, x_operator_token, fg_operator_session)
 
 
 def _is_trusted_proxy_ip(ip_str: str, trusted_entries: set[str]) -> bool:

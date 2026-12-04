@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createSecureNotifyTokenStore } from './secureTokenStore.mjs';
 import type { SecureStoreLike } from './secureTokenStore';
+import { supabase } from './supabase';
 import type {
   CitizenFloodReport,
   CreateReportPayload,
@@ -53,11 +54,22 @@ export async function resetMobileNotifySession(): Promise<void> {
   await notifyTokenStore.deleteToken();
 }
 
-async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function apiJson<T>(url: string, init?: RequestInit, retriedAuth = false): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6500);
   try {
     const notifyToken = await getStoredNotifyClientToken();
+    let bearerHeader: Record<string, string> = {};
+    if (supabase) {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.access_token) {
+          bearerHeader = { Authorization: `Bearer ${data.session.access_token}` };
+        }
+      } catch {
+        // ignore session lookup failure
+      }
+    }
     const res = await fetch(url, {
       credentials: 'include',
       ...init,
@@ -65,10 +77,21 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
       headers: {
         'Content-Type': 'application/json',
         'X-CSRF-Protection': '1',
+        ...bearerHeader,
         ...(notifyToken ? { 'X-Notify-Client-Token': notifyToken } : {}),
         ...(init?.headers || {}),
       },
     });
+    if (res.status === 401 && !retriedAuth && supabase) {
+      try {
+        const { data } = await supabase.auth.refreshSession();
+        if (data?.session?.access_token) {
+          return await apiJson<T>(url, init, true);
+        }
+      } catch {
+        // fall through to throw HTTP 401
+      }
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }

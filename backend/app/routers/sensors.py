@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
-from app.services.security import require_operator
+from app.services.security import require_civic_operator
 from app.services.sensors import sensor_store
 from app.services.storage_utils import DatabasePersistenceError
 from app.services.supabase_db import report_store
@@ -39,7 +39,7 @@ async def list_simulated_sensors(request: Request):
     }
 
 
-@router.post("/sensors/ingest", dependencies=[Depends(require_operator)])
+@router.post("/sensors/ingest", dependencies=[Depends(require_civic_operator)])
 async def ingest_simulated_sensor(request: Request, body: IngestSimulatedSensorBody):
     try:
         reading = sensor_store.ingest_reading(body.model_dump(), actor="civic_operator")
@@ -59,7 +59,7 @@ async def ingest_simulated_sensor(request: Request, body: IngestSimulatedSensorB
     }
 
 
-@router.delete("/sensors", dependencies=[Depends(require_operator)])
+@router.delete("/sensors", dependencies=[Depends(require_civic_operator)])
 async def clear_simulated_sensors():
     try:
         cleared = sensor_store.clear(actor="civic_operator")

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from fastapi.testclient import TestClient
+
 from app.config import settings
+from app.main import app
 
 
 def _op_headers() -> dict[str, str]:
@@ -8,9 +11,11 @@ def _op_headers() -> dict[str, str]:
 
 
 def test_incident_triage_state_machine_and_operator_guard(isolated_client):
-    # Unauthenticated list and mutation must be rejected on private /api/incidents
-    unauth_get = isolated_client.get("/api/incidents")
-    assert unauth_get.status_code == 401
+    # Unauthenticated list and mutation must be rejected on private /api/incidents (401),
+    # and Citizen JWT must be rejected (403)
+    with TestClient(app) as anon:
+        assert anon.get("/api/incidents").status_code == 401
+    assert isolated_client.get("/api/incidents").status_code == 403
 
     unauth = isolated_client.post(
         "/api/incidents",
@@ -91,9 +96,11 @@ def test_incident_triage_state_machine_and_operator_guard(isolated_client):
     assert final_inc["assignedTeam"] == "Ward F/S Field Team"
 
 
-def test_emergency_access_and_civic_playbook_rigor(isolated_client):
+def test_emergency_access_and_civic_playbook_rigor(isolated_client, monkeypatch):
+    monkeypatch.setattr(settings, "emergency_passcode", "emerg-test-passcode")
     med_resp = isolated_client.get(
         "/api/medical-isolation",
+        headers={"X-Operator-Token": "emerg-test-passcode"},
         params={"rainfall_mm_hr": 85.0, "tide_height_m": 4.6, "drainage_efficiency_pct": 65.0, "offline_mode": "true"},
     )
     assert med_resp.status_code == 200
@@ -239,15 +246,17 @@ def test_what_if_scenario_compare_isolated_from_real_memory(isolated_client):
 
 
 def test_audit_log_assessment_and_citizen_report_tracking(isolated_client):
-    # Unauthenticated audit log must reject cleanly
-    assert isolated_client.get("/api/audit-log").status_code == 401
-    assert (
-        isolated_client.post(
-            "/api/audit-log/assessment",
-            json={"actionId": "act-1", "ward": "F/S", "targetLocation": "Hindmata", "decision": "reviewed"},
-        ).status_code
-        == 401
-    )
+    # Unauthenticated audit log must reject cleanly (401) and Citizen JWT must reject (403)
+    with TestClient(app) as anon:
+        assert anon.get("/api/audit-log").status_code == 401
+        assert (
+            anon.post(
+                "/api/audit-log/assessment",
+                json={"actionId": "act-1", "ward": "F/S", "targetLocation": "Hindmata", "decision": "reviewed"},
+            ).status_code
+            == 401
+        )
+    assert isolated_client.get("/api/audit-log").status_code == 403
 
     # Citizen submits report selecting "I don't know depth" (depthUnknown=True)
     sub = isolated_client.post(

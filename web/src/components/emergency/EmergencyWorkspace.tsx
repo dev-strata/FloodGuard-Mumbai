@@ -56,6 +56,7 @@ import {
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
 import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
+import { useTabHistory } from '@/lib/useTabHistory';
 import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import MapCanvas, {
   DEFAULT_LAYER_VISIBILITY,
@@ -87,11 +88,14 @@ const VALID_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 'new'>>> 
   rejected: [],
 };
 
+const DISPATCH_TABS: readonly DispatchTab[] = ['overview', 'incidents', 'facilities', 'routes', 'map', 'activity'];
+
 export default function EmergencyWorkspace() {
-  const [activeTab, setActiveTab] = useState<DispatchTab>('overview');
+  const [activeTab, setActiveTab] = useTabHistory<DispatchTab>('overview', DISPATCH_TABS);
   const [offlineMode, setOfflineMode] = useState(false);
 
   const [authenticated, setAuthenticated] = useState(false);
+  const [sessionChecking, setSessionChecking] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(true);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -158,7 +162,7 @@ export default function EmergencyWorkspace() {
     setBackendError(null);
     try {
       const [sess, healthRes] = await Promise.all([
-        fetchOperatorSession().catch(
+        fetchOperatorSession('emergency').catch(
           (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
             authenticated: false,
             configured: true,
@@ -211,6 +215,7 @@ export default function EmergencyWorkspace() {
     } finally {
       if (refreshSeqRef.current === seq) {
         setLoading(false);
+        setSessionChecking(false);
       }
     }
   }, [offlineMode]);
@@ -254,9 +259,12 @@ export default function EmergencyWorkspace() {
   const handleLogin = async (passcode: string) => {
     setAuthError(null);
     try {
-      const res = await loginOperator(passcode);
+      const res = await loginOperator(passcode, 'emergency');
       setSessionExpiresAt(res.expiresAt);
       setAuthenticated(true);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
       await refreshWorld();
     } catch (err) {
       setAuthError(formatOperatorAuthError(err));
@@ -389,6 +397,7 @@ export default function EmergencyWorkspace() {
       activeTab={activeTab}
       onSelectTab={(id) => setActiveTab(id as DispatchTab)}
       authenticated={authenticated}
+      sessionChecking={sessionChecking}
       authConfigured={authConfigured}
       sessionExpiresAt={sessionExpiresAt}
       telemetry={telemetry}

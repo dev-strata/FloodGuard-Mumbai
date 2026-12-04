@@ -85,8 +85,8 @@ export default function FloodGuardLandingPage() {
                 <div className="p-2.5 rounded-xl bg-[#E6F4F4] text-[#176B70]">
                   <Shield className="w-6 h-6" />
                 </div>
-                <span className="rounded-full bg-[#E6F4F4] px-3 py-1 text-xs font-semibold text-[#115256]">
-                  PUBLIC ACCESS
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F4F4] px-3 py-1 text-xs font-semibold text-[#115256]">
+                  <Lock className="w-3 h-3" /> CITIZEN SIGN-IN REQUIRED
                 </span>
               </div>
               <h3 className="text-xl font-bold text-[#102A43]">Citizen Flood Intelligence</h3>

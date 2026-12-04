@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from app.services.hydrology import evaluate_graph_hydrology
 from app.services.incidents import incident_store
 from app.services.routing import compute_vehicle_safe_and_standard_routes
+from app.services.security import require_citizen_or_operator
 from app.services.sensors import sensor_store
 from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
@@ -28,7 +29,7 @@ class RouteRequestBody(BaseModel):
     allowSimulated: bool = False
 
 
-@router.post("/route")
+@router.post("/route", dependencies=[Depends(require_citizen_or_operator)])
 async def calculate_safe_route(request: Request, body: RouteRequestBody):
     g = request.app.state.road_graph
     telemetry = await resolve_telemetry(
