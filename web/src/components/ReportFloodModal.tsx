@@ -5,18 +5,19 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  ChevronLeft,
   Crosshair,
   MapPin,
   Send,
   ShieldCheck,
   Trash2,
-  WifiOff,
-  X,
 } from 'lucide-react';
 import { MUMBAI_NEIGHBOURHOODS } from '@shared/constants';
 import type { CitizenFloodReport, CreateReportPayload, HazardType } from '@shared/types';
 import { enqueueWebOfflineReport, recordSubmittedReport } from '@/lib/citizenStorage';
 import { submitCitizenReportWithMeta } from '@/lib/api';
+import { Button } from '@/components/ui/Button';
+import { ModalOrBottomSheet } from '@/components/ui/MotionPrimitives';
 
 interface ReportFloodModalProps {
   open: boolean;
@@ -35,10 +36,17 @@ interface ReportFloodModalProps {
 }
 
 const HAZARD_OPTIONS: Array<{ value: HazardType; label: string; hint: string }> = [
-  { value: 'waterlogging', label: 'Waterlogged Road', hint: 'Standing surface water across carriageways' },
-  { value: 'subway_flood', label: 'Flooded Underpass / Subway', hint: 'Rail or road underpass submerged' },
-  { value: 'drain_overflow', label: 'Drainage Overflow', hint: 'Open outfall or storm drain surcharge' },
-  { value: 'road_closure', label: 'Road Obstruction / Closed', hint: 'Impassable carriageway or blocked lane' },
+  { value: 'waterlogging', label: 'Standing Water', hint: 'Waterlogged carriageway' },
+  { value: 'subway_flood', label: 'Subway Flooded', hint: 'Underpass submerged' },
+  { value: 'drain_overflow', label: 'Open Drain / Hazard', hint: 'Overflowing storm drain' },
+  { value: 'road_closure', label: 'Traffic Blocked', hint: 'Impassable lane' },
+];
+
+const DEPTH_CHOICES: Array<{ label: string; cm: number | null; hint: string }> = [
+  { label: 'Ankle (~15 cm)', cm: 15, hint: 'Shallow kerb water' },
+  { label: 'Knee / Bumper (~30 cm)', cm: 30, hint: 'Exhaust / sedan risk' },
+  { label: 'Waist (~50 cm)', cm: 50, hint: 'Deep flooding' },
+  { label: "I'm not sure — skip", cm: null, hint: 'Sets depth_unknown' },
 ];
 
 export default function ReportFloodModal({
@@ -50,507 +58,391 @@ export default function ReportFloodModal({
   onStartPickCoord,
   onReportCompleted,
 }: ReportFloodModalProps) {
-  const fallbackCoord = pickedCoord || defaultArea || MUMBAI_NEIGHBOURHOODS[1];
-  const [lat, setLat] = useState(fallbackCoord.lat);
-  const [lng, setLng] = useState(fallbackCoord.lng);
-  const [locationAccuracyMsg, setLocationAccuracyMsg] = useState<string>('Using selected neighbourhood reference pin');
-  const [locationName, setLocationName] = useState('');
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [lat, setLat] = useState<number>(defaultArea?.lat ?? 19.0076);
+  const [lng, setLng] = useState<number>(defaultArea?.lng ?? 72.8424);
+  const [locationName, setLocationName] = useState<string>(defaultArea?.name ?? 'Hindmata / Dadar');
   const [hazardType, setHazardType] = useState<HazardType>('waterlogging');
-  const [depthUnknown, setDepthUnknown] = useState(false);
   const [depthCm, setDepthCm] = useState<number | null>(null);
   const [description, setDescription] = useState('');
-  const [vehicleStuck, setVehicleStuck] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoName, setPhotoName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submitStatusText, setSubmitStatusText] = useState<string | null>(null);
-  const [locatingGps, setLocatingGps] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const submittingRef = useRef(false);
+  const [submittedReceipt, setSubmittedReceipt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const clientReportIdRef = useRef<string>('');
+
+  useEffect(() => {
+    if (open) {
+      setStep(1);
+      setSubmittedReceipt(null);
+      setError(null);
+      clientReportIdRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+  }, [open]);
 
   useEffect(() => {
     if (pickedCoord) {
       setLat(pickedCoord.lat);
       setLng(pickedCoord.lng);
-      setLocationAccuracyMsg(
-        `Map pin set at ${pickedCoord.lat.toFixed(4)}, ${pickedCoord.lng.toFixed(4)}`
-      );
-      if (pickedCoord.name && !locationName.trim()) {
-        setLocationName(pickedCoord.name);
-      }
-    } else if (defaultArea && open) {
-      setLat(defaultArea.lat);
-      setLng(defaultArea.lng);
-      setLocationAccuracyMsg(`Near ${defaultArea.name} (adjust with GPS or Map Pin)`);
+      if (pickedCoord.name) setLocationName(pickedCoord.name);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickedCoord, open]);
-
-  if (!open) return null;
-
-  const generateClientId = () =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `fg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }, [pickedCoord]);
 
   const handleUseGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMsg('Browser GPS unavailable; please choose a neighbourhood or pin the map.');
+      setError('Geolocation is not supported in this browser.');
       return;
     }
-    setLocatingGps(true);
-    setErrorMsg(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLat(pos.coords.latitude);
-        setLng(pos.coords.longitude);
-        setLocationAccuracyMsg(
-          `GPS fixed (±${Math.round(pos.coords.accuracy)}m accuracy)`
-        );
-        setLocatingGps(false);
+        setLat(Number(pos.coords.latitude.toFixed(5)));
+        setLng(Number(pos.coords.longitude.toFixed(5)));
+        setLocationName('Current GPS Location');
+        setError(null);
       },
-      () => {
-        setErrorMsg('Location permission declined or timed out. Use Pin on Map instead.');
-        setLocatingGps(false);
-      },
-      { enableHighAccuracy: true, timeout: 7000 }
+      () => setError('Unable to read GPS location. Pick on map or choose a neighbourhood.')
     );
   };
 
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!['image/jpeg', 'image/png'].includes(file.type)) {
-      setErrorMsg('Only JPEG or PNG street photographs are accepted.');
-      return;
-    }
-    if (file.size > 290 * 1024) {
-      setErrorMsg('Please select a JPEG/PNG image under 290 KB.');
-      return;
-    }
-    setErrorMsg(null);
+    setPhotoName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : null;
-      setPhotoPreview(result);
-      setPhotoBase64(result);
+      if (typeof reader.result === 'string') setPhotoPreview(reader.result);
     };
     reader.readAsDataURL(file);
   };
 
-  const clearPhoto = () => {
-    setPhotoPreview(null);
-    setPhotoBase64(null);
-    if (fileRef.current) fileRef.current.value = '';
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submittingRef.current) return;
-    const loc = locationName.trim();
-    if (loc.length < 2) {
-      setErrorMsg('Please enter a street, subway, or junction name (minimum 2 characters).');
-      return;
-    }
-    const isDepthOmitted = depthUnknown || depthCm === null;
-    if (!isDepthOmitted && (depthCm < 0 || depthCm > 250)) {
-      setErrorMsg('Estimated water depth must be between 0 and 250 cm.');
-      return;
-    }
-    setErrorMsg(null);
-    submittingRef.current = true;
+  const handleSubmit = async () => {
+    if (submitting) return;
     setSubmitting(true);
-    setSubmitStatusText(photoBase64 ? 'Uploading photo & verifying report...' : 'Submitting anonymous report...');
-    const clientReportId = generateClientId();
+    setError(null);
+    const clientReportId =
+      clientReportIdRef.current || `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
     const payload: CreateReportPayload = {
       clientReportId,
       lat,
       lng,
-      locationName: loc,
+      locationName: locationName.trim() || 'Mumbai Arterial',
       hazardType,
-      reportedDepthCm: isDepthOmitted ? undefined : depthCm,
-      depthUnknown: isDepthOmitted,
-      description: description.trim() || 'Citizen-reported waterlogging condition.',
-      vehicleStuck,
-      photoBase64,
+      vehicleStuck: false,
+      reportedDepthCm: depthCm ?? undefined,
+      depthUnknown: depthCm === null,
+      description: description.trim(),
     };
 
     try {
       if (offlineMode) {
-        throw new Error('Offline mode active');
+        enqueueWebOfflineReport(payload);
+        setSubmittedReceipt(clientReportId);
+        onReportCompleted({
+          synced: false,
+          clientReportId,
+          message: 'Saved offline. Will sync automatically when reconnected.',
+        });
+        return;
       }
+
       const res = await submitCitizenReportWithMeta(payload);
       recordSubmittedReport({
-        clientReportId,
-        serverId: res.report.id,
-        trackingToken: res.trackingToken,
-        locationName: res.report.locationName,
-        ward: res.report.ward,
-        hazardType: res.report.hazardType,
-        submittedAt: res.report.createdAt,
+        ...res.report,
+        clientReportId: res.report.clientReportId || clientReportId,
+        submittedAt: res.report.createdAt || new Date().toISOString(),
         synced: true,
-        deduplicated: res.deduplicated,
-        evidenceStatus: res.report.evidenceStatus,
-        operationalStatus: res.report.operationalStatus,
-        reportedDepthCm: res.report.reportedDepthCm,
-        depthUnknown: res.report.depthUnknown,
       });
-      setLocationName('');
-      setDescription('');
-      setVehicleStuck(false);
-      setDepthUnknown(false);
-      setDepthCm(null);
-      clearPhoto();
+      setSubmittedReceipt(res.report.id);
       onReportCompleted({
         synced: true,
         report: res.report,
         clientReportId,
         deduplicated: res.deduplicated,
-        message: res.deduplicated
-          ? `Existing report matched (${res.report.id.slice(0, 8)}). Current status: ${res.report.evidenceStatus.toUpperCase()}.`
-          : `Report received by FloodGuard (${res.report.id.slice(0, 8)}). Recorded as REPORTED (unverified until corroborated).`,
+        message: 'Anonymous report confirmed and added to community observations.',
       });
-      onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      // Validation (422) or duplicate warning (409) must stay interactive cleanly instead of faking offline queueing
-      if (msg.includes('API 422') || msg.includes('API 409')) {
-        setErrorMsg(
-          msg.includes('API 409')
-            ? 'A similar active report was already submitted nearby in the last 5 minutes. You can confirm it in Community instead.'
-            : 'Coordinates must lie inside Greater Mumbai and description/image fields must be valid.'
-        );
-        return;
-      }
-
-      enqueueWebOfflineReport(payload);
-      setLocationName('');
-      setDescription('');
-      setVehicleStuck(false);
-      setDepthUnknown(false);
-      setDepthCm(null);
-      clearPhoto();
-      onReportCompleted({
-        synced: false,
-        clientReportId,
-        message: `Saved on this device — waiting to sync (Local ID ${clientReportId.slice(0, 8)}).`,
-      });
-      onClose();
+      setError(err instanceof Error ? err.message : 'Unable to submit report. Please retry.');
     } finally {
-      submittingRef.current = false;
       setSubmitting(false);
-      setSubmitStatusText(null);
     }
   };
 
+  const progressPct = submittedReceipt ? 100 : step === 1 ? 25 : step === 2 ? 60 : 90;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#102A43]/50 p-0 sm:p-4 overflow-y-auto">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="report-flood-modal-title"
-        className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-2xl max-h-[92vh] overflow-y-auto urban-scroll"
-      >
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#DCE4E9]">
-          <div className="flex items-start gap-2.5">
-            <div className="p-2 rounded-xl bg-[#FDF5E6] text-[#9A670F] border border-[#D69A35]/40">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 id="report-flood-modal-title" className="text-base font-semibold text-[#102A43]">
-                Report Waterlogging
-              </h2>
-              <p className="text-xs text-[#627586] mt-0.5">
-                Anonymous submission • Enters as Reported (unverified until corroborated or reviewed)
-              </p>
-            </div>
+    <ModalOrBottomSheet
+      open={open}
+      onClose={onClose}
+      title={submittedReceipt ? 'Report Confirmed' : 'Report Waterlogging'}
+    >
+      {submittedReceipt ? (
+        <div className="space-y-4 text-center py-4">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-500/12 text-[#059669] flex items-center justify-center">
+            <CheckCircle2 className="w-6 h-6" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close report form"
-            className="p-2 rounded-lg text-[#627586] hover:bg-[#F3F6F8] hover:text-[#102A43]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <h3 className="font-heading text-lg font-bold text-[var(--fg-ink)]">
+            Thank you for helping Mumbai navigate safely
+          </h3>
+          <p className="text-xs text-[var(--fg-muted)]">
+            Receipt ID: <code className="font-mono font-bold">{submittedReceipt}</code>
+          </p>
+          <Button variant="primary" onClick={onClose} className="w-full">
+            Done
+          </Button>
         </div>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <div className="flex items-start gap-2 rounded-xl border border-[#176B70]/25 bg-[#E6F4F4] px-3 py-2.5 text-xs text-[#115256]">
-            <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              No name, phone number, account ID, or photo EXIF location metadata is stored publicly. Uploaded photos have EXIF stripped on receipt.
-            </span>
+      ) : (
+        <div className="space-y-5">
+          {/* Progress Bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--fg-muted)]">
+              <span>Step {step} of 3</span>
+              <span className="font-mono text-[#0D9488]">{progressPct}% complete</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[var(--fg-subtle)] overflow-hidden">
+              <div
+                className="h-full bg-[#0D9488] transition-all duration-200"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
           </div>
 
-          {offlineMode && (
-            <div className="flex items-center gap-2 rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-3 py-2 text-xs text-[#85580A]">
-              <WifiOff className="w-4 h-4 shrink-0" />
-              <span>Offline mode active — submission will save on this device and sync on reconnect.</span>
+          {error && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-[#DC2626] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
-          {/* Location Selection */}
-          <div className="space-y-2">
-            <label htmlFor="report-location-name" className="block text-xs font-semibold text-[#102A43]">
-              1. Street / Junction / Landmark *
-            </label>
-            <input
-              id="report-location-name"
-              type="text"
-              required
-              placeholder="e.g. Milan Subway West Approach"
-              value={locationName}
-              onChange={(e) => setLocationName(e.target.value)}
-              className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2.5 text-sm text-[#172B3A] placeholder:text-[#7C8995] focus:border-[#176B70] focus:bg-white outline-none"
-            />
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={handleUseGps}
-                disabled={locatingGps}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE4E9] bg-white px-3 py-2 text-xs font-semibold text-[#102A43] hover:bg-[#F3F6F8] min-h-[36px]"
-              >
-                <Crosshair className="w-3.5 h-3.5 text-[#176B70]" />
-                <span>{locatingGps ? 'Locating...' : 'Use Current Location'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onStartPickCoord();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#176B70]/35 bg-[#E6F4F4] px-3 py-2 text-xs font-semibold text-[#115256] hover:bg-[#D5ECEC] min-h-[36px]"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>Pin on Map</span>
-              </button>
-            </div>
-            <p className="text-xs text-[#627586] font-mono tabular-nums">{locationAccuracyMsg}</p>
-          </div>
-
-          {/* Category */}
-          <div className="space-y-1.5">
-            <label htmlFor="report-hazard-type" className="block text-xs font-semibold text-[#102A43]">
-              2. Condition Category
-            </label>
-            <select
-              id="report-hazard-type"
-              value={hazardType}
-              onChange={(e) => setHazardType(e.target.value as HazardType)}
-              className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2.5 text-sm text-[#172B3A] focus:border-[#176B70] focus:bg-white outline-none"
-            >
-              {HAZARD_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label} — {opt.hint}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Optional Water Depth Estimate (No misleading default selected) */}
-          <div className="space-y-2 rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#102A43]">
-                3. Water Depth Estimate (Optional — User Estimate Only)
-              </span>
-              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#172B3A] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={depthUnknown}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setDepthUnknown(checked);
-                    if (checked) setDepthCm(null);
-                  }}
-                  className="rounded border-[#DCE4E9] text-[#176B70]"
-                />
-                <span>I don’t know depth</span>
-              </label>
-            </div>
-            {depthUnknown ? (
-              <p className="text-xs text-[#627586]">
-                Depth estimate disabled and recorded as unestimated (never converted to 0 cm).
-              </p>
-            ) : (
+          {/* Step 1: Location & Condition */}
+          {step === 1 && (
+            <div className="space-y-4">
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#627586]">
-                  <span>
-                    {depthCm === null
-                      ? 'Optional: choose a visual depth preset or slider if safe to estimate'
-                      : 'Visual street-level guess (not sensor-measured)'}
-                  </span>
-                  <span className="font-mono font-bold tabular-nums text-[#102A43]">
-                    {depthCm === null ? 'Not specified' : `${depthCm} cm`}
-                  </span>
+                <label className="block text-xs font-bold text-[var(--fg-ink)]">
+                  1. Location
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleUseGps}
+                    leftIcon={<Crosshair className="w-3.5 h-3.5" />}
+                  >
+                    Use GPS
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onStartPickCoord();
+                      onClose();
+                    }}
+                    leftIcon={<MapPin className="w-3.5 h-3.5" />}
+                  >
+                    Pick on Map
+                  </Button>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const found = MUMBAI_NEIGHBOURHOODS.find((n) => n.name === e.target.value);
+                      if (found) {
+                        setLat(found.lat);
+                        setLng(found.lng);
+                        setLocationName(found.name);
+                      }
+                    }}
+                    className="min-h-[44px] rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/50 px-3 text-xs text-[var(--fg-ink)]"
+                  >
+                    <option value="">Quick Area...</option>
+                    {MUMBAI_NEIGHBOURHOODS.slice(0, 10).map((n) => (
+                      <option key={n.id} value={n.name}>
+                        {n.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { label: 'Ankle (~15 cm)', cm: 15 },
-                    { label: 'Knee / Bumper (~30 cm)', cm: 30 },
-                    { label: 'Waist (~50 cm)', cm: 50 },
-                  ].map((p) => {
-                    const active = depthCm === p.cm;
+                <input
+                  type="text"
+                  value={locationName}
+                  onChange={(e) => setLocationName(e.target.value)}
+                  placeholder="Street or landmark"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/50 px-3.5 text-sm text-[var(--fg-ink)]"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-[var(--fg-ink)]">
+                  2. Condition Observed
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {HAZARD_OPTIONS.map((opt) => {
+                    const active = hazardType === opt.value;
                     return (
                       <button
-                        key={p.cm}
+                        key={opt.value}
                         type="button"
-                        onClick={() => setDepthCm(active ? null : p.cm)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        onClick={() => setHazardType(opt.value)}
+                        className={`min-h-[68px] rounded-xl border p-3 text-left transition-all ${
                           active
-                            ? 'border-[#176B70] bg-[#E6F4F4] text-[#115256]'
-                            : 'border-[#DCE4E9] bg-white text-[#627586] hover:text-[#102A43]'
+                            ? 'border-[#0D9488] bg-[var(--fg-teal-soft)]'
+                            : 'border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 hover:bg-[var(--fg-subtle)]'
                         }`}
                       >
-                        {p.label}
+                        <div className="text-xs font-bold text-[var(--fg-ink)]">{opt.label}</div>
+                        <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">{opt.hint}</div>
                       </button>
                     );
                   })}
-                  {depthCm !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setDepthCm(null)}
-                      className="rounded-lg border border-[#DCE4E9] bg-white px-2.5 py-1 text-xs font-medium text-[#627586] hover:text-[#102A43]"
-                    >
-                      Clear
-                    </button>
-                  )}
                 </div>
-                {depthCm !== null && (
-                  <input
-                    type="range"
-                    aria-label="Estimated water depth in cm"
-                    min={5}
-                    max={150}
-                    step={5}
-                    value={depthCm}
-                    onChange={(e) => setDepthCm(Number(e.target.value))}
-                    className="w-full urban-slider"
-                  />
-                )}
               </div>
-            )}
-          </div>
 
-          {/* Description */}
-          <div className="space-y-1.5">
-            <div className="flex justify-between">
-              <label htmlFor="report-description" className="text-xs font-semibold text-[#102A43]">
-                4. What do you see?
-              </label>
-              <span className="text-[11px] font-mono tabular-nums text-[#627586]">
-                {description.length}/500
-              </span>
+              <Button
+                type="button"
+                variant="primary"
+                trailingArrow
+                onClick={() => setStep(2)}
+                className="w-full"
+              >
+                Continue to Depth Estimate
+              </Button>
             </div>
-            <textarea
-              id="report-description"
-              maxLength={500}
-              rows={2}
-              placeholder="e.g. Ankle-deep standing water near north subway ramp; left lane blocked."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2 text-sm text-[#172B3A] placeholder:text-[#7C8995] focus:border-[#176B70] focus:bg-white outline-none"
-            />
-          </div>
+          )}
 
-          {/* Optional Photo */}
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold text-[#102A43]">
-              5. Optional Photograph (JPEG/PNG ≤ 290 KB)
-            </span>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/jpeg,image/png"
-              onChange={handlePhotoChange}
-              className="hidden"
-            />
-            {photoPreview ? (
-              <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-2 space-y-2">
-                <img
-                  src={photoPreview}
-                  alt="Selected street waterlogging preview"
-                  className="w-full h-36 object-cover rounded-lg"
-                />
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-[#176B70] font-medium flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Ready (EXIF stripped on upload)
-                  </span>
-                  <div className="flex gap-2">
+          {/* Step 2: Optional Water Depth */}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-xs font-bold text-[var(--fg-ink)]">
+                  Estimated Water Depth (Strictly Optional)
+                </h3>
+                <p className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                  Leave unselected if unsure; FloodGuard never guesses depth.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {DEPTH_CHOICES.map((d) => {
+                  const active = depthCm === d.cm;
+                  return (
                     <button
+                      key={d.label}
                       type="button"
-                      onClick={() => fileRef.current?.click()}
-                      className="text-xs font-semibold text-[#102A43] hover:underline"
+                      onClick={() => setDepthCm(d.cm)}
+                      className={`min-h-[68px] rounded-xl border p-3 text-left transition-all ${
+                        active
+                          ? 'border-[#0D9488] bg-[var(--fg-teal-soft)]'
+                          : 'border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 hover:bg-[var(--fg-subtle)]'
+                      }`}
                     >
-                      Replace
+                      <div className="text-xs font-bold text-[var(--fg-ink)]">{d.label}</div>
+                      <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">{d.hint}</div>
                     </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setStep(1)}
+                  leftIcon={<ChevronLeft className="w-4 h-4" />}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  trailingArrow
+                  onClick={() => setStep(3)}
+                  className="flex-1"
+                >
+                  Continue to Notes &amp; Photo
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Notes & Optional Photo */}
+          {step === 3 && (
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-[var(--fg-ink)]">
+                    Additional Notes (Optional)
+                  </label>
+                  <span className="text-[11px] font-mono text-[var(--fg-muted)]">
+                    {description.length}/240
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={240}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Lane affected, bus/two-wheeler passability, or nearby landmark..."
+                  className="w-full rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/50 p-3 text-sm text-[var(--fg-ink)]"
+                />
+              </div>
+
+              <div className="rounded-xl border border-dashed border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-[#0D9488] cursor-pointer">
+                    <Camera className="w-4 h-4" />
+                    <span>{photoName ? photoName : 'Attach Optional Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {photoPreview && (
                     <button
                       type="button"
-                      onClick={clearPhoto}
-                      className="text-xs font-semibold text-[#C65B50] flex items-center gap-1 hover:underline"
+                      onClick={() => {
+                        setPhotoPreview(null);
+                        setPhotoName(null);
+                      }}
+                      className="text-[#DC2626] inline-flex items-center gap-1 text-[11px]"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Remove
                     </button>
-                  </div>
+                  )}
+                </div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] text-[#059669]">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  EXIF metadata auto-stripped for citizen privacy
                 </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFB] px-4 py-2.5 text-xs font-semibold text-[#102A43] hover:bg-[#F1F5F9]"
-              >
-                <Camera className="w-4 h-4 text-[#176B70]" />
-                <span>Attach Street Photo</span>
-              </button>
-            )}
-          </div>
 
-          <label className="flex items-center gap-2 text-sm text-[#172B3A] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={vehicleStuck}
-              onChange={(e) => setVehicleStuck(e.target.checked)}
-              className="rounded border-[#DCE4E9]"
-            />
-            <span>Vehicles appear stalled or road lanes are obstructed</span>
-          </label>
-
-          {submitStatusText && !errorMsg && (
-            <div className="rounded-xl border border-[#176B70]/30 bg-[#E6F4F4] px-3 py-2 text-xs text-[#115256]">
-              {submitStatusText}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setStep(2)}
+                  leftIcon={<ChevronLeft className="w-4 h-4" />}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  loading={submitting}
+                  onClick={() => void handleSubmit()}
+                  leftIcon={<Send className="w-4 h-4" />}
+                  className="flex-1"
+                >
+                  Submit Anonymous Report
+                </Button>
+              </div>
             </div>
           )}
-
-          {errorMsg && (
-            <div
-              role="alert"
-              className="rounded-xl border border-[#C65B50]/40 bg-[#FCEBE9] px-3 py-2 text-xs text-[#8A2E25]"
-            >
-              {errorMsg}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#DCE4E9]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-[#DCE4E9] bg-white px-4 py-2.5 text-sm font-medium text-[#172B3A] hover:bg-[#F3F6F8] min-h-[42px]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#176B70] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#115256] disabled:opacity-60 min-h-[42px]"
-            >
-              <Send className="w-4 h-4" />
-              <span>{submitting ? 'Submitting...' : 'Submit Report'}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      )}
+    </ModalOrBottomSheet>
   );
 }

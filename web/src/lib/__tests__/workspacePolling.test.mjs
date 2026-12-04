@@ -181,6 +181,15 @@ function loadTsxModule(relPath, customStubs) {
     if (id === 'react') return React;
     if (id === 'next/link') return ({ children }) => React.createElement('a', null, children);
     if (id === 'lucide-react') return new Proxy({}, { get: () => () => null });
+    if (id === '@/components/auth/CitizenAuthCard') return { CitizenAuthCard: () => null };
+    if (id === '@/components/ui/MotionPrimitives') {
+      return {
+        FadeInSection: ({ children }) => React.createElement('div', null, children),
+        SlidingTabPill: () => null,
+        ThemeToggle: () => null,
+        CollapsibleMethodology: ({ children }) => React.createElement('div', null, children),
+      };
+    }
     if (id === '@shared/constants') {
       return {
         MUMBAI_NEIGHBOURHOODS: [
@@ -823,4 +832,18 @@ test('Citizen session persistence and navigation: Back/Forward, refresh, reopen,
   } finally {
     dom.restore();
   }
+});
+
+test('ReportFloodModal preserves depth_unknown nullable semantics and CitizenHelpTab preserves modelled-status disclosures', async () => {
+  const webSrc = path.resolve(process.cwd(), 'src');
+  const modalSrc = fs.readFileSync(path.resolve(webSrc, 'components/ReportFloodModal.tsx'), 'utf8');
+  const helpSrc = fs.readFileSync(path.resolve(webSrc, 'components/citizen/CitizenHelpTab.tsx'), 'utf8');
+
+  assert.equal(modalSrc.includes('useState<number | null>(null)'), true, 'Default depth must be null');
+  assert.equal(modalSrc.includes('depthUnknown: depthCm === null'), true, 'depthUnknown must reflect null depth');
+  assert.equal(modalSrc.includes('EXIF metadata auto-stripped'), true);
+
+  assert.equal(helpSrc.includes('tel:${h.number}'), true);
+  assert.equal(helpSrc.includes('CollapsibleMethodology'), true);
+  assert.equal(helpSrc.includes('heuristic arterial risk index'), true);
 });

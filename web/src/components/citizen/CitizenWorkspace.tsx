@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { CitizenAuthCard } from '@/components/auth/CitizenAuthCard';
+import { FadeInSection, SlidingTabPill, ThemeToggle } from '@/components/ui/MotionPrimitives';
 import {
   AlertTriangle,
   Bell,
@@ -496,125 +498,41 @@ export default function CitizenWorkspace() {
 
   if (sessionChecking) {
     return (
-      <div className="min-h-screen bg-[#F3F6F8] flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-sm text-center space-y-2">
-          <div className="text-sm font-semibold text-[#102A43]">Restoring Citizen Session...</div>
-          <div className="text-xs text-[#627586]">Checking Supabase authentication state.</div>
+      <div className="min-h-screen bg-[var(--fg-canvas)] flex items-center justify-center p-4">
+        <div className="w-full max-w-md civic-card rounded-2xl p-6 text-center space-y-2">
+          <div className="text-sm font-semibold text-[var(--fg-ink)]">Restoring Citizen Session...</div>
+          <div className="text-xs text-[var(--fg-muted)]">Checking Supabase authentication state.</div>
         </div>
       </div>
     );
   }
 
   if (!citizenUser) {
-    return (
-      <div className="min-h-screen bg-[#F3F6F8] flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-lg space-y-5">
-          <div className="flex items-start gap-3">
-            <div className="p-2.5 rounded-xl bg-[#E6F4F4] text-[#176B70]">
-              <Lock className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-[#102A43]">
-                {authMode === 'signin' ? 'Citizen Sign-In' : 'Create Citizen Account'}
-              </h1>
-              <p className="text-xs text-[#627586] mt-1 leading-relaxed">
-                Sign in with your Supabase account to access FloodGuard Mumbai citizen intelligence, routing, and reporting.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleCitizenAuth} className="space-y-3.5">
-            <div className="space-y-1">
-              <label htmlFor="citizen-email" className="block text-xs font-semibold text-[#102A43]">
-                Email
-              </label>
-              <input
-                id="citizen-email"
-                type="email"
-                required
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-sm text-[#172B3A] outline-none focus:border-[#176B70] focus:bg-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="citizen-password" className="block text-xs font-semibold text-[#102A43]">
-                Password
-              </label>
-              <input
-                id="citizen-password"
-                type="password"
-                required
-                minLength={6}
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-sm text-[#172B3A] outline-none focus:border-[#176B70] focus:bg-white"
-              />
-            </div>
-            {authError && (
-              <div role="alert" className="rounded-xl border border-[#C65B50]/40 bg-[#FCEBE9] px-3 py-2 text-xs text-[#8A2E25]">
-                {authError}
-              </div>
-            )}
-            {authNotice && (
-              <div className="rounded-xl border border-[#176B70]/40 bg-[#E6F4F4] px-3 py-2 text-xs text-[#115256]">
-                {authNotice}
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={authBusy}
-              className="w-full rounded-xl bg-[#176B70] px-4 py-3 text-sm font-semibold text-white hover:bg-[#115256] disabled:opacity-50"
-            >
-              {authBusy ? 'Please wait...' : authMode === 'signin' ? 'Sign In' : 'Sign Up'}
-            </button>
-          </form>
-
-          <div className="border-t border-[#DCE4E9] pt-3 flex items-center justify-between text-xs text-[#627586]">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode((m) => (m === 'signin' ? 'signup' : 'signin'));
-                setAuthError(null);
-                setAuthNotice(null);
-              }}
-              className="font-semibold text-[#176B70] hover:underline"
-            >
-              {authMode === 'signin' ? 'Need an account? Sign Up' : 'Already have an account? Sign In'}
-            </button>
-            <Link href="/" className="font-semibold text-[#102A43] hover:underline">
-              ← Back Home
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
+    return <CitizenAuthCard initialMode={authMode} />;
   }
 
   return (
     <div
-      className={`min-h-screen bg-[#F3F6F8] text-[#172B3A] pb-24 md:pb-10 ${
+      className={`min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] pb-24 md:pb-10 ${
         prefs.textScale === 'large' ? 'text-[16px]' : 'text-[15px]'
       }`}
     >
       {/* Citizen Shell Header */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE4E9] bg-white/95 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-md">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 min-h-[64px] py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2.5 text-[#102A43] hover:opacity-90 min-w-0"
+              className="flex items-center gap-2.5 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#102A43] text-white">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0C2D48] to-[#0D9488] text-white">
                 <Shield className="w-5 h-5" />
               </span>
               <div className="min-w-0">
-                <div className="text-base font-bold leading-tight tracking-tight">
-                  FloodGuard <span className="text-[#176B70]">Mumbai</span>
+                <div className="font-heading text-base font-bold leading-tight tracking-tight">
+                  FloodGuard <span className="text-[#0D9488]">Mumbai</span>
                 </div>
-                <div className="text-[11px] font-medium text-[#627586] leading-snug break-words">
+                <div className="text-[11px] font-medium text-[var(--fg-muted)] leading-snug break-words">
                   Know before you go • Citizen Portal
                 </div>
               </div>
@@ -622,7 +540,7 @@ export default function CitizenWorkspace() {
           </div>
 
           {/* Desktop Navigation */}
-          <nav aria-label="Citizen workspace navigation" className="hidden md:flex items-center gap-1">
+          <nav aria-label="Citizen workspace navigation" className="hidden md:flex items-center gap-1 rounded-2xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)]">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -630,16 +548,17 @@ export default function CitizenWorkspace() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors min-h-[40px] ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
                     active
-                      ? 'bg-[#102A43] text-white'
-                      : 'text-[#627586] hover:bg-[#F3F6F8] hover:text-[#102A43]'
+                      ? 'text-[var(--fg-ink)]'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
                   }`}
                 >
+                  {active && <SlidingTabPill layoutId="citizen-nav-pill" />}
                   {item.icon}
                   <span>{item.label}</span>
                   {item.id === 'alerts' && publicIncidents.length > 0 && (
-                    <span className="ml-0.5 rounded-full bg-[#C65B50] px-1.5 py-0.5 text-[10px] font-mono text-white">
+                    <span className="ml-0.5 rounded-full bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-mono text-white">
                       {publicIncidents.length}
                     </span>
                   )}
@@ -650,6 +569,7 @@ export default function CitizenWorkspace() {
 
           {/* Status & Primary Report CTA */}
           <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle />
             <FreshnessIndicator
               telemetry={telemetry}
               offlineMode={offlineMode}
@@ -754,7 +674,7 @@ export default function CitizenWorkspace() {
         {initialLoading && !telemetry ? (
           <LoadingSkeleton rows={4} />
         ) : (
-          <>
+          <FadeInSection key={activeTab}>
             {activeTab === 'home' && (
               <CitizenHomeTab
                 selectedArea={selectedArea}
@@ -868,7 +788,7 @@ export default function CitizenWorkspace() {
                 onUpdatePrefs={handleUpdatePrefs}
               />
             )}
-          </>
+          </FadeInSection>
         )}
       </main>
 

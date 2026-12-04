@@ -3,18 +3,44 @@
 @tailwind utilities;
 
 :root {
-  --fg-navy: #102a43;
-  --fg-teal: #176b70;
-  --fg-teal-2: #2b8586;
-  --fg-amber: #d69a35;
-  --fg-coral: #c65b50;
-  --fg-mist: #f3f6f8;
+  /* Monsoon Civic Command — Light Mode (Default) */
+  --fg-canvas: #f4f7fa;
   --fg-surface: #ffffff;
-  --fg-ink: #172b3a;
-  --fg-muted: #627586;
-  --fg-border: #dce4e9;
-  --fg-unknown: #7c8995;
-  --fg-sim: #6d28d9;
+  --fg-subtle: #edf2f7;
+  --fg-border: rgba(15, 23, 42, 0.08);
+  --fg-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+
+  --fg-navy: #0c2d48;
+  --fg-teal: #0d9488;
+  --fg-teal-hover: #0f766e;
+  --fg-teal-soft: rgba(13, 148, 136, 0.12);
+
+  --fg-ink: #0f172a;
+  --fg-muted: #475569;
+
+  --fg-safe: #059669;
+  --fg-amber: #d97706;
+  --fg-crimson: #dc2626;
+  --fg-sim: #4f46e5;
+  --fg-unknown: #64748b;
+
+  /* Legacy aliases for smooth compatibility */
+  --fg-mist: var(--fg-canvas);
+  --fg-coral: var(--fg-crimson);
+  --fg-teal-2: #14b8a6;
+}
+
+.dark {
+  --fg-canvas: #0b1220;
+  --fg-surface: #111b2e;
+  --fg-subtle: #18243b;
+  --fg-border: rgba(148, 163, 184, 0.14);
+  --fg-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -12px rgba(0, 0, 0, 0.55);
+
+  --fg-navy: #e2e8f0;
+  --fg-ink: #f1f5f9;
+  --fg-muted: #94a3b8;
+  --fg-teal-soft: rgba(20, 184, 166, 0.16);
 }
 
 html,
@@ -23,13 +49,26 @@ body {
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: var(--fg-mist);
+  background-color: var(--fg-canvas);
   color: var(--fg-ink);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+h1, h2, h3, h4, .font-heading {
+  font-family: var(--font-jakarta), var(--font-inter), system-ui, sans-serif;
+}
+
+.font-mono,
 .tabular-nums {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+.civic-card {
+  background-color: var(--fg-surface);
+  border: 1px solid var(--fg-border);
+  box-shadow: var(--fg-shadow);
 }
 
 /* Custom subtle scrollbar */
@@ -44,6 +83,9 @@ body {
   background: #cbd5e1;
   border-radius: 999px;
 }
+.dark .urban-scroll::-webkit-scrollbar-thumb {
+  background: #334155;
+}
 .urban-scroll::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
@@ -54,7 +96,7 @@ input[type='range'].urban-slider {
   appearance: none;
   height: 6px;
   border-radius: 999px;
-  background: #dce4e9;
+  background: var(--fg-subtle);
   outline: none;
 }
 input[type='range'].urban-slider::-webkit-slider-thumb {
@@ -66,7 +108,7 @@ input[type='range'].urban-slider::-webkit-slider-thumb {
   background: var(--fg-teal);
   border: 2px solid #ffffff;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(16, 42, 67, 0.25);
+  box-shadow: 0 1px 4px rgba(12, 45, 72, 0.3);
 }
 
 .maplibregl-ctrl-bottom-right,

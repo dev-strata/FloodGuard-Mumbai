@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",
+    "framer-motion": "^14.14.0",
     "lucide-react": "^0.453.0",
     "maplibre-gl": "^4.7.1",
     "next": "^15.1.6",

@@ -2,8 +2,12 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
+  ChevronDown,
+  Eye,
+  EyeOff,
   Lock,
   LogOut,
   Menu,
@@ -24,6 +28,8 @@ import {
   OfflineBanner,
   ToastNotice,
 } from '@/components/ui/Primitives';
+import { Button } from '@/components/ui/Button';
+import { ThemeToggle } from '@/components/ui/MotionPrimitives';
 import { NotificationBell } from '@/components/notifications/NotificationCentre';
 
 export interface OperatorNavItem {
@@ -59,7 +65,7 @@ interface OperatorShellProps {
   children: React.ReactNode;
 }
 
-export default function OperatorShell({
+export function OperatorShell({
   workspaceTitle,
   workspaceSubtitle,
   navItems,
@@ -71,7 +77,7 @@ export default function OperatorShell({
   sessionExpiresAt,
   telemetry,
   health,
-  apiReachable,
+  apiReachable = true,
   offlineMode,
   onToggleOffline,
   onRefresh,
@@ -80,325 +86,422 @@ export default function OperatorShell({
   authError,
   toast,
   onDismissToast,
-  workspaceNotificationScope,
+  workspaceNotificationScope = 'civic',
   onNavigateNotification,
   children,
 }: OperatorShellProps) {
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [cookieHelpOpen, setCookieHelpOpen] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const handleSubmitLogin = async (e: React.FormEvent) => {
+  const isEmergency = workspaceNotificationScope === 'emergency';
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passcode.trim() || loggingIn) return;
     setLoggingIn(true);
     try {
-      await onLogin(passcode.trim());
-      setPasscode('');
+      await onLogin(passcode);
     } finally {
       setLoggingIn(false);
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[#F3F6F8] text-[#172B3A] flex flex-col">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE4E9] bg-[#102A43] text-white">
-        <div className="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            {authenticated && (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                aria-label="Toggle workspace menu"
-                className="lg:hidden p-2 rounded-lg bg-white/10 hover:bg-white/15"
+  if (sessionChecking && !authenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--fg-canvas)] flex items-center justify-center p-4">
+        <div className="w-full max-w-md civic-card rounded-2xl p-6 text-center space-y-3">
+          <div className="mx-auto w-11 h-11 rounded-xl bg-teal-500/15 text-[#0D9488] flex items-center justify-center animate-pulse">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <h1 className="text-base font-bold text-[var(--fg-ink)]">{workspaceTitle}</h1>
+          <p className="text-xs text-[var(--fg-muted)]">
+            Restoring authorised operator session...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="min-h-screen bg-[var(--fg-canvas)] flex items-center justify-center p-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2 }}
+          className="w-full max-w-md civic-card rounded-2xl p-6 md:p-7 space-y-5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                  isEmergency
+                    ? 'bg-red-500/12 text-[#DC2626]'
+                    : 'bg-teal-500/12 text-[#0D9488]'
+                }`}
               >
-                {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-              </button>
-            )}
-            <Link href="/" className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#176B70] text-white">
                 <Shield className="w-5 h-5" />
-              </span>
-              <div>
-                <div className="text-sm sm:text-base font-bold leading-tight">
-                  FloodGuard <span className="text-[#7DD3D8]">Mumbai</span> • {workspaceTitle}
-                </div>
-                <div className="text-[11px] text-slate-300">{workspaceSubtitle}</div>
               </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                  Authorised Operations Gate
+                </div>
+                <h1 className="text-lg font-bold text-[var(--fg-ink)] truncate">
+                  {workspaceTitle}
+                </h1>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                apiReachable
+                  ? 'bg-emerald-500/10 text-[#059669]'
+                  : 'bg-amber-500/10 text-[#D97706]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  apiReachable ? 'bg-[#059669] animate-pulse' : 'bg-[#D97706]'
+                }`}
+              />
+              {apiReachable ? 'API Ready' : 'Offline'}
+            </span>
+          </div>
+
+          {/* Explicit Role Selector Pill */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--fg-subtle)] p-1">
+            <Link
+              href="/dispatch"
+              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold flex items-center justify-center transition-all ${
+                isEmergency
+                  ? 'bg-[var(--fg-surface)] text-[var(--fg-ink)] shadow-sm'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
+              }`}
+            >
+              Emergency Dispatch Ops
+            </Link>
+            <Link
+              href="/admin"
+              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold flex items-center justify-center transition-all ${
+                !isEmergency
+                  ? 'bg-[var(--fg-surface)] text-[var(--fg-ink)] shadow-sm'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
+              }`}
+            >
+              Civic Governance
             </Link>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <FreshnessIndicator
-              telemetry={telemetry}
-              offlineMode={offlineMode}
-              health={health}
-              apiReachable={apiReachable}
-            />
-
-            <button
-              type="button"
-              onClick={onToggleOffline}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold min-h-[34px] ${
-                offlineMode
-                  ? 'border-[#D69A35] bg-[#FDF5E6] text-[#85580A]'
-                  : 'border-white/20 bg-white/10 text-white hover:bg-white/15'
-              }`}
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{offlineMode ? 'Offline Mode' : 'Live Mode'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onRefresh}
-              aria-label="Refresh workspace data"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/15 min-h-[34px]"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Refresh</span>
-            </button>
-
-            {authenticated && workspaceNotificationScope && (
-              <NotificationBell
-                workspace={workspaceNotificationScope}
-                variant="dark"
-                enabled={authenticated}
-                offlineMode={offlineMode}
-                onNavigateNotification={onNavigateNotification}
-              />
-            )}
-
-            {authenticated && (
-              <button
-                type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C65B50]/60 bg-[#C65B50]/20 px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C65B50]/35 min-h-[34px]"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {sessionChecking && !authenticated ? (
-        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-          <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-sm text-center space-y-2">
-            <div className="text-sm font-semibold text-[#102A43]">Restoring {workspaceTitle} Session...</div>
-            <div className="text-xs text-[#627586]">Checking server-issued operator credentials.</div>
-          </div>
-        </main>
-      ) : !authenticated ? (
-        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-          <div className="w-full max-w-md rounded-2xl border border-[#DCE4E9] bg-white p-6 shadow-lg space-y-5">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-[#E6F4F4] text-[#176B70]">
-                <Lock className="w-5 h-5" />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold text-[#102A43]">
-                  Authorised {workspaceTitle} Sign-In
-                </h1>
-                <p className="text-xs text-[#627586] mt-1 leading-relaxed">
-                  Access to operator incident queues, detailed citizen evidence verification, and immutable audit logs requires a server-issued HttpOnly operator cookie session.
-                </p>
-              </div>
-            </div>
-
-            {!authConfigured && (
-              <div className="rounded-xl border border-[#D69A35]/45 bg-[#FDF5E6] p-3 text-xs text-[#85580A] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Backend server reports operator authentication is not configured yet. Set <code>OPERATOR_PASSCODE</code> and <code>OPERATOR_SESSION_SECRET</code> in <code>backend/.env</code> (with <code>APP_ENV=development</code> for local HTTP).
-                </span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="operator-passcode" className="block text-xs font-semibold text-[#102A43]">
-                  Operator Passcode
-                </label>
-                <input
-                  id="operator-passcode"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter configured server operator passcode"
-                  className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3.5 py-2.5 text-sm text-[#172B3A] focus:border-[#176B70] focus:bg-white outline-none"
-                />
-              </div>
-
-              {authError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[#C65B50]/40 bg-[#FCEBE9] px-3 py-2 text-xs text-[#8A2E25]"
-                >
-                  {authError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loggingIn || !passcode.trim()}
-                className="w-full rounded-xl bg-[#102A43] px-4 py-3 text-sm font-semibold text-white hover:bg-[#172B3A] disabled:opacity-50 min-h-[44px]"
-              >
-                {loggingIn ? 'Verifying Session...' : `Sign In to ${workspaceTitle}`}
-              </button>
-            </form>
-
-            <div className="border-t border-[#DCE4E9] pt-3 flex items-center justify-between text-xs text-[#627586]">
-              <span>Public resident?</span>
-              <Link href="/citizen" className="font-semibold text-[#176B70] hover:underline">
-                Go to Citizen Workspace →
-              </Link>
-            </div>
-          </div>
-        </main>
-      ) : (
-        <div className="flex-1 flex flex-col lg:flex-row">
-          {/* Desktop Left Sidebar */}
-          <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-[#DCE4E9] bg-white p-4 justify-between shrink-0">
-            <div className="space-y-1">
-              <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#627586]">
-                Workspace Navigation
-              </div>
-              {navItems.map((item) => {
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectTab(item.id)}
-                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
-                      active
-                        ? 'bg-[#102A43] text-white'
-                        : 'text-[#627586] hover:bg-[#F3F6F8] hover:text-[#102A43]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      {item.icon}
-                      <span>{item.label}</span>
-                    </span>
-                    {typeof item.badge === 'number' && item.badge > 0 && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-mono tabular-nums ${
-                          active ? 'bg-[#176B70] text-white' : 'bg-[#F3F6F8] text-[#102A43]'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-1.5">
-              <div className="font-semibold text-[#102A43] flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#176B70]" />
-                <span>Authenticated Session</span>
-              </div>
-              <div className="text-[#627586]">Role: civic_operator</div>
-              {sessionExpiresAt && (
-                <div className="text-[11px] font-mono tabular-nums text-[#627586]">
-                  Expires:{' '}
-                  {new Date(sessionExpiresAt).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </div>
-              )}
-              <div className="pt-1 border-t border-[#DCE4E9] text-[11px] text-[#627586]">
-                Note: Strict third-party cookie blockers (e.g. Brave Shields or Safari ITP) may block cross-domain sign-in cookies between separate frontend and API domains unless cookies are allowed for this site.
-              </div>
-              <div className="pt-1 border-t border-[#DCE4E9] flex justify-between">
-                <Link href="/citizen" className="text-[#176B70] font-semibold hover:underline">
-                  Citizen
-                </Link>
-                <Link href="/dispatch" className="text-[#102A43] font-semibold hover:underline">
-                  Emergency
-                </Link>
-                <Link href="/admin" className="text-[#102A43] font-semibold hover:underline">
-                  Civic
-                </Link>
-              </div>
-            </div>
-          </aside>
-
-          {/* Mobile/Tablet Navigation Strip */}
-          {mobileMenuOpen && (
-            <div className="lg:hidden border-b border-[#DCE4E9] bg-white px-4 py-3 space-y-1">
-              {navItems.map((item) => {
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-sm font-semibold ${
-                      active ? 'bg-[#102A43] text-white' : 'text-[#172B3A] hover:bg-[#F3F6F8]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      {item.icon}
-                      <span>{item.label}</span>
-                    </span>
-                    {typeof item.badge === 'number' && item.badge > 0 && (
-                      <span className="font-mono text-xs">{item.badge}</span>
-                    )}
-                  </button>
-                );
-              })}
+          {!authConfigured && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
+              <span>
+                Operator authentication is not configured on the backend. Set{' '}
+                <code className="font-mono font-semibold">OPERATOR_PASSCODE</code> /{' '}
+                <code className="font-mono font-semibold">EMERGENCY_PASSCODE</code>.
+              </span>
             </div>
           )}
 
-          {/* Compact Scrollable Tabs for Tablet/Mobile Quick Switch */}
-          <div className="lg:hidden border-b border-[#DCE4E9] bg-white px-3 py-2 overflow-x-auto flex gap-1.5">
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label
+                htmlFor="op-passcode"
+                className="block text-xs font-semibold text-[var(--fg-ink)] mb-1.5"
+              >
+                {isEmergency ? 'Emergency Operations Passcode' : 'Civic Operator Passcode'}
+              </label>
+              <div className="relative">
+                <input
+                  id="op-passcode"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Enter operator passcode"
+                  autoComplete="current-password"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/50 px-3.5 pr-11 text-sm text-[var(--fg-ink)] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((v) => !v)}
+                  aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg-ink)]"
+                >
+                  {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {authError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-medium text-[#DC2626]">
+                {authError}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              variant={isEmergency ? 'danger' : 'primary'}
+              loading={loggingIn}
+              trailingArrow
+              disabled={!authConfigured || !passcode.trim()}
+              leftIcon={<Lock className="w-4 h-4" />}
+              className="w-full"
+            >
+              {loggingIn ? 'Verifying session...' : 'Sign In to Operations'}
+            </Button>
+          </form>
+
+          {/* Collapsible Brave / Safari cross-site cookie notice */}
+          <div className="border-t border-[var(--fg-border)] pt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setCookieHelpOpen((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg-ink)]"
+            >
+              <span>Trouble signing in on Brave or Safari?</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  cookieHelpOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {cookieHelpOpen && (
+              <p className="text-[11px] text-[var(--fg-muted)] leading-relaxed bg-[var(--fg-subtle)] rounded-xl p-2.5">
+                Operator sessions use cross-site <code className="font-mono">HttpOnly</code>{' '}
+                cookies (<code className="font-mono">SameSite=None</code>). If your browser
+                blocks third-party cookies (Brave Shields or Safari ITP), allow cookies for this
+                domain.
+              </p>
+            )}
+
+            <div className="flex items-center justify-between pt-1 text-xs">
+              <Link
+                href="/citizen"
+                className="font-semibold text-[#0D9488] hover:underline"
+              >
+                Not an operator? Switch to Citizen Portal →
+              </Link>
+              <ThemeToggle />
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--fg-canvas)] flex flex-col">
+      {/* Slim 64px Sticky Glassmorphic Header */}
+      <header className="sticky top-0 z-30 h-16 bg-[var(--fg-surface)]/85 backdrop-blur-md border-b border-[var(--fg-border)] px-4 lg:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((v) => !v)}
+            className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--fg-border)] text-[var(--fg-ink)]"
+            aria-label="Toggle workspace navigation"
+          >
+            {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+          <Link href="/" className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 ${
+                isEmergency ? 'bg-[#DC2626]' : 'bg-[#0C2D48] dark:bg-[#0D9488]'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-heading font-bold text-sm text-[var(--fg-ink)] truncate">
+                  {workspaceTitle}
+                </span>
+                <span
+                  className={`hidden sm:inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    isEmergency
+                      ? 'bg-red-500/10 text-[#DC2626]'
+                      : 'bg-indigo-500/10 text-[#4F46E5]'
+                  }`}
+                >
+                  {isEmergency ? 'Emergency Ops' : 'Civic Admin'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--fg-muted)] truncate hidden sm:block">
+                {workspaceSubtitle}
+              </p>
+            </div>
+          </Link>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2">
+            {telemetry && (
+              <FreshnessIndicator
+                telemetry={telemetry}
+                offlineMode={offlineMode}
+                health={health}
+                apiReachable={apiReachable}
+              />
+            )}
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                apiReachable
+                  ? 'bg-emerald-500/10 text-[#059669]'
+                  : 'bg-red-500/10 text-[#DC2626]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  apiReachable ? 'bg-[#059669] animate-pulse' : 'bg-[#DC2626]'
+                }`}
+              />
+              {apiReachable ? 'API Live' : 'API Down'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleOffline}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold border transition-colors ${
+              offlineMode
+                ? 'border-amber-500/30 bg-amber-500/10 text-[#D97706]'
+                : 'border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
+            }`}
+            title="Toggle Offline Replay Mode"
+          >
+            <WifiOff className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{offlineMode ? 'Offline' : 'Live'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-muted)] hover:text-[var(--fg-ink)]"
+            aria-label="Refresh workspace"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+
+          <NotificationBell workspace={workspaceNotificationScope} />
+
+          <ThemeToggle />
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void onLogout()}
+            leftIcon={<LogOut className="w-3.5 h-3.5" />}
+            className="shrink-0"
+          >
+            <span className="hidden sm:inline">Sign Out</span>
+          </Button>
+        </div>
+      </header>
+
+      {offlineMode && (
+        <OfflineBanner
+          offlineMode={offlineMode}
+          isOfflineSnapshot={offlineMode}
+          onToggleLive={onToggleOffline}
+        />
+      )}
+
+      <div className="flex-1 flex relative min-w-0">
+        {/* Clean 248px Sidebar */}
+        <aside
+          className={`${
+            mobileNavOpen ? 'fixed inset-y-16 left-0 z-30 flex' : 'hidden'
+          } lg:static lg:flex w-[248px] shrink-0 flex-col justify-between bg-[var(--fg-surface)] border-r border-[var(--fg-border)] p-3`}
+        >
+          <nav className="space-y-1">
             {navItems.map((item) => {
-              const active = activeTab === item.id;
+              const active = item.id === activeTab;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectTab(item.id)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                    active ? 'bg-[#102A43] text-white' : 'bg-[#F3F6F8] text-[#627586]'
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`relative w-full min-h-[44px] flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'text-[var(--fg-ink)] bg-[var(--fg-teal-soft)]'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)]'
                   }`}
                 >
-                  {item.icon}
-                  <span>{item.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId={`op-nav-${workspaceNotificationScope}`}
+                      className={`absolute left-0 top-2 bottom-2 w-1 rounded-r-full ${
+                        isEmergency ? 'bg-[#DC2626]' : 'bg-[#0D9488]'
+                      }`}
+                    />
+                  )}
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className={active ? 'text-[#0D9488]' : ''}>{item.icon}</span>
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span className="rounded-full bg-[var(--fg-subtle)] px-2 py-0.5 text-[10px] font-mono font-bold text-[var(--fg-ink)]">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
+          </nav>
+
+          {/* Compact Bottom Session Chip + 3-Pill Workspace Switcher */}
+          <div className="mt-4 rounded-xl bg-[var(--fg-subtle)]/70 p-3 space-y-2.5 border border-[var(--fg-border)]">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[var(--fg-ink)]">
+                {isEmergency ? 'emergency_operator' : 'civic_operator'}
+              </span>
+              {sessionExpiresAt && (
+                <span className="font-mono text-[10px] text-[var(--fg-muted)]">
+                  Exp {new Date(sessionExpiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--fg-surface)] p-1 border border-[var(--fg-border)]">
+              <Link
+                href="/citizen"
+                className="rounded-md py-1.5 text-center text-[10px] font-semibold text-[var(--fg-muted)] hover:text-[var(--fg-ink)]"
+              >
+                Citizen
+              </Link>
+              <Link
+                href="/dispatch"
+                className={`rounded-md py-1.5 text-center text-[10px] font-semibold ${
+                  isEmergency
+                    ? 'bg-[#DC2626] text-white'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
+                }`}
+              >
+                Emergency
+              </Link>
+              <Link
+                href="/admin"
+                className={`rounded-md py-1.5 text-center text-[10px] font-semibold ${
+                  !isEmergency
+                    ? 'bg-[#0D9488] text-white'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
+                }`}
+              >
+                Civic
+              </Link>
+            </div>
           </div>
+        </aside>
 
-          {/* Workspace Canvas */}
-          <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5 overflow-x-hidden">
-            <OfflineBanner
-              offlineMode={offlineMode}
-              isOfflineSnapshot={telemetry?.provenance?.status === 'offline'}
-              cachedAt={telemetry?.updatedAt}
-              onToggleLive={onToggleOffline}
-            />
-            {children}
-          </main>
-        </div>
-      )}
+        <main className="flex-1 min-w-0 p-4 lg:p-6 overflow-x-hidden">{children}</main>
+      </div>
 
-      <ToastNotice
-        message={toast?.msg || null}
-        tone={toast?.tone || 'info'}
-        onDismiss={onDismissToast}
-      />
+      {toast && <ToastNotice message={toast.msg} tone={toast.tone} onDismiss={onDismissToast} />}
     </div>
   );
 }
+
+export default OperatorShell;
