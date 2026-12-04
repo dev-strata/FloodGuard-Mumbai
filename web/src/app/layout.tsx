@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { MotionRoot } from '@/components/ui/MotionPrimitives';
 import './globals.css';
 
 const jakarta = Plus_Jakarta_Sans({
@@ -21,9 +22,15 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'FloodGuard Mumbai — Citizen Urban Flood Intelligence & Response',
+  title: 'FloodGuard Mumbai: Urban Flood Risk Screening & Routing',
   description:
-    'Know before you go. Report what you see. Help your community respond. Citizen-first urban waterlogging intelligence, exposure routing, and verified incident assessment for Greater Mumbai.',
+    'Ward-level flood risk screening for mapped Mumbai arterial roads, journey exposure comparison, anonymous waterlogging reports, and hospital approach screening.',
+  openGraph: {
+    title: 'FloodGuard Mumbai: Urban Flood Risk Screening & Routing',
+    description:
+      'Ward-level flood risk screening for mapped Mumbai arterial roads, journey exposure comparison, and anonymous waterlogging reports.',
+    type: 'website',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -34,7 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <body className="font-sans bg-[var(--fg-canvas)] text-[var(--fg-ink)] antialiased selection:bg-[#0D9488]/15 selection:text-[#0C2D48] dark:selection:text-teal-200">
-        {children}
+        <MotionRoot>{children}</MotionRoot>
       </body>
     </html>
   );

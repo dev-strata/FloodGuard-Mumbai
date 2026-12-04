@@ -5,6 +5,7 @@ import type {
   CitizenFloodReport,
   CivicPlaybookResponse,
   CreateReportPayload,
+  CrossingsResponse,
   EvaluationMetricsResponse,
   EvidenceStatus,
   ExplainResponse,
@@ -155,8 +156,115 @@ export async function fetchRiskGrid(params: SimQueryParams): Promise<RiskGridRes
   return fetchJson<RiskGridResponse>(`${API_BASE_URL}/api/risk-grid${buildSimQuery(params)}`);
 }
 
+export async function fetchPublicTelemetry(params: SimQueryParams = {}): Promise<TelemetryCondition> {
+  return fetchJson<TelemetryCondition>(`${API_BASE_URL}/api/telemetry${buildSimQuery(params)}`);
+}
+
+export interface WeatherSearchResult {
+  name: string;
+  state: string;
+  lat: number;
+  lon: number;
+}
+
+export interface WeatherForecastResponse {
+  name: string;
+  lat: number;
+  lon: number;
+  provider: string;
+  attribution: string;
+  providerTime: string | null;
+  fetchedAt: string;
+  freshness: 'live' | 'cached' | 'stale' | 'unavailable';
+  ageMinutes: number | null;
+  availability: Record<string, boolean>;
+  current: {
+    temperature2m: number | null;
+    relativeHumidity2m: number | null;
+    precipitation: number | null;
+    weatherCode: number | null;
+    cloudCover: number | null;
+    windSpeed10m: number | null;
+  } | null;
+  hourly: {
+    time: string[];
+    temperature2m: Array<number | null>;
+    precipitation: Array<number | null>;
+    precipitationProbability: Array<number | null>;
+    weatherCode: Array<number | null>;
+  } | null;
+  daily: {
+    time: string[];
+    weatherCode: Array<number | null>;
+    temperature2mMax: Array<number | null>;
+    temperature2mMin: Array<number | null>;
+    precipitationSum: Array<number | null>;
+    precipitationProbabilityMax: Array<number | null>;
+  } | null;
+  alerts: unknown[];
+  alertsSource: string;
+}
+
+export async function searchWeatherLocations(q: string): Promise<{ query: string; results: WeatherSearchResult[] }> {
+  return fetchJson<{ query: string; results: WeatherSearchResult[] }>(
+    `${API_BASE_URL}/api/weather/search?q=${encodeURIComponent(q)}`
+  );
+}
+
+export async function fetchWeatherForecast(
+  lat: number,
+  lon: number,
+  name: string
+): Promise<WeatherForecastResponse> {
+  return fetchJson<WeatherForecastResponse>(
+    `${API_BASE_URL}/api/weather/forecast?lat=${lat}&lon=${lon}&name=${encodeURIComponent(name)}`
+  );
+}
+
+export interface HistoryEventItem {
+  id: string;
+  eventDate: string;
+  title: string;
+  ward: string;
+  locationName: string;
+  summary: string;
+  source?: string;
+  verificationStatus?: string;
+}
+
+export interface HistoryEventsResponse {
+  year: number | null;
+  yearsWithEvents: number[];
+  events: HistoryEventItem[];
+  attribution: string;
+  limitations: string;
+}
+
+export interface HistoryRainfallResponse {
+  year: number;
+  freshness: 'historical' | 'unavailable';
+  label: string;
+  attribution: string;
+  daily: { time: string[]; precipitationSum: Array<number | null> } | null;
+  monthlyTotals: number[];
+  top5Days: Array<{ date: string; precipitationMm: number }>;
+}
+
+export async function fetchMumbaiHistoryEvents(year?: number): Promise<HistoryEventsResponse> {
+  const qs = year !== undefined ? `?year=${year}` : '';
+  return fetchJson<HistoryEventsResponse>(`${API_BASE_URL}/api/weather/history/events${qs}`);
+}
+
+export async function fetchMumbaiHistoryRainfall(year: number): Promise<HistoryRainfallResponse> {
+  return fetchJson<HistoryRainfallResponse>(`${API_BASE_URL}/api/weather/history/rainfall?year=${year}`);
+}
+
 export async function fetchHotspots(params: SimQueryParams): Promise<HotspotsResponse> {
   return fetchJson<HotspotsResponse>(`${API_BASE_URL}/api/hotspots${buildSimQuery(params)}`);
+}
+
+export async function fetchCrossings(params: SimQueryParams = {}): Promise<CrossingsResponse> {
+  return fetchJson<CrossingsResponse>(`${API_BASE_URL}/api/crossings${buildSimQuery(params)}`);
 }
 
 export async function fetchExplain(

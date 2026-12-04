@@ -358,6 +358,22 @@ async def _fetch_weather_provider(now: datetime) -> tuple[dict[str, Any] | None,
         h_times = hourly.get("time") or []
         h_rain = hourly.get("rain") or hourly.get("precipitation") or []
         r1h, r6h, r24h, f1h, f6h, hourly_used = _extract_rain_windows(h_times, h_rain, now, rain_mm_hr)
+        hourly_next_6h: list[dict[str, Any]] = []
+        if hourly_used and h_times and h_rain:
+            now_hour_str = now.strftime("%Y-%m-%dT%H:00")
+            cur_idx = len(h_times) - 1
+            for i, ts in enumerate(h_times):
+                if str(ts) >= now_hour_str:
+                    cur_idx = i
+                    break
+            for offset in range(6):
+                idx = cur_idx + offset
+                if 0 <= idx < len(h_times) and idx < len(h_rain) and h_rain[idx] is not None:
+                    hourly_next_6h.append({
+                        "offsetHours": offset,
+                        "timeIso": str(h_times[idx]),
+                        "rainMm": round(max(0.0, float(h_rain[idx] or 0.0)), 1),
+                    })
 
         data_ts = _normalize_open_meteo_ts(curr.get("time"), now)
         fetched_at = now.isoformat()
@@ -380,6 +396,7 @@ async def _fetch_weather_provider(now: datetime) -> tuple[dict[str, Any] | None,
             "past24hMm": r24h if ts_valid else None,
             "next1hForecastMm": f1h if ts_valid else None,
             "next6hForecastMm": f6h if ts_valid else None,
+            "hourlyNext6h": hourly_next_6h if ts_valid else [],
             "windSpeedKmh": (round(float(curr["wind_speed_10m"]), 1) if curr.get("wind_speed_10m") is not None else None) if ts_valid else None,
             "humidityPct": (int(round(float(curr["relative_humidity_2m"]))) if curr.get("relative_humidity_2m") is not None else None) if ts_valid else None,
             "fetchedAt": fetched_at,
@@ -439,6 +456,15 @@ async def _fetch_marine_provider(now: datetime) -> tuple[dict[str, Any] | None, 
             next_peak_time = "Unavailable"
 
         now_hour = now.hour
+        hourly_marine_next_6h: list[dict[str, Any]] = []
+        for offset in range(6):
+            idx = now_hour + offset
+            if 0 <= idx < len(hourly_sea) and hourly_sea[idx] is not None:
+                hourly_marine_next_6h.append({
+                    "offsetHours": offset,
+                    "timeIso": str(hourly_times[idx]) if idx < len(hourly_times) else "",
+                    "tideHeightM": _convert_sea_level_to_mumbai_model_estimate(hourly_sea[idx]),
+                })
         if provisional_tide_m is not None and len(converted_series) > now_hour + 1:
             cur_v = converted_series[now_hour] or provisional_tide_m
             nxt_v = converted_series[now_hour + 1] or provisional_tide_m
@@ -475,6 +501,7 @@ async def _fetch_marine_provider(now: datetime) -> tuple[dict[str, Any] | None, 
             "tideTrend": trend if ts_valid else "unavailable",
             "nextHighTideTime": next_peak_time if ts_valid else "Unavailable",
             "nextHighTideM": next_peak_m if ts_valid else None,
+            "hourlyNext6h": hourly_marine_next_6h if ts_valid else [],
             "waveHeightM": (round(float(curr["wave_height"]), 2) if curr.get("wave_height") is not None else None) if ts_valid else None,
             "fetchedAt": fetched_at,
             "dataTimestamp": data_ts,
@@ -812,6 +839,26 @@ def _combine_telemetry(weather: dict[str, Any], marine: dict[str, Any], now: dat
     missing_inputs = list(dict.fromkeys([*(weather.get("missingInputs") or []), *(marine.get("missingInputs") or [])]))
     data_quality = "medium" if (w_avail and m_avail and overall_status in ("live", "cached")) else "low"
 
+    w_hourly = (weather.get("hourlyNext6h") or []) if w_avail else []
+    m_hourly = (marine.get("hourlyNext6h") or []) if m_avail else []
+    w_by_offset = {int(item["offsetHours"]): item for item in w_hourly if "offsetHours" in item}
+    m_by_offset = {int(item["offsetHours"]): item for item in m_hourly if "offsetHours" in item}
+    hourly_forecast_6h: list[dict[str, Any]] = []
+    for offset in range(6):
+        w_slot = w_by_offset.get(offset)
+        m_slot = m_by_offset.get(offset)
+        rain_val = w_slot.get("rainMm") if w_slot else None
+        tide_val = m_slot.get("tideHeightM") if m_slot else None
+        hourly_forecast_6h.append({
+            "offsetHours": offset,
+            "label": "NOW" if offset == 0 else f"+{offset}H",
+            "timeIso": (w_slot or {}).get("timeIso") or (m_slot or {}).get("timeIso") or "",
+            "rainMm": rain_val,
+            "tideHeightM": tide_val,
+            "rainAvailable": rain_val is not None,
+            "tideAvailable": tide_val is not None,
+        })
+
     return {
         "rainfallMmHr": weather.get("currentPrecipitationMmHr") if w_avail else None,
         "rainfall1hMm": weather.get("past1hMm") if w_avail else None,
@@ -825,6 +872,7 @@ def _combine_telemetry(weather: dict[str, Any], marine: dict[str, Any], now: dat
         "nextHighTideTime": marine.get("nextHighTideTime", "Unavailable") if m_avail else "Unavailable",
         "nextHighTideHeightM": marine.get("nextHighTideM") if m_avail else None,
         "tidalLockActive": tidal_lock,
+        "hourlyForecast6h": hourly_forecast_6h,
         "drainageEfficiencyPct": 85,
         "windSpeedKmh": weather.get("windSpeedKmh") if w_avail else None,
         "humidityPct": weather.get("humidityPct") if w_avail else None,

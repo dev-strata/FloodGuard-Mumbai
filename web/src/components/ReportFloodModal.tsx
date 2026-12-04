@@ -17,6 +17,7 @@ import type { CitizenFloodReport, CreateReportPayload, HazardType } from '@share
 import { enqueueWebOfflineReport, recordSubmittedReport } from '@/lib/citizenStorage';
 import { submitCitizenReportWithMeta } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
+import { DepthCalibratorCards } from '@/components/citizen/DepthCalibratorCards';
 import { ModalOrBottomSheet } from '@/components/ui/MotionPrimitives';
 
 interface ReportFloodModalProps {
@@ -58,7 +59,7 @@ export default function ReportFloodModal({
   onStartPickCoord,
   onReportCompleted,
 }: ReportFloodModalProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [lat, setLat] = useState<number>(defaultArea?.lat ?? 19.0076);
   const [lng, setLng] = useState<number>(defaultArea?.lng ?? 72.8424);
   const [locationName, setLocationName] = useState<string>(defaultArea?.name ?? 'Hindmata / Dadar');
@@ -68,14 +69,14 @@ export default function ReportFloodModal({
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoName, setPhotoName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submittedReceipt, setSubmittedReceipt] = useState<string | null>(null);
+  const [submitState, setSubmitState] = useState<'idle' | 'syncing' | 'submitted' | 'queued' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const clientReportIdRef = useRef<string>('');
 
   useEffect(() => {
     if (open) {
       setStep(1);
-      setSubmittedReceipt(null);
+      setSubmitState('idle');
       setError(null);
       clientReportIdRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     }
@@ -119,6 +120,7 @@ export default function ReportFloodModal({
   const handleSubmit = async () => {
     if (submitting) return;
     setSubmitting(true);
+    setSubmitState('syncing');
     setError(null);
     const clientReportId =
       clientReportIdRef.current || `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -133,16 +135,17 @@ export default function ReportFloodModal({
       reportedDepthCm: depthCm ?? undefined,
       depthUnknown: depthCm === null,
       description: description.trim(),
+      photoBase64: photoPreview || undefined,
     };
 
     try {
       if (offlineMode) {
         enqueueWebOfflineReport(payload);
-        setSubmittedReceipt(clientReportId);
+        setSubmitState('queued');
         onReportCompleted({
           synced: false,
           clientReportId,
-          message: 'Saved offline. Will sync automatically when reconnected.',
+          message: 'Saved on this device waiting to sync.',
         });
         return;
       }
@@ -154,40 +157,68 @@ export default function ReportFloodModal({
         submittedAt: res.report.createdAt || new Date().toISOString(),
         synced: true,
       });
-      setSubmittedReceipt(res.report.id);
+      setSubmitState('submitted');
       onReportCompleted({
         synced: true,
         report: res.report,
         clientReportId,
         deduplicated: res.deduplicated,
-        message: 'Anonymous report confirmed and added to community observations.',
+        message: 'Submitted and confirmed on server.',
       });
     } catch (err) {
+      setSubmitState('failed');
       setError(err instanceof Error ? err.message : 'Unable to submit report. Please retry.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const progressPct = submittedReceipt ? 100 : step === 1 ? 25 : step === 2 ? 60 : 90;
+  const progressPct =
+    submitState === 'submitted' || submitState === 'queued'
+      ? 100
+      : step === 1
+        ? 25
+        : step === 2
+          ? 50
+          : step === 3
+            ? 75
+            : 100;
 
   return (
     <ModalOrBottomSheet
       open={open}
       onClose={onClose}
-      title={submittedReceipt ? 'Report Confirmed' : 'Report Waterlogging'}
+      title={
+        submitState === 'submitted'
+          ? 'Submitted'
+          : submitState === 'queued'
+            ? 'Saved on this device waiting to sync'
+            : 'Report Waterlogging'
+      }
     >
-      {submittedReceipt ? (
+      {submitState === 'submitted' || submitState === 'queued' ? (
         <div className="space-y-4 text-center py-4">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-500/12 text-[#059669] flex items-center justify-center">
+          <div
+            className={`mx-auto w-12 h-12 rounded-md flex items-center justify-center ${
+              submitState === 'submitted'
+                ? 'bg-[var(--fg-safe-tint)] text-[var(--fg-safe-ink)]'
+                : 'bg-[var(--fg-amber-tint)] text-[var(--fg-amber-ink)]'
+            }`}
+          >
             <CheckCircle2 className="w-6 h-6" />
           </div>
-          <h3 className="font-heading text-lg font-bold text-[var(--fg-ink)]">
-            Thank you for helping Mumbai navigate safely
-          </h3>
-          <p className="text-xs text-[var(--fg-muted)]">
-            Receipt ID: <code className="font-mono font-bold">{submittedReceipt}</code>
-          </p>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-[var(--fg-ink)]">
+              {submitState === 'submitted'
+                ? 'Submitted (server confirmed)'
+                : 'Saved on this device waiting to sync'}
+            </h3>
+            <p className="text-xs text-[var(--fg-secondary)]">
+              {submitState === 'submitted'
+                ? 'Your anonymous observation has been persisted and added to community observations.'
+                : 'Your observation is queued locally and will sync automatically when connectivity returns.'}
+            </p>
+          </div>
           <Button variant="primary" onClick={onClose} className="w-full">
             Done
           </Button>
@@ -323,26 +354,7 @@ export default function ReportFloodModal({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {DEPTH_CHOICES.map((d) => {
-                  const active = depthCm === d.cm;
-                  return (
-                    <button
-                      key={d.label}
-                      type="button"
-                      onClick={() => setDepthCm(d.cm)}
-                      className={`min-h-[68px] rounded-xl border p-3 text-left transition-all ${
-                        active
-                          ? 'border-[#0D9488] bg-[var(--fg-teal-soft)]'
-                          : 'border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 hover:bg-[var(--fg-subtle)]'
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-[var(--fg-ink)]">{d.label}</div>
-                      <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">{d.hint}</div>
-                    </button>
-                  );
-                })}
-              </div>
+              <DepthCalibratorCards value={depthCm} onChange={setDepthCm} />
 
               <div className="flex gap-2">
                 <Button
@@ -431,12 +443,57 @@ export default function ReportFloodModal({
                 <Button
                   type="button"
                   variant="primary"
+                  trailingArrow
+                  onClick={() => setStep(4)}
+                  className="flex-1"
+                >
+                  Review and submit
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4: Review and submit */}
+          {step === 4 && (
+            <div className="space-y-4">
+              <div className="rounded-md bg-[var(--fg-subtle)] p-3.5 space-y-2 text-xs">
+                <div className="font-semibold text-[var(--fg-ink)]">Review your observation</div>
+                <div>Location: {locationName.trim() || 'Mumbai Arterial'} ({lat.toFixed(4)}, {lng.toFixed(4)})</div>
+                <div>Condition: {hazardType.replaceAll('_', ' ')}</div>
+                <div>Depth: {depthCm === null ? 'Unknown (depth_unknown = true)' : `About ${depthCm} cm`}</div>
+                <div>Notes: {description.trim() || 'None'}</div>
+                <div>Photo: {photoName || 'None'}</div>
+              </div>
+
+              {submitState === 'failed' && error && (
+                <div className="rounded-md bg-[var(--fg-crimson-tint)] p-3 text-xs text-[var(--fg-crimson-ink)]">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setStep(3)}
+                  leftIcon={<ChevronLeft className="w-4 h-4" />}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
                   loading={submitting}
+                  success={false}
                   onClick={() => void handleSubmit()}
                   leftIcon={<Send className="w-4 h-4" />}
                   className="flex-1"
                 >
-                  Submit Anonymous Report
+                  {submitState === 'failed'
+                    ? 'Retry'
+                    : offlineMode
+                      ? 'Save on this device'
+                      : 'Submit Anonymous Report'}
                 </Button>
               </div>
             </div>

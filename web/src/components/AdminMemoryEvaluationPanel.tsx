@@ -3,6 +3,7 @@
 import React from 'react';
 import { History, BarChart3, ShieldAlert } from 'lucide-react';
 import type { EvaluationMetricsResponse, FloodArchiveEvent } from '@shared/types';
+import { HistoricalEventTimeline } from '@/components/history/HistoricalEventTimeline';
 
 interface AdminMemoryEvaluationPanelProps {
   theme: 'dark' | 'light';
@@ -54,7 +55,7 @@ export default function AdminMemoryEvaluationPanel({
               </span>
             </div>
             <p className="text-[11px] opacity-85 leading-snug">{evaluation.explanation}</p>
-            <div className="text-[10px] font-mono text-violet-300 flex justify-between">
+            <div className="text-[10px] font-mono text-[var(--fg-info-ink)] flex justify-between">
               <span>Paired snapshots: {evaluation.pairedSnapshotOutcomesCount}</span>
               <span>Excluded sim: {evaluation.excludedSimulatedCount}</span>
             </div>
@@ -124,33 +125,18 @@ export default function AdminMemoryEvaluationPanel({
           </div>
         )}
 
-        <div className="max-h-56 overflow-y-auto glass-scroll space-y-2 pr-1">
-          {archiveEvents.map((ev) => (
-            <div
-              key={ev.id}
-              className={`p-2.5 rounded-xl border ${
-                isDark ? 'bg-slate-900/75 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-[10px] font-mono">
-                <span className="text-amber-300 font-semibold">
-                  {ev.eventDate} • Ward {ev.ward}
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 uppercase">
-                  {ev.verificationStatus === 'unverified_historical_reference'
-                    ? 'Unverified Ref'
-                    : 'Recorded Outcome'}
-                </span>
-              </div>
-              <div className="text-xs font-semibold mt-0.5">{ev.corridorName}</div>
-              <div className="text-[11px] opacity-75 mt-0.5 leading-snug">{ev.causeSummary}</div>
-              <div className="text-[9px] font-mono opacity-60 mt-1">
-                {ev.sourceOrganization} • Coords verified: {ev.coordinatesVerified ? 'Yes' : 'No (Textual only)'}
-              </div>
-              <div className="text-[9px] opacity-55 mt-0.5">{ev.limitations}</div>
-            </div>
-          ))}
-        </div>
+        <HistoricalEventTimeline
+          events={archiveEvents.map((ev) => ({
+            id: ev.id,
+            eventDate: ev.eventDate,
+            title: ev.corridorName,
+            ward: ev.ward,
+            locationName: ev.corridorName,
+            summary: ev.causeSummary,
+            source: ev.sourceOrganization,
+            verificationStatus: ev.verificationStatus,
+          }))}
+        />
       </div>
     </div>
   );

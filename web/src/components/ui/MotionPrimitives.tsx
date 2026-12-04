@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, Info, Moon, Sun, X } from 'lucide-react';
+
+export function MotionRoot({ children }: { children: React.ReactNode }) {
+  return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
+}
 
 export function FadeInSection({
   children,
@@ -74,12 +78,96 @@ export function SlidingTabPill({
   layoutId: string;
   className?: string;
 }) {
+  const prefersReducedMotion = useReducedMotion();
   return (
     <motion.span
-      layoutId={layoutId}
-      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className={`absolute inset-0 rounded-xl bg-[var(--fg-surface)] shadow-sm border border-[var(--fg-border)] -z-10 ${className}`}
+      layoutId={prefersReducedMotion ? undefined : layoutId}
+      transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 34 }}
+      className={`absolute inset-0 rounded-md bg-[var(--fg-surface)] shadow-sm border border-[var(--fg-border)] -z-10 ${className}`}
     />
+  );
+}
+
+export interface SegmentedTabItem<T extends string = string> {
+  id: T;
+  label: string;
+  icon?: React.ReactNode;
+  badge?: number | string;
+}
+
+export function SegmentedTabs<T extends string = string>({
+  items,
+  value,
+  onChange,
+  ariaLabel = 'Tabs',
+  layoutId,
+  className = '',
+}: {
+  items: SegmentedTabItem<T>[];
+  value: T;
+  onChange: (id: T) => void;
+  ariaLabel?: string;
+  layoutId?: string;
+  className?: string;
+}) {
+  const autoId = useId();
+  const groupLayoutId = layoutId || `fg-tabs-${autoId}`;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = items.length - 1;
+    else return;
+
+    e.preventDefault();
+    const target = items[nextIdx];
+    if (target) {
+      onChange(target.id);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className={`inline-flex flex-wrap items-center gap-1 rounded-md bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)] ${className}`}
+    >
+      {items.map((item, idx) => {
+        const active = item.id === value;
+        return (
+          <button
+            key={item.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => onChange(item.id)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold min-h-[44px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)] ${
+              active
+                ? 'text-[var(--fg-ink)]'
+                : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
+            }`}
+          >
+            {active && <SlidingTabPill layoutId={groupLayoutId} />}
+            {item.icon}
+            <span className="whitespace-nowrap">{item.label}</span>
+            {item.badge !== undefined && (
+              <span className="rounded-md bg-[var(--fg-crimson-tint)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--fg-crimson-ink)]">
+                {item.badge}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

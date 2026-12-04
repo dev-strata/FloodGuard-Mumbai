@@ -3,14 +3,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CitizenAuthCard } from '@/components/auth/CitizenAuthCard';
-import { FadeInSection, SlidingTabPill, ThemeToggle } from '@/components/ui/MotionPrimitives';
+import { LocalPreviewGateway } from '@/components/auth/LocalPreviewGateway';
 import {
-  AlertTriangle,
+  DEMO_CROSSINGS,
+  DEMO_HOTSPOTS,
+  DEMO_REPORTS,
+  DEMO_RISK_GRID,
+  DEMO_TELEMETRY,
+  disableDevDemoMode,
+  enableDevDemoMode,
+  isDevDemoActive,
+  shouldShowLocalPreviewGateway,
+} from '@/lib/devDemoMode';
+import { motion, useReducedMotion } from 'framer-motion';
+import { FadeInSection, SlidingTabPill, ThemeToggle } from '@/components/ui/MotionPrimitives';
+import { AnimatedButton } from '@/components/ui/Button';
+import {
   Bell,
-  HelpCircle,
+  CloudRain,
   Home,
-  Lock,
+  LifeBuoy,
   LogOut,
+  MoreVertical,
   Navigation,
   PlusCircle,
   Shield,
@@ -20,6 +34,7 @@ import {
 import { MUMBAI_NEIGHBOURHOODS, type VehicleType } from '@shared/constants';
 import type {
   CitizenFloodReport,
+  CrossingComparisonItem,
   ExplainResponse,
   HotspotStatus,
   InAppNotificationItem,
@@ -33,6 +48,8 @@ import type {
 import { NotificationBell } from '@/components/notifications/NotificationCentre';
 import {
   calculateSafeRoute,
+  fetchCitizenInbox,
+  fetchCrossings,
   fetchExplain,
   fetchHotspots,
   fetchMedicalIsolation,
@@ -62,10 +79,13 @@ import { supabase } from '@/lib/supabase';
 import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
 import { useTabHistory } from '@/lib/useTabHistory';
 import {
+  EmptyState,
   ErrorBanner,
   FreshnessIndicator,
   LoadingSkeleton,
   OfflineBanner,
+  Popover,
+  StatusBadge,
   ToastNotice,
 } from '@/components/ui/Primitives';
 import ReportFloodModal from '@/components/ReportFloodModal';
@@ -73,21 +93,26 @@ import CitizenHomeTab, { type CitizenSection } from '@/components/citizen/Citize
 import CitizenTravelTab from '@/components/citizen/CitizenTravelTab';
 import CitizenCommunityTab from '@/components/citizen/CitizenCommunityTab';
 import CitizenAlertsTab from '@/components/citizen/CitizenAlertsTab';
+import CitizenWeatherTab from '@/components/citizen/CitizenWeatherTab';
 import CitizenHelpTab from '@/components/citizen/CitizenHelpTab';
+import { WeatherLocationProvider } from '@/lib/weatherLocationContext';
 
 const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
   { id: 'travel', label: 'Travel', icon: <Navigation className="w-4 h-4" /> },
   { id: 'community', label: 'Community', icon: <Users className="w-4 h-4" /> },
   { id: 'alerts', label: 'Alerts', icon: <Bell className="w-4 h-4" /> },
-  { id: 'help', label: 'Help', icon: <HelpCircle className="w-4 h-4" /> },
+  { id: 'weather', label: 'Weather', icon: <CloudRain className="w-4 h-4" /> },
+  { id: 'help', label: 'Help', icon: <LifeBuoy className="w-4 h-4" /> },
 ];
 
-const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'alerts', 'help'];
+const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'alerts', 'weather', 'help'];
 
 export default function CitizenWorkspace() {
+  const prefersReducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useTabHistory<CitizenSection>('home', CITIZEN_SECTIONS);
   const [citizenUser, setCitizenUser] = useState<{ email?: string } | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
   const [sessionChecking, setSessionChecking] = useState(true);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [authEmail, setAuthEmail] = useState('');
@@ -109,6 +134,8 @@ export default function CitizenWorkspace() {
   const [telemetry, setTelemetry] = useState<TelemetryCondition | null>(null);
   const [riskGrid, setRiskGrid] = useState<RiskGridResponse | null>(null);
   const [hotspots, setHotspots] = useState<HotspotStatus[]>([]);
+  const [crossings, setCrossings] = useState<CrossingComparisonItem[]>([]);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
   const [reports, setReports] = useState<CitizenFloodReport[]>([]);
   const [publicIncidents, setPublicIncidents] = useState<PublicIncidentSummary[]>([]);
   const [isolation, setIsolation] = useState<MedicalIsolationResponse | null>(null);
@@ -176,23 +203,49 @@ export default function CitizenWorkspace() {
     saveCitizenPrefs(next);
   };
 
+  useEffect(() => {
+    if (isDevDemoActive()) {
+      setDemoMode(true);
+      setRiskGrid(DEMO_RISK_GRID);
+      setTelemetry(DEMO_TELEMETRY);
+      setHotspots(DEMO_HOTSPOTS);
+      setCrossings(DEMO_CROSSINGS);
+      setReports(DEMO_REPORTS);
+    }
+  }, []);
+
   const refreshWorld = useCallback(async () => {
+    if (demoMode) {
+      setRiskGrid(DEMO_RISK_GRID);
+      setTelemetry(DEMO_TELEMETRY);
+      setHotspots(DEMO_HOTSPOTS);
+      setCrossings(DEMO_CROSSINGS);
+      setReports(DEMO_REPORTS);
+      return;
+    }
     const seq = ++refreshSeqRef.current;
     try {
       setBackendError(null);
       const q = { offlineMode, includeSimulated: false };
-      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes] = await Promise.all([
+      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes, crossingsRes] = await Promise.all([
         fetchRiskGrid(q),
         fetchHotspots(q),
         fetchReports(),
         fetchPublicIncidents().catch(() => [] as PublicIncidentSummary[]),
         fetchMedicalIsolation(q).catch(() => null),
         fetchSystemHealth().catch(() => null),
+        fetchCrossings(q).catch(() => null),
       ]);
       if (refreshSeqRef.current !== seq) return;
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
+      if (crossingsRes?.crossings) setCrossings(crossingsRes.crossings);
+      if (!offlineMode) {
+        fetchCitizenInbox({ unreadOnly: true, limit: 20 })
+          .then((inbox) => setUnreadAlertsCount(inbox.unreadCount || 0))
+          .catch(() => {});
+      }
       setReports(repsRes);
       setPublicIncidents(pubIncRes);
       setIsolation(isoRes);
@@ -507,25 +560,40 @@ export default function CitizenWorkspace() {
     );
   }
 
-  if (!citizenUser) {
+  if (!citizenUser && !demoMode) {
+    if (process.env.NODE_ENV === 'development' && shouldShowLocalPreviewGateway()) {
+      return (
+        <LocalPreviewGateway
+          onEnterDemo={() => {
+            enableDevDemoMode();
+            setDemoMode(true);
+            setRiskGrid(DEMO_RISK_GRID);
+            setTelemetry(DEMO_TELEMETRY);
+            setHotspots(DEMO_HOTSPOTS);
+            setCrossings(DEMO_CROSSINGS);
+            setReports(DEMO_REPORTS);
+          }}
+        />
+      );
+    }
     return <CitizenAuthCard initialMode={authMode} />;
   }
 
   return (
     <div
-      className={`min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] pb-24 md:pb-10 ${
+      className={`min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] pb-24 ${
         prefs.textScale === 'large' ? 'text-[16px]' : 'text-[15px]'
       }`}
     >
       {/* Citizen Shell Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 min-h-[64px] py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
               className="flex items-center gap-2.5 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0C2D48] to-[#0D9488] text-white">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--fg-navy)] text-white">
                 <Shield className="w-5 h-5" />
               </span>
               <div className="min-w-0">
@@ -539,44 +607,9 @@ export default function CitizenWorkspace() {
             </Link>
           </div>
 
-          {/* Desktop Navigation */}
-          <nav aria-label="Citizen workspace navigation" className="hidden md:flex items-center gap-1 rounded-2xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)]">
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
-                    active
-                      ? 'text-[var(--fg-ink)]'
-                      : 'text-[var(--fg-muted)] hover:text-[var(--fg-ink)]'
-                  }`}
-                >
-                  {active && <SlidingTabPill layoutId="citizen-nav-pill" />}
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.id === 'alerts' && publicIncidents.length > 0 && (
-                    <span className="ml-0.5 rounded-full bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-mono text-white">
-                      {publicIncidents.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
           {/* Status & Primary Report CTA */}
-          <div className="flex flex-wrap items-center gap-2">
-            <ThemeToggle />
-            <FreshnessIndicator
-              telemetry={telemetry}
-              offlineMode={offlineMode}
-              health={systemHealth}
-              apiReachable={!backendError}
-              queuedCount={offlineQueue.length}
-            />
+          <div className="flex items-center gap-2">
+            {demoMode && <StatusBadge tone="simulated" label="SIMULATED DEMO" />}
 
             <NotificationBell
               workspace="citizen"
@@ -594,38 +627,112 @@ export default function CitizenWorkspace() {
               }}
             />
 
-            <button
-              type="button"
-              onClick={() => setOfflineMode((o) => !o)}
-              title="Toggle simulated offline mode to test local queue persistence"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold min-h-[36px] ${
-                offlineMode
-                  ? 'border-[#D69A35] bg-[#FDF5E6] text-[#85580A]'
-                  : 'border-[#DCE4E9] bg-white text-[#627586] hover:text-[#102A43]'
-              }`}
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{offlineMode ? 'Offline Sim' : 'Network On'}</span>
-            </button>
-
-            <button
-              type="button"
+            <AnimatedButton
+              variant="primary"
+              size="sm"
+              leftIcon={<PlusCircle className="w-4 h-4" />}
               onClick={() => setReportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D69A35] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#102A43] hover:bg-[#C48926] shadow-sm min-h-[38px]"
             >
-              <PlusCircle className="w-4 h-4" />
-              <span>Report Waterlogging</span>
-            </button>
+              <span className="sm:hidden">Report</span>
+              <span className="hidden sm:inline">Report Waterlogging</span>
+            </AnimatedButton>
 
-            <button
-              type="button"
-              onClick={handleCitizenLogout}
-              aria-label="Sign Out"
-              className="inline-flex items-center gap-1 rounded-xl border border-[#DCE4E9] bg-white px-2.5 py-2 text-xs font-semibold text-[#627586] hover:text-[#102A43] min-h-[38px]"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
+            {/* Desktop inline controls */}
+            <div className="hidden md:flex items-center gap-2">
+              <ThemeToggle />
+              <FreshnessIndicator
+                telemetry={telemetry}
+                offlineMode={offlineMode}
+                health={systemHealth}
+                apiReachable={!backendError}
+                queuedCount={offlineQueue.length}
+              />
+              <AnimatedButton
+                variant={offlineMode ? 'amber' : 'secondary'}
+                size="sm"
+                leftIcon={<WifiOff className="w-3.5 h-3.5" />}
+                onClick={() => setOfflineMode((o) => !o)}
+                title="Toggle simulated offline mode to test local queue persistence"
+              >
+                {offlineMode ? 'Offline Sim' : 'Network On'}
+              </AnimatedButton>
+              <AnimatedButton
+                variant="ghost"
+                size="sm"
+                leftIcon={<LogOut className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  if (demoMode) {
+                    disableDevDemoMode();
+                    setDemoMode(false);
+                  } else {
+                    handleCitizenLogout();
+                  }
+                }}
+              >
+                {demoMode ? 'Exit Demo' : 'Sign Out'}
+              </AnimatedButton>
+            </div>
+
+            {/* Mobile More Popover */}
+            <div className="md:hidden">
+              <Popover
+                align="right"
+                trigger={({ open, toggle, ref }) => (
+                  <button
+                    ref={ref}
+                    type="button"
+                    aria-label="More controls"
+                    aria-expanded={open}
+                    onClick={toggle}
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                )}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 min-h-[44px]">
+                    <span className="text-xs font-semibold text-[var(--fg-ink)]">Theme</span>
+                    <ThemeToggle />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 min-h-[44px]">
+                    <span className="text-xs font-semibold text-[var(--fg-ink)]">Feed Health</span>
+                    <FreshnessIndicator
+                      telemetry={telemetry}
+                      offlineMode={offlineMode}
+                      health={systemHealth}
+                      apiReachable={!backendError}
+                      queuedCount={offlineQueue.length}
+                    />
+                  </div>
+                  <AnimatedButton
+                    variant={offlineMode ? 'amber' : 'secondary'}
+                    size="sm"
+                    leftIcon={<WifiOff className="w-3.5 h-3.5" />}
+                    onClick={() => setOfflineMode((o) => !o)}
+                    className="w-full justify-start"
+                  >
+                    {offlineMode ? 'Offline Sim: On' : 'Network On'}
+                  </AnimatedButton>
+                  <AnimatedButton
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<LogOut className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      if (demoMode) {
+                        disableDevDemoMode();
+                        setDemoMode(false);
+                      } else {
+                        handleCitizenLogout();
+                      }
+                    }}
+                    className="w-full justify-start"
+                  >
+                    {demoMode ? 'Exit Demo' : 'Sign Out'}
+                  </AnimatedButton>
+                </div>
+              </Popover>
+            </div>
           </div>
         </div>
       </header>
@@ -781,6 +888,12 @@ export default function CitizenWorkspace() {
               />
             )}
 
+            {activeTab === 'weather' && (
+              <WeatherLocationProvider>
+                <CitizenWeatherTab />
+              </WeatherLocationProvider>
+            )}
+
             {activeTab === 'help' && (
               <CitizenHelpTab
                 isolation={isolation}
@@ -792,12 +905,12 @@ export default function CitizenWorkspace() {
         )}
       </main>
 
-      {/* Fixed Mobile Bottom Navigation (5 Destinations) */}
+      {/* Fixed Bottom Navigation (6 Destinations) */}
       <nav
-        aria-label="Mobile citizen bottom navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#DCE4E9] bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
+        aria-label="Citizen bottom navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--fg-border)] bg-[var(--fg-surface)] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-5">
+        <div className="mx-auto max-w-3xl grid grid-cols-6 px-1 sm:px-3">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -805,12 +918,31 @@ export default function CitizenWorkspace() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-semibold min-h-[56px] ${
-                  active ? 'text-[#176B70]' : 'text-[#627586]'
+                aria-current={active ? 'page' : undefined}
+                aria-label={
+                  item.id === 'alerts' && unreadAlertsCount > 0
+                    ? `Alerts, ${unreadAlertsCount} unread`
+                    : item.label
+                }
+                className={`relative z-10 flex flex-col items-center justify-center gap-1 py-2 px-0.5 text-[11px] font-semibold min-h-[52px] rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)] ${
+                  active
+                    ? 'text-[var(--fg-teal)]'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                {active && (
+                  <SlidingTabPill
+                    layoutId="citizen-bottom-pill"
+                    className="!bg-[var(--fg-teal-soft)] !border-[var(--fg-teal)]/25 !rounded-md"
+                  />
+                )}
+                <span className="relative z-10">{item.icon}</span>
+                <span className="relative z-10 truncate max-w-full">{item.label}</span>
+                {item.id === 'alerts' && unreadAlertsCount > 0 && (
+                  <span className="absolute top-1.5 right-2 sm:right-4 z-20 rounded-md bg-[var(--fg-crimson)] px-1.5 py-0.5 text-[10px] font-mono leading-none text-white">
+                    {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+                  </span>
+                )}
               </button>
             );
           })}

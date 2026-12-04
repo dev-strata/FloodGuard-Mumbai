@@ -9,6 +9,7 @@ import {
   evidenceToBadgeTone,
   telemetryToBadgeTone,
 } from '@/components/ui/Primitives';
+import { getLabelEntry } from '@/lib/labels';
 
 interface ExplainPopupProps {
   data: ExplainResponse;
@@ -42,7 +43,9 @@ export default function ExplainPopup({ data, onClose }: ExplainPopupProps) {
               tone={telemetryToBadgeTone(data.dataFreshness)}
               label={`${data.dataFreshness.toUpperCase()} • ${formattedTime} IST`}
             />
-            {data.isSimulatedCorrelation && <StatusBadge tone="simulated" label="SIMULATED OVERLAP" />}
+            {data.isSimulatedCorrelation && (
+              <StatusBadge tone="simulated" label={getLabelEntry('SIMULATED_SCENARIO_CORRELATION').label} />
+            )}
           </div>
           <h3 className="text-base font-semibold text-[#102A43] leading-snug pt-0.5">
             {data.targetName}
@@ -50,7 +53,7 @@ export default function ExplainPopup({ data, onClose }: ExplainPopupProps) {
           <div className="text-xs text-[#627586] flex flex-wrap items-center gap-2 font-mono tabular-nums">
             <span>Ward {data.ward}</span>
             <span>•</span>
-            <span>{data.structureClass.replaceAll('_', ' ')}</span>
+            <span>{getLabelEntry(data.structureClass).label}</span>
             <span>•</span>
             <span>Snap {data.snapDistanceM.toFixed(0)}m</span>
             <span>•</span>
@@ -150,9 +153,9 @@ export default function ExplainPopup({ data, onClose }: ExplainPopupProps) {
             {data.missingInputs.map((m) => (
               <span
                 key={m}
-                className="rounded border border-[#DCE4E9] bg-white px-2 py-0.5 font-mono text-[11px] text-[#52606D]"
+                className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] px-2 py-0.5 text-[11px] text-[var(--fg-ink)]"
               >
-                {m.replaceAll('_', ' ')}
+                {getLabelEntry(m).label}
               </span>
             ))}
           </div>

@@ -109,6 +109,47 @@ export interface MarineProviderBlock {
   error?: string | null;
 }
 
+export interface HourlyForecastSlot {
+  offsetHours: number;
+  label: string;
+  timeIso: string;
+  rainMm: number | null;
+  tideHeightM: number | null;
+  rainAvailable: boolean;
+  tideAvailable: boolean;
+}
+
+export interface CrossingAlternative {
+  edgeId: string;
+  name: string;
+  structureClass: StructureClass;
+  distanceM: number;
+  lat: number;
+  lng: number;
+  riskScore: number;
+  riskCategory: RiskCategory;
+}
+
+export interface CrossingComparisonItem {
+  id: string;
+  name: string;
+  ward: string;
+  lat: number;
+  lng: number;
+  riskScore: number;
+  riskCategory: RiskCategory;
+  evidenceStatus: EvidenceStatus;
+  dataFreshness: TelemetryStatus;
+  alternativeAvailableInGraph: boolean;
+  alternativeConnector: CrossingAlternative | null;
+  alternativeNote: string;
+}
+
+export interface CrossingsResponse {
+  telemetry: TelemetryCondition;
+  crossings: CrossingComparisonItem[];
+}
+
 export interface TelemetryCondition {
   rainfallMmHr: number | null;
   rainfall1hMm: number | null;
@@ -122,6 +163,7 @@ export interface TelemetryCondition {
   nextHighTideTime: string;
   nextHighTideHeightM: number | null;
   tidalLockActive: boolean;
+  hourlyForecast6h?: HourlyForecastSlot[];
   drainageEfficiencyPct: number;
   rainfallAvailable?: boolean;
   marineAvailable?: boolean;
@@ -224,6 +266,7 @@ export interface HotspotStatus {
   citizenReportedDepthCm?: number | null;
   severity: SeverityLevel;
   tidalLockActive: boolean;
+  hourlyForecast6h?: HourlyForecastSlot[];
   citizenReportsCount: number;
   recommendedAction: string;
 }
@@ -269,6 +312,7 @@ export interface ExplainResponse {
   nearMappedPumpingStation: boolean;
   severity: SeverityLevel;
   tidalLockActive: boolean;
+  hourlyForecast6h?: HourlyForecastSlot[];
   maxSafeVehicle: string;
   summaryText: string;
   factors: ExplainFactor[];

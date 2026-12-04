@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FlaskConical,
   HelpCircle,
@@ -46,7 +47,12 @@ export type BadgeTone =
   | 'unavailable'
   | 'accessible'
   | 'restricted'
-  | 'isolated';
+  | 'isolated'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'info'
+  | 'neutral';
 
 const TONE_MAP: Record<
   BadgeTone,
@@ -81,10 +87,10 @@ const TONE_MAP: Record<
     icon: <WifiOff className="w-3.5 h-3.5 shrink-0" />,
   },
   simulated: {
-    label: 'SIMULATED',
-    bg: 'bg-[#F3E8FF]',
-    text: 'text-[#5B21B6]',
-    border: 'border-[#6D28D9]/35',
+    label: 'SIMULATED DEMO',
+    bg: 'bg-[var(--fg-info-tint)]',
+    text: 'text-[var(--fg-info-ink)]',
+    border: 'border-[var(--fg-info)]/35',
     icon: <FlaskConical className="w-3.5 h-3.5 shrink-0" />,
   },
   modelled: {
@@ -159,10 +165,45 @@ const TONE_MAP: Record<
   },
   isolated: {
     label: 'NO CLEAR GRAPH ROUTE',
-    bg: 'bg-[#FCEBE9]',
-    text: 'text-[#8A2E25]',
-    border: 'border-[#C65B50]/45',
+    bg: 'bg-[var(--fg-crimson-tint)]',
+    text: 'text-[var(--fg-crimson-ink)]',
+    border: 'border-[var(--fg-crimson)]/40',
     icon: <ShieldAlert className="w-3.5 h-3.5 shrink-0" />,
+  },
+  success: {
+    label: 'CONFIRMED',
+    bg: 'bg-[var(--fg-safe-tint)]',
+    text: 'text-[var(--fg-safe-ink)]',
+    border: 'border-[var(--fg-safe)]/35',
+    icon: <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />,
+  },
+  warning: {
+    label: 'WARNING',
+    bg: 'bg-[var(--fg-amber-tint)]',
+    text: 'text-[var(--fg-amber-ink)]',
+    border: 'border-[var(--fg-amber)]/35',
+    icon: <AlertTriangle className="w-3.5 h-3.5 shrink-0" />,
+  },
+  danger: {
+    label: 'CRITICAL',
+    bg: 'bg-[var(--fg-crimson-tint)]',
+    text: 'text-[var(--fg-crimson-ink)]',
+    border: 'border-[var(--fg-crimson)]/35',
+    icon: <ShieldAlert className="w-3.5 h-3.5 shrink-0" />,
+  },
+  info: {
+    label: 'INFO',
+    bg: 'bg-[var(--fg-info-tint)]',
+    text: 'text-[var(--fg-info-ink)]',
+    border: 'border-[var(--fg-info)]/35',
+    icon: <Info className="w-3.5 h-3.5 shrink-0" />,
+  },
+  neutral: {
+    label: 'NEUTRAL',
+    bg: 'bg-[var(--fg-subtle)]',
+    text: 'text-[var(--fg-secondary)]',
+    border: 'border-[var(--fg-border)]',
+    icon: <HelpCircle className="w-3.5 h-3.5 shrink-0" />,
   },
 };
 
@@ -218,11 +259,151 @@ export function StatusBadge({
   const cfg = TONE_MAP[tone] || TONE_MAP.unknown;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-semibold tracking-tight ${cfg.bg} ${cfg.text} ${cfg.border} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-semibold tracking-tight whitespace-nowrap ${cfg.bg} ${cfg.text} ${cfg.border} ${className}`}
     >
       {cfg.icon}
       <span>{label || cfg.label}</span>
     </span>
+  );
+}
+
+export type ProvenanceLabel =
+  | 'LIVE'
+  | 'CACHED'
+  | 'HISTORICAL'
+  | 'OFFLINE BASELINE'
+  | 'SIMULATED DEMO'
+  | 'UNAVAILABLE';
+
+export function mapFreshnessToProvenance(
+  status?: TelemetryStatus | 'historical' | null,
+  offlineMode = false
+): { label: ProvenanceLabel; tone: BadgeTone } {
+  if (offlineMode) return { label: 'OFFLINE BASELINE', tone: 'offline' };
+  switch (status) {
+    case 'live':
+      return { label: 'LIVE', tone: 'live' };
+    case 'cached':
+    case 'stale':
+    case 'partial':
+      return { label: 'CACHED', tone: 'cached' };
+    case 'historical':
+      return { label: 'HISTORICAL', tone: 'info' };
+    case 'offline':
+      return { label: 'OFFLINE BASELINE', tone: 'offline' };
+    case 'simulated':
+      return { label: 'SIMULATED DEMO', tone: 'simulated' };
+    case 'invalid_timestamp':
+    case 'unavailable':
+    default:
+      return { label: 'UNAVAILABLE', tone: 'unavailable' };
+  }
+}
+
+export function ProvenanceBadge({
+  status,
+  offlineMode = false,
+  className = '',
+}: {
+  status?: TelemetryStatus | 'historical' | null;
+  offlineMode?: boolean;
+  className?: string;
+}) {
+  const { label, tone } = mapFreshnessToProvenance(status, offlineMode);
+  return <StatusBadge tone={tone} label={label} className={className} />;
+}
+
+export function Popover({
+  trigger,
+  children,
+  align = 'right',
+  className = '',
+}: {
+  trigger: (props: { open: boolean; toggle: () => void; ref: React.RefObject<HTMLButtonElement | null> }) => React.ReactNode;
+  children: React.ReactNode;
+  align?: 'left' | 'right';
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        panelRef.current &&
+        !panelRef.current.contains(e.target as Node) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [open]);
+
+  return (
+    <div className={`relative inline-block ${className}`}>
+      {trigger({ open, toggle: () => setOpen((v) => !v), ref: triggerRef })}
+      {open && (
+        <div
+          ref={panelRef}
+          tabIndex={-1}
+          role="dialog"
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-2 z-50 w-72 rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-3.5 shadow-lg focus:outline-none`}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Disclosure({
+  title,
+  defaultOpen = false,
+  children,
+  className = '',
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const panelId = useId();
+  return (
+    <div className={`rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] ${className}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((v) => !v)}
+        className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] rounded-md transition-colors"
+      >
+        <span>{title}</span>
+        <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div id={panelId} className="px-3.5 pb-3.5 pt-1 text-xs text-[var(--fg-secondary)]">
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -427,7 +608,7 @@ export function MetricCard({
     teal: 'bg-[#E6F4F4] border-[#176B70]/25 text-[#102A43]',
     amber: 'bg-[#FDF5E6] border-[#D69A35]/35 text-[#172B3A]',
     coral: 'bg-[#FCEBE9] border-[#C65B50]/35 text-[#8A2E25]',
-    simulated: 'bg-[#F3E8FF] border-[#6D28D9]/30 text-[#4C1D95]',
+    simulated: 'bg-[var(--fg-info-tint)] border-[var(--fg-info)]/30 text-[var(--fg-info-ink)]',
     muted: 'bg-[#F8FAFB] border-[#DCE4E9] text-[#52606D]',
   };
   const leftAccentStyles: Record<NonNullable<typeof leftAccent>, { card: string; iconWrap: string }> = {
@@ -607,7 +788,7 @@ export function OfflineBanner({
             {offlineMode
               ? 'Simulated / Offline Demo Scenario Active (Not Live Weather)'
               : isOfflineSnapshot
-              ? 'Live Weather Feed Unavailable — Serving Safe Baseline Without Fake Rainfall'
+              ? 'Live Weather Feed Unavailable: Serving Offline Baseline Without Fake Rainfall'
               : 'Pending Offline Reports Ready to Sync'}
           </div>
           <p className="text-xs mt-0.5">
@@ -780,7 +961,7 @@ export function MapLegendPanel({
         {showSimulated && (
           <div className="flex items-center gap-2">
             <span
-              className="w-3.5 h-3.5 rounded-sm border border-[#6D28D9] bg-[#F3E8FF] shrink-0"
+              className="w-3.5 h-3.5 rounded-sm border border-[var(--fg-info)] bg-[var(--fg-info-tint)] shrink-0"
               aria-hidden="true"
             />
             <span className="text-[#5B21B6] font-medium">Simulated overlay (demo)</span>

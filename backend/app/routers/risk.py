@@ -270,6 +270,129 @@ async def get_hotspots(
     return {"telemetry": telemetry, "hotspots": out}
 
 
+@router.get("/crossings", dependencies=[Depends(require_citizen_or_operator)])
+async def get_east_west_crossings(
+    request: Request,
+    rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
+    rainfall_duration_hours: float | None = Query(default=None, ge=0.5, le=24.0, allow_inf_nan=False),
+    tide_height_m: float | None = Query(default=None, ge=0.5, le=5.5, allow_inf_nan=False),
+    drainage_efficiency_pct: float | None = Query(default=None, ge=20.0, le=100.0, allow_inf_nan=False),
+    drain_intervention_boost_pct: float = Query(default=0.0, ge=0.0, le=50.0, allow_inf_nan=False),
+    offline_mode: bool = Query(default=False),
+    include_simulated: bool = Query(default=True),
+):
+    """Graph-verified East-West crossing exposure comparison (subways/basins vs elevated bridge_deck edges)."""
+    g = request.app.state.road_graph
+    hotspots = request.app.state.hotspots
+    telemetry = await resolve_telemetry(
+        rainfall_mm_hr=rainfall_mm_hr,
+        rainfall_duration_hours=rainfall_duration_hours,
+        tide_height_m=tide_height_m,
+        drainage_efficiency_pct=drainage_efficiency_pct,
+        drain_intervention_boost_pct=drain_intervention_boost_pct,
+        offline_mode=offline_mode,
+    )
+    reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
+    sensors = sensor_store.list_active_sensors() if include_simulated else []
+
+    target_ids = ("andheri_subway", "milan_subway", "khar_subway", "malad_subway", "hindmata")
+    hotspot_by_id = {str(h.get("id")): h for h in hotspots}
+
+    elevated_edges: list[tuple[str, str, float, float, dict]] = []
+    for u, v, data in g.edges(data=True):
+        if str(data.get("structure_class", "surface")) != "bridge_deck":
+            continue
+        u_n, v_n = g.nodes[u], g.nodes[v]
+        mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
+        mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
+        elevated_edges.append((str(data.get("edge_id", f"{u}__{v}")), str(data.get("name", "Elevated Connector")), mid_lat, mid_lng, data))
+
+    prov = telemetry.get("provenance", {})
+    crossings_out: list[dict] = []
+    for cid in target_ids:
+        spot = hotspot_by_id.get(cid)
+        if not spot:
+            continue
+        slat, slng = float(spot["lat"]), float(spot["lng"])
+        hydro = compute_segment_risk(
+            elevation_m=float(spot["elevation_m"]),
+            slope_pct=1.2,
+            twi=float(spot["twi"]),
+            basin_factor=float(spot["basin_depth_factor"]),
+            structure_class="underpass" if "subway" in cid else "surface",
+            telemetry=telemetry,
+            hand_proxy_m=float(spot.get("hand_proxy_m", 1.2)),
+            imperviousness_proxy_pct=float(spot.get("imperviousness_proxy_pct", 78.0)),
+            drainage_capacity_known=bool(spot.get("drainage_capacity_known", False)),
+            near_mapped_pumping_station=bool(spot.get("near_mapped_pumping_station", False)),
+            is_coastal_ward=bool(spot.get("is_coastal_ward", False)),
+        )
+        ev = resolve_corridor_evidence(
+            lat=slat,
+            lng=slng,
+            corridor_name=spot["name"],
+            reports=reports,
+            incidents=incidents,
+            sensors=sensors,
+            allow_simulated=include_simulated,
+        )
+
+        # Find nearest graph-connected bridge_deck within 1200m
+        best_alt = None
+        best_dist = 1201.0
+        for edge_id, ename, elat, elng, edata in elevated_edges:
+            d_m = haversine_m(slat, slng, elat, elng)
+            if d_m < best_dist:
+                best_dist = d_m
+                alt_hydro = compute_segment_risk(
+                    elevation_m=float(edata.get("elevation_m", 8.0)),
+                    slope_pct=float(edata.get("slope_pct", 1.5)),
+                    twi=float(edata.get("twi", 2.0)),
+                    basin_factor=float(edata.get("basin_factor", 1.0)),
+                    structure_class="bridge_deck",
+                    telemetry=telemetry,
+                    hand_proxy_m=float(edata.get("hand_proxy_m", 4.0)),
+                    imperviousness_proxy_pct=float(edata.get("imperviousness_proxy_pct", 70.0)),
+                    drainage_capacity_known=bool(int(edata.get("drainage_capacity_known", 0))),
+                    near_mapped_pumping_station=bool(int(edata.get("near_mapped_pumping_station", 0))),
+                    is_coastal_ward=bool(int(edata.get("is_coastal_ward", 0))),
+                )
+                best_alt = {
+                    "edgeId": edge_id,
+                    "name": ename,
+                    "structureClass": "bridge_deck",
+                    "distanceM": round(d_m),
+                    "lat": round(elat, 5),
+                    "lng": round(elng, 5),
+                    "riskScore": float(alt_hydro["risk_score"]),
+                    "riskCategory": alt_hydro["risk_category"],
+                }
+
+        crossings_out.append(
+            {
+                "id": cid,
+                "name": spot["name"],
+                "ward": spot["ward"],
+                "lat": slat,
+                "lng": slng,
+                "riskScore": float(hydro["risk_score"]),
+                "riskCategory": hydro["risk_category"],
+                "evidenceStatus": ev["evidence_status"],
+                "dataFreshness": prov.get("status", "unavailable"),
+                "alternativeAvailableInGraph": best_alt is not None,
+                "alternativeConnector": best_alt,
+                "alternativeNote": (
+                    "Lower Estimated Exposure Candidate (Alternative Elevated Connector)"
+                    if best_alt
+                    else "Alternative connection unavailable in mapped graph."
+                ),
+            }
+        )
+
+    return {"telemetry": telemetry, "crossings": crossings_out}
+
+
 @router.get("/explain", dependencies=[Depends(require_citizen_or_operator)])
 async def explain_location(
     request: Request,

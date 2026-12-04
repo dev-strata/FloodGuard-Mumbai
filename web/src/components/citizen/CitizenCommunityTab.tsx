@@ -2,15 +2,11 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Camera,
-  CheckCircle2,
   MapPin,
   PlusCircle,
   Search,
   ThumbsUp,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   CitizenFloodReport,
@@ -21,20 +17,21 @@ import type {
   TelemetryCondition,
 } from '@shared/types';
 import MapCanvas from '@/components/MapCanvas';
+import { AnimatedButton } from '@/components/ui/Button';
+import { SegmentedTabs } from '@/components/ui/MotionPrimitives';
 import {
   EmptyState,
   MapLegendPanel,
-  MetricCard,
-  SectionHeader,
+  ProvenanceBadge,
   StatusBadge,
   evidenceToBadgeTone,
-  telemetryToBadgeTone,
 } from '@/components/ui/Primitives';
 import {
   formatRelativeIstTime,
   haversineDistanceKm,
   type SubmittedReportRecord,
 } from '@/lib/citizenStorage';
+import { getLabelEntry } from '@/lib/labels';
 
 interface CitizenCommunityTabProps {
   selectedArea: { id: string; name: string; lat: number; lng: number; ward: string };
@@ -53,11 +50,7 @@ interface CitizenCommunityTabProps {
   onOpenReportModal: () => void;
 }
 
-type CommunityFilter =
-  | 'all'
-  | HazardType
-  | 'corroborated'
-  | 'verified';
+type CommunityFilter = 'all' | HazardType | 'corroborated' | 'verified';
 
 const FILTER_OPTIONS: Array<{ id: CommunityFilter; label: string }> = [
   { id: 'all', label: 'All Reports' },
@@ -69,13 +62,6 @@ const FILTER_OPTIONS: Array<{ id: CommunityFilter; label: string }> = [
   { id: 'verified', label: 'Operator Verified' },
 ];
 
-const HAZARD_LABELS: Record<HazardType, string> = {
-  waterlogging: 'Waterlogged Road',
-  subway_flood: 'Underpass / Subway',
-  drain_overflow: 'Drain Overflow',
-  road_closure: 'Road Obstruction',
-};
-
 export default function CitizenCommunityTab({
   selectedArea,
   userLocation,
@@ -86,32 +72,19 @@ export default function CitizenCommunityTab({
   reports,
   publicIncidents,
   confirmedReportIds,
-  submittedHistory,
-  selectedReport,
   onSelectReport,
   onConfirmObservation,
   onOpenReportModal,
 }: CitizenCommunityTabProps) {
+  const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<CommunityFilter>('all');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [confirmBusyId, setConfirmBusyId] = useState<string | null>(null);
-  const [pageLimit, setPageLimit] = useState(12);
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
-  const refLat = userLocation?.lat ?? selectedArea.lat;
-  const refLng = userLocation?.lng ?? selectedArea.lng;
-
-  const ownServerIds = useMemo(
-    () => new Set(submittedHistory.map((h) => h.serverId).filter(Boolean) as string[]),
-    [submittedHistory]
-  );
-
-  const corroboratedCount = reports.filter((r) => r.evidenceStatus === 'corroborated').length;
-  const verifiedCount =
-    reports.filter((r) => r.evidenceStatus === 'verified').length +
-    publicIncidents.filter((i) => i.evidenceClassification === 'verified').length;
+  const refPoint = userLocation || { lat: selectedArea.lat, lng: selectedArea.lng };
 
   const filteredReports = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
     return reports
       .filter((r) => {
         if (filter === 'corroborated') return r.evidenceStatus === 'corroborated';
@@ -119,381 +92,222 @@ export default function CitizenCommunityTab({
         if (filter !== 'all') return r.hazardType === filter;
         return true;
       })
-      .filter((r) =>
-        !q
-          ? true
-          : r.locationName.toLowerCase().includes(q) ||
-            r.ward.toLowerCase().includes(q) ||
-            r.description.toLowerCase().includes(q)
-      )
-      .map((r) => ({
-        report: r,
-        distKm: haversineDistanceKm(refLat, refLng, r.lat, r.lng),
+      .filter((r) => {
+        if (!q) return true;
+        return (
+          r.locationName.toLowerCase().includes(q) ||
+          (r.ward || '').toLowerCase().includes(q) ||
+          (r.description || '').toLowerCase().includes(q)
+        );
+      })
+      .map((rep) => ({
+        rep,
+        distKm: haversineDistanceKm(refPoint.lat, refPoint.lng, rep.lat, rep.lng),
       }))
       .sort((a, b) => a.distKm - b.distKm);
-  }, [reports, filter, searchTerm, refLat, refLng]);
+  }, [reports, filter, searchQuery, refPoint]);
+
+  const corroboratedCount = reports.filter((r) => r.evidenceStatus === 'corroborated').length;
+  const verifiedCount = reports.filter((r) => r.evidenceStatus === 'verified').length;
+  const provenanceStatus = telemetry?.provenance?.status ?? 'unavailable';
 
   const handleConfirm = async (reportId: string) => {
-    if (confirmBusyId) return;
-    setConfirmBusyId(reportId);
+    setConfirmingId(reportId);
     try {
       await onConfirmObservation(reportId);
     } finally {
-      setConfirmBusyId(null);
+      setConfirmingId(null);
     }
   };
 
   return (
     <div className="space-y-5">
-      <SectionHeader
-        title="Community Flood Watch"
-        subtitle={`Real public citizen observations near ${selectedArea.name} (Ward ${selectedArea.ward}) and Greater Mumbai.`}
-        action={
-          <button
-            type="button"
-            onClick={onOpenReportModal}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#176B70] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#115256] min-h-[42px]"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Report Waterlogging</span>
-          </button>
-        }
-      />
-
-      {/* A. Community Overview Strip (real API counts only) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <MetricCard
-          label="Active Public Reports"
-          value={`${reports.length}`}
-          subtext="Last 3-hour active reporting window"
-          icon={<Users className="w-4 h-4 text-[#176B70]" />}
-        />
-        <MetricCard
-          label="Multi-Report Corroborated"
-          value={`${corroboratedCount}`}
-          subtext="2+ separate submissions within 600m"
-          tone="amber"
-        />
-        <MetricCard
-          label="Operator-Verified Items"
-          value={`${verifiedCount}`}
-          subtext="Reports & reviewed public incidents"
-          tone="coral"
-        />
-        <div className="rounded-xl border border-[#DCE4E9] bg-white p-4 flex flex-col justify-between">
-          <span className="text-xs font-medium text-[#627586]">Feed Provenance</span>
-          <div className="mt-1">
-            <StatusBadge tone={telemetryToBadgeTone(telemetry?.provenance?.status, offlineMode)} />
+      {/* Header & Counters */}
+      <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="font-heading text-lg font-bold text-[var(--fg-ink)]">
+              Community Flood Watch
+            </h1>
+            <p className="text-xs text-[var(--fg-secondary)]">
+              Corroborated by community reports. Not an official verification.
+            </p>
           </div>
-          <span className="mt-1 text-xs text-[#627586]">
-            Corroboration ≠ official verification
-          </span>
-        </div>
-      </div>
-
-      {/* Filters & Search */}
-      <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-[#627586] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search street, landmark, or ward (e.g. Hindmata, K/W)..."
-              aria-label="Filter community reports by keyword"
-              className="w-full rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] pl-9 pr-3 py-2 text-sm text-[#172B3A] placeholder:text-[#7C8995] focus:border-[#176B70] focus:bg-white outline-none"
-            />
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {FILTER_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setFilter(opt.id)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors min-h-[34px] ${
-                filter === opt.id
-                  ? 'border-[#176B70] bg-[#176B70] text-white'
-                  : 'border-[#DCE4E9] bg-[#F8FAFB] text-[#627586] hover:text-[#102A43]'
-              }`}
+          <div className="flex items-center gap-2">
+            <ProvenanceBadge status={provenanceStatus} offlineMode={offlineMode} />
+            <AnimatedButton
+              variant="primary"
+              size="sm"
+              leftIcon={<PlusCircle className="w-4 h-4" />}
+              onClick={onOpenReportModal}
             >
-              {opt.label}
-            </button>
-          ))}
+              Report
+            </AnimatedButton>
+          </div>
         </div>
-      </div>
 
-      {/* Split Map + Feed */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Report Feed */}
-        <div className="lg:col-span-7 space-y-3">
-          {filteredReports.length === 0 ? (
-            <EmptyState
-              title="No matching community reports"
-              description="Try clearing your search or category filter, or submit a new observation if you encounter waterlogging."
-              action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilter('all');
-                    setSearchTerm('');
-                  }}
-                  className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-4 py-2 text-xs font-semibold text-[#102A43]"
-                >
-                  Reset Filters
-                </button>
-              }
+        <div className="rounded-md bg-[var(--fg-subtle)] grid grid-cols-3 divide-x divide-[var(--fg-border)] text-xs">
+          <div className="p-3">
+            <div className="text-[var(--fg-secondary)]">Active</div>
+            <div className="font-mono tabular-nums text-base font-bold text-[var(--fg-ink)]">{reports.length}</div>
+          </div>
+          <div className="p-3">
+            <div className="text-[var(--fg-secondary)]">Corroborated</div>
+            <div className="font-mono tabular-nums text-base font-bold text-[var(--fg-ink)]">{corroboratedCount}</div>
+          </div>
+          <div className="p-3">
+            <div className="text-[var(--fg-secondary)]">Operator verified</div>
+            <div className="font-mono tabular-nums text-base font-bold text-[var(--fg-ink)]">{verifiedCount}</div>
+          </div>
+        </div>
+
+        {/* Search & View Switch */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-[var(--fg-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search street, landmark, or ward..."
+              aria-label="Search street, landmark, or ward"
+              className="w-full min-h-[44px] rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] pl-9 pr-3 text-xs text-[var(--fg-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
             />
-          ) : (
-            <>
-              <div className="space-y-3">
-                {filteredReports.slice(0, pageLimit).map(({ report: r, distKm }) => {
-                  const alreadyConfirmed = confirmedReportIds.includes(r.id);
-                  const isOwnReport = ownServerIds.has(r.id);
-                  return (
-                    <article
-                      key={r.id}
-                      className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm hover:border-[#176B70]/60 transition-colors space-y-2.5"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onSelectReport(r)}
-                          className="text-left group"
-                        >
-                          <div className="text-xs font-semibold uppercase tracking-wide text-[#176B70]">
-                            {HAZARD_LABELS[r.hazardType] || r.hazardType} • Ward {r.ward}
-                          </div>
-                          <h3 className="text-base font-semibold text-[#102A43] group-hover:underline mt-0.5">
-                            {r.locationName}
-                          </h3>
-                        </button>
-                        <StatusBadge tone={evidenceToBadgeTone(r.evidenceStatus)} />
-                      </div>
+          </div>
 
-                      <p className="text-sm text-[#172B3A] leading-relaxed">{r.description}</p>
-
-                      {r.corroborationReason && (
-                        <div className="rounded-lg border border-[#D97706]/30 bg-[#FEF3C7]/60 px-3 py-1.5 text-xs text-[#92400E]">
-                          {r.corroborationReason}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#DCE4E9]">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#627586] font-mono tabular-nums">
-                          <span>~{distKm.toFixed(1)} km</span>
-                          <span>•</span>
-                          <span>{formatRelativeIstTime(r.createdAt)}</span>
-                          <span>•</span>
-                          <span>
-                            {r.depthUnknown || r.reportedDepthCm === null
-                              ? 'Depth unknown (user skipped)'
-                              : `~${r.reportedDepthCm.toFixed(0)} cm (user estimate)`}
-                          </span>
-                          {r.hasPhoto && (
-                            <span className="inline-flex items-center gap-1 text-[#176B70]">
-                              <Camera className="w-3.5 h-3.5" /> Photo attached
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onSelectReport(r)}
-                            className="rounded-lg border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-1.5 text-xs font-semibold text-[#102A43] hover:bg-[#F1F5F9]"
-                          >
-                            Details
-                          </button>
-                          <button
-                            type="button"
-                            disabled={alreadyConfirmed || isOwnReport || confirmBusyId === r.id}
-                            onClick={() => handleConfirm(r.id)}
-                            title={
-                              isOwnReport
-                                ? 'Cannot confirm your own submission'
-                                : alreadyConfirmed
-                                ? 'Already confirmed from this browser'
-                                : 'Confirm you also observe this condition'
-                            }
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors min-h-[34px] ${
-                              alreadyConfirmed || isOwnReport
-                                ? 'border-[#DCE4E9] bg-[#F3F6F8] text-[#627586] cursor-not-allowed'
-                                : 'border-[#176B70]/35 bg-[#E6F4F4] text-[#115256] hover:bg-[#D5ECEC]'
-                            }`}
-                          >
-                            <ThumbsUp className="w-3.5 h-3.5" />
-                            <span>
-                              {isOwnReport
-                                ? `Own Report (${r.upvotes})`
-                                : alreadyConfirmed
-                                ? `Confirmed (${r.upvotes})`
-                                : `I can confirm (${r.upvotes})`}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {filteredReports.length > pageLimit && (
-                <button
-                  type="button"
-                  onClick={() => setPageLimit((p) => p + 12)}
-                  className="w-full rounded-xl border border-[#DCE4E9] bg-white py-2.5 text-sm font-semibold text-[#102A43] hover:bg-[#F3F6F8]"
-                >
-                  Show More ({filteredReports.length - pageLimit} remaining)
-                </button>
-              )}
-            </>
-          )}
+          <SegmentedTabs
+            ariaLabel="Community view mode"
+            layoutId="community-view-tabs"
+            value={viewMode}
+            onChange={(v) => setViewMode(v as 'list' | 'map')}
+            items={[
+              { id: 'list', label: 'List', icon: <Users className="w-3.5 h-3.5" /> },
+              { id: 'map', label: 'Map', icon: <MapPin className="w-3.5 h-3.5" /> },
+            ]}
+          />
         </div>
 
-        {/* Community Map */}
-        <div className="lg:col-span-5 space-y-3">
-          <div className="h-[380px] lg:h-[520px]">
+        {/* Filter chips (rounded-md) */}
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_OPTIONS.map((opt) => {
+            const active = filter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFilter(opt.id)}
+                className={`min-h-[36px] px-3 rounded-md border text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-[var(--fg-teal)] bg-[var(--fg-teal-soft)] text-[var(--fg-ink)]'
+                    : 'border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {viewMode === 'map' ? (
+        <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-3">
+          <div className="h-[380px] rounded-md overflow-hidden border border-[var(--fg-border)]">
             <MapCanvas
-              theme="light"
               role="citizen"
               riskGrid={riskGrid}
               hotspots={hotspots}
+              reports={filteredReports.map((x) => x.rep)}
+              publicIncidents={publicIncidents}
               routeResult={null}
               isolation={null}
-              reports={filteredReports.map((x) => x.report)}
-              publicIncidents={publicIncidents}
               pickMode={null}
               originCoord={null}
               destCoord={null}
               userLocation={userLocation}
-              onMapClick={(lat, lng) => {
-                // Find nearest matching public report within 350m cleanly
-                const closest = filteredReports.find(
-                  ({ report }) => haversineDistanceKm(lat, lng, report.lat, report.lng) <= 0.35
-                );
-                if (closest) onSelectReport(closest.report);
-              }}
-              initialCenter={{ lat: refLat, lng: refLng, zoom: 12.2 }}
+              selectedEdgeId={null}
+              onMapClick={() => {}}
             />
           </div>
           <MapLegendPanel />
-        </div>
-      </div>
+        </section>
+      ) : filteredReports.length === 0 ? (
+        <EmptyState
+          icon={<Users className="w-5 h-5" />}
+          title="No matching reports in this view and time window."
+          description="This does not mean there is no flooding."
+          action={
+            <AnimatedButton
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setSearchQuery('');
+                setFilter('all');
+              }}
+            >
+              Reset Filters
+            </AnimatedButton>
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          {filteredReports.map(({ rep, distKm }) => {
+            const alreadyConfirmed = confirmedReportIds.includes(rep.id);
+            const canConfirm =
+              !offlineMode &&
+              rep.operationalStatus === 'active' &&
+              rep.evidenceStatus !== 'rejected' &&
+              !alreadyConfirmed;
 
-      {/* Report Detail Modal */}
-      {selectedReport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#102A43]/45 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="community-report-detail-title"
-            className="w-full max-w-lg rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto urban-scroll"
-          >
-            <div className="flex items-start justify-between gap-2 border-b border-[#DCE4E9] pb-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone={evidenceToBadgeTone(selectedReport.evidenceStatus)} />
-                  <span className="text-xs font-mono text-[#627586]">
-                    Ward {selectedReport.ward}
+            return (
+              <article
+                key={rep.id}
+                className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <h2 className="text-sm font-bold text-[var(--fg-ink)]">{rep.locationName}</h2>
+                    <div className="text-xs text-[var(--fg-secondary)]">
+                      {getLabelEntry(rep.hazardType).label} • Ward {rep.ward || 'Mumbai'} • {distKm.toFixed(1)} km away
+                    </div>
+                  </div>
+                  <StatusBadge tone={evidenceToBadgeTone(rep.evidenceStatus)} />
+                </div>
+
+                {rep.description && (
+                  <p className="text-xs text-[var(--fg-ink)] leading-relaxed">{rep.description}</p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--fg-secondary)]">
+                  <span>
+                    Updated {formatRelativeIstTime(rep.createdAt)} • Depth:{' '}
+                    {rep.depthUnknown || rep.reportedDepthCm === null || rep.reportedDepthCm === undefined
+                      ? 'Unknown'
+                      : `${rep.reportedDepthCm} cm`}
                   </span>
-                </div>
-                <h3
-                  id="community-report-detail-title"
-                  className="text-lg font-semibold text-[#102A43] mt-1"
-                >
-                  {selectedReport.locationName}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectReport(null)}
-                aria-label="Close report detail"
-                className="p-2 rounded-lg text-[#627586] hover:bg-[#F3F6F8]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="space-y-3 text-sm text-[#172B3A]">
-              <p className="leading-relaxed">{selectedReport.description}</p>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-                  <div className="text-[#627586]">Category</div>
-                  <div className="font-semibold text-[#102A43] mt-0.5">
-                    {HAZARD_LABELS[selectedReport.hazardType]}
+                  <div className="flex items-center gap-2">
+                    {canConfirm && (
+                      <AnimatedButton
+                        size="sm"
+                        variant="secondary"
+                        loading={confirmingId === rep.id}
+                        leftIcon={<ThumbsUp className="w-3.5 h-3.5" />}
+                        onClick={() => handleConfirm(rep.id)}
+                      >
+                        I can confirm ({rep.upvotes})
+                      </AnimatedButton>
+                    )}
+                    <AnimatedButton size="sm" variant="ghost" onClick={() => onSelectReport(rep)}>
+                      Details
+                    </AnimatedButton>
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-                  <div className="text-[#627586]">User-Submitted Water Depth</div>
-                  <div className="font-semibold text-[#102A43] mt-0.5">
-                    {selectedReport.depthUnknown || selectedReport.reportedDepthCm === null
-                      ? 'Not estimated ("I don’t know")'
-                      : `~${selectedReport.reportedDepthCm} cm (Unverified user estimate)`}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-                  <div className="text-[#627586]">Reported</div>
-                  <div className="font-mono font-semibold text-[#102A43] mt-0.5 tabular-nums">
-                    {formatRelativeIstTime(selectedReport.createdAt)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3">
-                  <div className="text-[#627586]">Vehicles Stalled</div>
-                  <div className="font-semibold text-[#102A43] mt-0.5">
-                    {selectedReport.vehicleStuck ? 'Yes (reported)' : 'No / Unspecified'}
-                  </div>
-                </div>
-              </div>
-
-              {selectedReport.corroborationReason && (
-                <div className="rounded-xl border border-[#D97706]/35 bg-[#FEF3C7]/65 p-3 text-xs text-[#92400E]">
-                  <strong>Corroboration Basis:</strong> {selectedReport.corroborationReason}
-                </div>
-              )}
-
-              <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs text-[#627586] space-y-1">
-                <div className="font-semibold text-[#102A43] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#176B70]" />
-                  <span>Privacy &amp; Verification Notice</span>
-                </div>
-                <p>
-                  Public detail views omit reporter identity and raw upload blobs. Community confirmations raise observation support counts cleanly; official operator verification is marked separately as OPERATOR VERIFIED.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#DCE4E9]">
-              <button
-                type="button"
-                disabled={
-                  confirmedReportIds.includes(selectedReport.id) ||
-                  ownServerIds.has(selectedReport.id) ||
-                  confirmBusyId === selectedReport.id
-                }
-                onClick={() => handleConfirm(selectedReport.id)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#176B70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#115256] disabled:opacity-50"
-              >
-                <ThumbsUp className="w-3.5 h-3.5" />
-                <span>
-                  {ownServerIds.has(selectedReport.id)
-                    ? 'Own Submission'
-                    : confirmedReportIds.includes(selectedReport.id)
-                    ? `Confirmed (${selectedReport.upvotes})`
-                    : `I can confirm this (${selectedReport.upvotes})`}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectReport(null)}
-                className="rounded-xl border border-[#DCE4E9] px-4 py-2 text-xs font-semibold text-[#102A43] hover:bg-[#F3F6F8]"
-              >
-                Close
-              </button>
-            </div>
-          </div>
+              </article>
+            );
+          })}
+          <p className="text-[11px] text-[var(--fg-secondary)]">
+            I can confirm is only for conditions you personally observed.
+          </p>
         </div>
       )}
     </div>

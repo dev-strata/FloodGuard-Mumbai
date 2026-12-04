@@ -1,5 +1,37 @@
 [
   {
+    "id": "395d5ec7-105b-40a9-be05-55c012ccdbde",
+    "action": "operator_login_failed",
+    "targetId": null,
+    "operatorRole": "unauthenticated",
+    "notes": "Invalid civic operator passcode attempt from 127.0.0.1.",
+    "createdAt": "2026-12-05T04:57:28.641342+05:30"
+  },
+  {
+    "id": "f27ddfe5-4c0c-4599-9cae-b06f38b23c58",
+    "action": "operator_login_failed",
+    "targetId": null,
+    "operatorRole": "unauthenticated",
+    "notes": "Invalid civic operator passcode attempt from 127.0.0.1.",
+    "createdAt": "2026-12-05T00:49:23.151924+05:30"
+  },
+  {
+    "id": "7aa9160d-1e7c-45ae-9fa4-9f2ca777f88b",
+    "action": "operator_login_failed",
+    "targetId": null,
+    "operatorRole": "unauthenticated",
+    "notes": "Invalid civic operator passcode attempt from 127.0.0.1.",
+    "createdAt": "2026-12-05T00:49:15.001599+05:30"
+  },
+  {
+    "id": "6c44b250-978b-496b-96a1-e12876978481",
+    "action": "operator_login_failed",
+    "targetId": null,
+    "operatorRole": "unauthenticated",
+    "notes": "Invalid civic operator passcode attempt from 127.0.0.1.",
+    "createdAt": "2026-12-05T00:49:09.078856+05:30"
+  },
+  {
     "id": "5b321ed0-82f1-42da-9fa9-7e0e27fe5e6a",
     "action": "operator_login_succeeded",
     "targetId": "operator_session",

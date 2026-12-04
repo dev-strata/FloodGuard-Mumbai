@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import automation, emergency, incidents, memory, notifications, reports, risk, routing, sensors
+from app.routers import automation, emergency, incidents, memory, notifications, reports, risk, routing, sensors, weather
 from app.services.audit import audit_store
 from app.services.incidents import incident_store
 from app.services.memory import memory_store
@@ -86,6 +86,7 @@ app.include_router(sensors.router)
 app.include_router(incidents.router)
 app.include_router(memory.router)
 app.include_router(automation.router)
+app.include_router(weather.router)
 app.include_router(notifications.router)
 
 

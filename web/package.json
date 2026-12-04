@@ -9,7 +9,8 @@
     "typecheck": "npx next typegen && tsc --noEmit",
     "start": "next start -p 3000",
     "lint": "next lint",
-    "test": "node --test src/lib/__tests__/weatherAndRouteState.test.mjs src/lib/__tests__/workspacePolling.test.mjs src/lib/__tests__/notificationCentre.test.mjs"
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "test": "node --test src/lib/__tests__/weatherAndRouteState.test.mjs src/lib/__tests__/workspacePolling.test.mjs src/lib/__tests__/notificationCentre.test.mjs src/lib/__tests__/labelsAndProvenance.test.mjs src/lib/__tests__/homeGaugeAndTide.test.mjs src/lib/__tests__/weatherIsolation.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

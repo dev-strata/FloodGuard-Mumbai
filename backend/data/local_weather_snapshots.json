@@ -11,11 +11,43 @@
     "past24hMm": 0.0,
     "next1hForecastMm": 0.0,
     "next6hForecastMm": 0.0,
-    "windSpeedKmh": 3.6,
-    "humidityPct": 73,
-    "fetchedAt": "2026-12-04T20:04:34.242214+05:30",
-    "dataTimestamp": "2026-12-04T20:00:00+05:30",
-    "validUntil": "2026-12-04T20:19:34.242214+05:30",
+    "hourlyNext6h": [
+      {
+        "offsetHours": 0,
+        "timeIso": "2026-12-05T04:00",
+        "rainMm": 0.0
+      },
+      {
+        "offsetHours": 1,
+        "timeIso": "2026-12-05T05:00",
+        "rainMm": 0.0
+      },
+      {
+        "offsetHours": 2,
+        "timeIso": "2026-12-05T06:00",
+        "rainMm": 0.0
+      },
+      {
+        "offsetHours": 3,
+        "timeIso": "2026-12-05T07:00",
+        "rainMm": 0.0
+      },
+      {
+        "offsetHours": 4,
+        "timeIso": "2026-12-05T08:00",
+        "rainMm": 0.0
+      },
+      {
+        "offsetHours": 5,
+        "timeIso": "2026-12-05T09:00",
+        "rainMm": 0.0
+      }
+    ],
+    "windSpeedKmh": 2.8,
+    "humidityPct": 81,
+    "fetchedAt": "2026-12-05T04:50:29.340858+05:30",
+    "dataTimestamp": "2026-12-05T04:45:00+05:30",
+    "validUntil": "2026-12-05T05:05:29.340858+05:30",
     "ageMinutes": 5,
     "timestampValid": true,
     "units": {
@@ -40,17 +72,49 @@
     "sourceType": "numerical_marine_model",
     "measurementType": "gridded_coastal_msl_model_not_tide_gauge",
     "licence": "CC BY 4.0 (Open-Meteo Marine Gridded Model)",
-    "seaLevelMslM": 1.37,
-    "provisionalChartDatumTideM": 3.92,
+    "seaLevelMslM": 0.39,
+    "provisionalChartDatumTideM": 2.94,
     "datumOffsetM": 2.55,
     "datumProvisional": true,
-    "tideTrend": "low",
-    "nextHighTideTime": "20:00 IST",
-    "nextHighTideM": 4.01,
+    "tideTrend": "rising",
+    "nextHighTideTime": "21:00 IST",
+    "nextHighTideM": 4.24,
+    "hourlyNext6h": [
+      {
+        "offsetHours": 0,
+        "timeIso": "2026-12-05T04:00",
+        "tideHeightM": 2.88
+      },
+      {
+        "offsetHours": 1,
+        "timeIso": "2026-12-05T05:00",
+        "tideHeightM": 3.17
+      },
+      {
+        "offsetHours": 2,
+        "timeIso": "2026-12-05T06:00",
+        "tideHeightM": 3.52
+      },
+      {
+        "offsetHours": 3,
+        "timeIso": "2026-12-05T07:00",
+        "tideHeightM": 3.8
+      },
+      {
+        "offsetHours": 4,
+        "timeIso": "2026-12-05T08:00",
+        "tideHeightM": 3.85
+      },
+      {
+        "offsetHours": 5,
+        "timeIso": "2026-12-05T09:00",
+        "tideHeightM": 3.61
+      }
+    ],
     "waveHeightM": 0.22,
-    "fetchedAt": "2026-12-04T20:04:34.337839+05:30",
-    "dataTimestamp": "2026-12-04T20:00:00+05:30",
-    "validUntil": "2026-12-04T20:19:34.337839+05:30",
+    "fetchedAt": "2026-12-05T04:50:29.692547+05:30",
+    "dataTimestamp": "2026-12-05T04:45:00+05:30",
+    "validUntil": "2026-12-05T05:05:29.692547+05:30",
     "ageMinutes": 5,
     "timestampValid": true,
     "units": {
@@ -62,7 +126,7 @@
       "lat": 18.96,
       "lng": 72.79
     },
-    "tideContextNote": "Provisional sea-level proxy (raw Open-Meteo MSL +1.37m + 2.55m context offset); NOT a calibrated Apollo Bunder / Colaba harmonic tide-gauge measurement.",
+    "tideContextNote": "Provisional sea-level proxy (raw Open-Meteo MSL +0.39m + 2.55m context offset); NOT a calibrated Apollo Bunder / Colaba harmonic tide-gauge measurement.",
     "missingInputs": [
       "official_colaba_apollo_bunder_tide_gauge"
     ],
