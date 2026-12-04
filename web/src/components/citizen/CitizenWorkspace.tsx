@@ -7,6 +7,7 @@ import {
   Bell,
   HelpCircle,
   Home,
+  MapPin,
   Navigation,
   PlusCircle,
   Shield,
@@ -397,113 +398,160 @@ export default function CitizenWorkspace() {
 
   return (
     <div
-      className={`min-h-screen bg-[#F3F6F8] text-[#172B3A] pb-24 md:pb-10 ${
+      className={`citizen-portal min-h-screen bg-[#F3F6F8] text-[#172B3A] pb-24 md:pb-10 ${
         prefs.textScale === 'large' ? 'text-[16px]' : 'text-[15px]'
       }`}
     >
       {/* Citizen Shell Header */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE4E9] bg-white/95 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="flex items-center gap-2.5 text-[#102A43] hover:opacity-90"
-            >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#102A43] text-white">
-                <Shield className="w-5 h-5" />
-              </span>
-              <div>
-                <div className="text-base font-bold leading-tight tracking-tight">
-                  FloodGuard <span className="text-[#176B70]">Mumbai</span>
+      <header className="citizen-header sticky top-0 z-30 border-b border-[#DCE4E9] bg-white/95 backdrop-blur">
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
+          <div className="citizen-topbar flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="flex items-center gap-3">
+              <Link
+                href="/"
+                className="citizen-brand flex items-center gap-2.5 text-[#102A43] hover:opacity-90"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#102A43] text-white">
+                  <Shield className="w-5 h-5" />
+                </span>
+                <div>
+                  <div className="text-base font-bold leading-tight tracking-tight">
+                    FloodGuard <span className="text-[#176B70]">Mumbai</span>
+                  </div>
+                  <div className="text-[11px] font-medium text-[#627586]">
+                    Know before you go
+                  </div>
                 </div>
-                <div className="text-[11px] font-medium text-[#627586]">
-                  Know before you go • Citizen Portal
+              </Link>
+              <span className="hidden sm:inline-flex items-center rounded-full border border-[#DCE4E9] bg-[#F8FAFB] px-2.5 py-1 text-[11px] font-semibold text-[#52606D]">
+                Citizen Portal
+              </span>
+            </div>
+
+            <div className="citizen-location hidden md:flex items-center gap-2 rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2">
+              <MapPin className="h-4 w-4 shrink-0 text-[#1677D2]" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-[#627586]">
+                  Current area
+                </div>
+                <div className="max-w-[200px] truncate text-xs font-semibold text-[#102A43]">
+                  {userLocation
+                    ? 'Device location active'
+                    : `${selectedArea.name} · Ward ${selectedArea.ward}`}
                 </div>
               </div>
-            </Link>
+            </div>
+
+            {/* Status & Primary Report CTA */}
+            <div className="citizen-actions flex items-center gap-1.5 sm:gap-2">
+              <div className="hidden lg:block">
+                <FreshnessIndicator
+                  telemetry={telemetry}
+                  offlineMode={offlineMode}
+                  health={systemHealth}
+                  apiReachable={!backendError}
+                  queuedCount={offlineQueue.length}
+                />
+              </div>
+
+              <NotificationBell
+                workspace="citizen"
+                variant="light"
+                offlineMode={offlineMode}
+                onOpenPreferences={() => setActiveTab('alerts')}
+                onNavigateNotification={(item: InAppNotificationItem) => {
+                  if (item.reportId) {
+                    const found = reports.find((r) => r.id === item.reportId) || null;
+                    if (found) setSelectedCommunityReport(found);
+                    setActiveTab('community');
+                  } else {
+                    setActiveTab('alerts');
+                  }
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => setOfflineMode((o) => !o)}
+                title="Toggle simulated offline mode to test local queue persistence"
+                aria-label={
+                  offlineMode ? 'Turn off offline simulation' : 'Turn on offline simulation'
+                }
+                aria-pressed={offlineMode}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs font-semibold min-h-[40px] ${
+                  offlineMode
+                    ? 'border-[#D69A35] bg-[#FDF5E6] text-[#85580A]'
+                    : 'border-[#DCE4E9] bg-white text-[#627586] hover:text-[#102A43]'
+                }`}
+              >
+                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {offlineMode ? 'Offline Sim' : 'Network On'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1677D2] px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#125FA8] shadow-sm min-h-[40px]"
+              >
+                <PlusCircle className="w-4 h-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Report flooding</span>
+                <span className="sm:hidden">Report</span>
+              </button>
+            </div>
           </div>
 
-          {/* Desktop Navigation */}
-          <nav aria-label="Citizen workspace navigation" className="hidden md:flex items-center gap-1">
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors min-h-[40px] ${
-                    active
-                      ? 'bg-[#102A43] text-white'
-                      : 'text-[#627586] hover:bg-[#F3F6F8] hover:text-[#102A43]'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.id === 'alerts' && publicIncidents.length > 0 && (
-                    <span className="ml-0.5 rounded-full bg-[#C65B50] px-1.5 py-0.5 text-[10px] font-mono text-white">
-                      {publicIncidents.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Status & Primary Report CTA */}
-          <div className="flex flex-wrap items-center gap-2">
-            <FreshnessIndicator
-              telemetry={telemetry}
-              offlineMode={offlineMode}
-              health={systemHealth}
-              apiReachable={!backendError}
-              queuedCount={offlineQueue.length}
-            />
-
-            <NotificationBell
-              workspace="citizen"
-              variant="light"
-              offlineMode={offlineMode}
-              onOpenPreferences={() => setActiveTab('alerts')}
-              onNavigateNotification={(item: InAppNotificationItem) => {
-                if (item.reportId) {
-                  const found = reports.find((r) => r.id === item.reportId) || null;
-                  if (found) setSelectedCommunityReport(found);
-                  setActiveTab('community');
-                } else {
-                  setActiveTab('alerts');
-                }
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => setOfflineMode((o) => !o)}
-              title="Toggle simulated offline mode to test local queue persistence"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold min-h-[36px] ${
-                offlineMode
-                  ? 'border-[#D69A35] bg-[#FDF5E6] text-[#85580A]'
-                  : 'border-[#DCE4E9] bg-white text-[#627586] hover:text-[#102A43]'
-              }`}
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{offlineMode ? 'Offline Sim' : 'Network On'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setReportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D69A35] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#102A43] hover:bg-[#C48926] shadow-sm min-h-[38px]"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Report Waterlogging</span>
-            </button>
+          <div className="citizen-mobile-location md:hidden flex items-center gap-2 border-t border-[#EEF2F5] py-2 text-xs text-[#52606D]">
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#1677D2]" aria-hidden="true" />
+            <span className="font-semibold text-[#102A43]">
+              {userLocation
+                ? 'Device location active'
+                : `${selectedArea.name} · Ward ${selectedArea.ward}`}
+            </span>
+            <span className="ml-auto text-[10px] font-medium uppercase tracking-wide text-[#627586]">
+              Citizen Portal
+            </span>
           </div>
         </div>
+
+        {/* Desktop Navigation */}
+        <nav
+          aria-label="Citizen workspace navigation"
+          className="citizen-navigation hidden md:flex items-center gap-1 mx-auto max-w-[1440px] px-4 sm:px-6 pb-2"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors min-h-[40px] ${
+                  active
+                    ? 'bg-[#102A43] text-white'
+                    : 'text-[#627586] hover:bg-[#F3F6F8] hover:text-[#102A43]'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+                {item.id === 'alerts' && publicIncidents.length > 0 && (
+                  <span className="ml-0.5 rounded-full bg-[#C65B50] px-1.5 py-0.5 text-[10px] font-mono text-white">
+                    {publicIncidents.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       {/* Main Content Container */}
-      <main className="mx-auto max-w-7xl px-4 sm:px-6 py-5 space-y-5">
+      <main
+        id="citizen-main"
+        className="citizen-main mx-auto max-w-[1440px] px-4 sm:px-6 py-5 space-y-5"
+      >
         <OfflineBanner
           offlineMode={offlineMode}
           isOfflineSnapshot={
@@ -667,7 +715,7 @@ export default function CitizenWorkspace() {
       {/* Fixed Mobile Bottom Navigation (5 Destinations) */}
       <nav
         aria-label="Mobile citizen bottom navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#DCE4E9] bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
+        className="citizen-mobile-navigation md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#DCE4E9] bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5">
           {NAV_ITEMS.map((item) => {
@@ -677,6 +725,7 @@ export default function CitizenWorkspace() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
                 className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-semibold min-h-[56px] ${
                   active ? 'text-[#176B70]' : 'text-[#627586]'
                 }`}

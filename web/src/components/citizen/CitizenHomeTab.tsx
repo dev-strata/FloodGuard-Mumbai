@@ -128,22 +128,25 @@ export default function CitizenHomeTab({
   return (
     <div className="space-y-6">
       {/* B. Local Situation Summary */}
-      <section className="rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-sm space-y-4">
+      <section
+        aria-label="Local flood overview"
+        className="citizen-overview rounded-2xl border border-[#DCE4E9] bg-white p-5 shadow-sm space-y-4"
+      >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-[#176B70]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[#1677D2]">
                 Selected Neighbourhood • Ward {selectedArea.ward}
               </span>
               <StatusBadge tone={freshnessTone} />
             </div>
             <h1 className="text-2xl font-bold text-[#102A43] tracking-tight">
-              {selectedArea.name}
+              Your local flood overview
             </h1>
             <p className="text-sm text-[#627586] max-w-2xl leading-relaxed">
               {nearestHotspot
-                ? `Closest monitored arterial corridor (${nearestHotspot.spot.name}, ${nearestHotspot.distKm.toFixed(1)} km away) is showing ${nearestHotspot.spot.riskCategory} modelled heuristic risk under ${telemetry?.source || 'current conditions'}.`
-                : 'Select a neighbourhood below or inspect roads on the map to review current heuristic flood screening.'}
+                ? `For ${selectedArea.name}: the closest monitored arterial corridor is ${nearestHotspot.spot.name}, ${nearestHotspot.distKm.toFixed(1)} km away. Its current modelled screening is ${nearestHotspot.spot.riskCategory} risk; this is an estimate, not a measured flood condition.`
+                : `Select a Mumbai neighbourhood or inspect the map to review current flood screening for ${selectedArea.name}.`}
             </p>
           </div>
 
@@ -405,7 +408,11 @@ export default function CitizenHomeTab({
             ))}
           </div>
 
-          <div className="h-[360px] md:h-[420px]">
+          <div
+            className="citizen-map h-[360px] md:h-[420px]"
+            role="region"
+            aria-label="Interactive neighbourhood flood map"
+          >
             <MapCanvas
               theme="light"
               role="citizen"

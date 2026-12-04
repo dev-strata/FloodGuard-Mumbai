@@ -74,6 +74,84 @@ input[type='range'].urban-slider::-webkit-slider-thumb {
   z-index: 5;
 }
 
+.citizen-portal {
+  --citizen-blue: #1677d2;
+  background: #f4f7fb;
+}
+
+.citizen-portal button,
+.citizen-portal a,
+.citizen-portal select,
+.citizen-portal input {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.citizen-portal :focus-visible {
+  outline: 3px solid rgb(22 119 210 / 60%);
+  outline-offset: 2px;
+}
+
+.citizen-portal .citizen-header {
+  box-shadow: 0 2px 10px rgb(16 42 67 / 4%);
+}
+
+.citizen-portal .citizen-location {
+  max-width: 260px;
+}
+
+.citizen-portal .citizen-navigation [aria-current='page'] {
+  box-shadow: 0 2px 6px rgb(16 42 67 / 16%);
+}
+
+.citizen-portal .citizen-overview {
+  border-color: #d7e5f1;
+  box-shadow: 0 5px 20px rgb(16 42 67 / 6%);
+}
+
+.citizen-portal .rounded-2xl.border {
+  box-shadow: 0 3px 14px rgb(16 42 67 / 4%);
+}
+
+.citizen-portal .citizen-map > div {
+  border-radius: 1rem;
+  box-shadow: 0 5px 18px rgb(16 42 67 / 8%);
+}
+
+.citizen-portal .citizen-mobile-navigation [aria-current='page'] {
+  color: var(--citizen-blue);
+  background: #eef6fd;
+  box-shadow: inset 0 2px 0 var(--citizen-blue);
+}
+
+.citizen-portal .citizen-actions > button:hover,
+.citizen-portal .citizen-actions > a:hover {
+  transform: translateY(-1px);
+}
+
+@media (max-width: 639px) {
+  .citizen-portal .citizen-main {
+    padding-top: 1rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .citizen-portal .citizen-overview {
+    padding: 1rem;
+  }
+
+  .citizen-portal .citizen-map {
+    height: 330px;
+  }
+
+  .citizen-portal .citizen-map > div {
+    border-radius: 0.875rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
