@@ -60,7 +60,7 @@ export default function LandingPage() {
               Select Your Operational Portal
             </h2>
             <p className="text-xs sm:text-sm text-[var(--fg-secondary)] max-w-2xl">
-              Each role operates with an independent session, dedicated authentication flow, and specialized dashboard. Choose a panel below to sign in or register.
+              Each role operates with an independent session and dedicated authentication gate. Citizens can sign in or register below; Emergency and Civic staff sign in with an operator passcode.
             </p>
           </div>
 
@@ -104,17 +104,11 @@ export default function LandingPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Link
-                  href="/auth?role=dispatch&mode=signin"
+                  href="/dispatch"
                   className="min-h-[44px] px-4 rounded-md bg-[var(--fg-portal-dispatch)] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
                 >
-                  <span>Sign In</span>
+                  <span>Operator Sign In</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-                <Link
-                  href="/auth?role=dispatch&mode=register"
-                  className="min-h-[44px] px-4 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-ink)] text-xs font-semibold inline-flex items-center hover:bg-[var(--fg-border)]/40 transition-colors"
-                >
-                  Register
                 </Link>
               </div>
             </div>
@@ -139,17 +133,11 @@ export default function LandingPage() {
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
               <Link
-                href="/auth?role=admin&mode=signin"
+                href="/admin"
                 className="min-h-[44px] px-4 rounded-md bg-[var(--fg-portal-admin)] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
               >
-                <span>Sign In</span>
+                <span>Operator Sign In</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-              <Link
-                href="/auth?role=admin&mode=register"
-                className="min-h-[44px] px-4 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-ink)] text-xs font-semibold inline-flex items-center hover:bg-[var(--fg-border)]/40 transition-colors"
-              >
-                Register
               </Link>
             </div>
           </div>

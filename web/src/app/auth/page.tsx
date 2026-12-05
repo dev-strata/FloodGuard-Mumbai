@@ -115,17 +115,11 @@ function PortalSelectorView() {
             </div>
             <div className="flex gap-2">
               <Link
-                href="/auth?role=dispatch&mode=signin"
+                href="/dispatch"
                 className="min-h-[44px] px-4 rounded-md bg-[var(--fg-portal-dispatch)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <span>Sign In</span>
+                <span>Operator Sign In</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-              <Link
-                href="/auth?role=dispatch&mode=register"
-                className="min-h-[44px] px-4 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-ink)] text-xs font-semibold inline-flex items-center"
-              >
-                Register
               </Link>
             </div>
           </div>
@@ -148,17 +142,11 @@ function PortalSelectorView() {
           </div>
           <div className="flex gap-2">
             <Link
-              href="/auth?role=admin&mode=signin"
+              href="/admin"
               className="min-h-[44px] px-4 rounded-md bg-[var(--fg-portal-admin)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <span>Sign In</span>
+              <span>Operator Sign In</span>
               <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-            <Link
-              href="/auth?role=admin&mode=register"
-              className="min-h-[44px] px-4 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-ink)] text-xs font-semibold inline-flex items-center"
-            >
-              Register
             </Link>
           </div>
         </div>
