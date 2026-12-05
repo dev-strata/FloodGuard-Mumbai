@@ -681,3 +681,71 @@ export async function simulatePumpAllocation(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+declare module '@shared/types' {
+  interface CitizenFloodReport {
+    trustScore?: number;
+    verificationTier?: 'VERIFIED' | 'PENDING_AUDIT' | 'UNVERIFIED';
+    trustBreakdown?: {
+      zoneConsensusPts: number;
+      photoIntegrityPts: number;
+      crossSignalPts: number;
+    };
+    trustFlags?: string[];
+  }
+
+  interface CreateReportPayload {
+    captureSource?: 'live_camera' | 'gallery' | 'none';
+    capturedAt?: string;
+  }
+}
+
+export interface RailCorridorStatus {
+  id: string;
+  name: string;
+  stations: string[];
+  status: string;
+  delayMinutes: number;
+  note?: string;
+}
+
+export interface RailStatusResponse {
+  status: 'LIVE' | 'STALE_CACHE' | 'FALLBACK';
+  live: boolean;
+  cached?: boolean;
+  provider: string;
+  updatedAt: string;
+  corridors: RailCorridorStatus[];
+  note?: string;
+}
+
+export interface TrafficIncidentItem {
+  id: string;
+  description: string;
+  from: string;
+  to: string;
+  delaySeconds?: number | null;
+  lengthMeters?: number | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface TrafficIncidentsResponse {
+  status: 'LIVE' | 'STALE_CACHE' | 'FALLBACK';
+  live: boolean;
+  cached?: boolean;
+  provider: string;
+  bbox: string;
+  updatedAt: string;
+  incidentCount: number;
+  incidents: TrafficIncidentItem[];
+  note?: string;
+}
+
+export async function fetchRailStatus(): Promise<RailStatusResponse> {
+  return fetchJson<RailStatusResponse>(`${API_BASE_URL}/api/rail/status`);
+}
+
+export async function fetchTrafficIncidents(): Promise<TrafficIncidentsResponse> {
+  return fetchJson<TrafficIncidentsResponse>(`${API_BASE_URL}/api/traffic/incidents`);
+}

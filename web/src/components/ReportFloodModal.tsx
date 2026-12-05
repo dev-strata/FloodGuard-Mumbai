@@ -69,6 +69,9 @@ export default function ReportFloodModal({
   const [description, setDescription] = useState('');
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoName, setPhotoName] = useState<string | null>(null);
+  const [captureSource, setCaptureSource] = useState<'live_camera' | 'gallery' | 'none'>('none');
+  const [capturedAt, setCapturedAt] = useState<string | null>(null);
+  const [submittedReport, setSubmittedReport] = useState<CitizenFloodReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shareWithProfile, setShareWithProfile] = useState(true);
   const [submitState, setSubmitState] = useState<'idle' | 'syncing' | 'submitted' | 'queued' | 'failed'>('idle');
@@ -81,6 +84,9 @@ export default function ReportFloodModal({
       setStep(1);
       setSubmitState('idle');
       setError(null);
+      setSubmittedReport(null);
+      setCaptureSource('none');
+      setCapturedAt(null);
       clientReportIdRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     }
   }, [open]);
@@ -109,10 +115,15 @@ export default function ReportFloodModal({
     );
   };
 
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    source: 'live_camera' | 'gallery'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setPhotoName(file.name);
+    setCaptureSource(source);
+    setCapturedAt(new Date().toISOString());
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') setPhotoPreview(reader.result);
@@ -139,6 +150,8 @@ export default function ReportFloodModal({
       depthUnknown: depthCm === null,
       description: description.trim(),
       photoBase64: photoPreview || undefined,
+      captureSource,
+      capturedAt: capturedAt || undefined,
     };
 
     try {
@@ -160,6 +173,7 @@ export default function ReportFloodModal({
         submittedAt: res.report.createdAt || new Date().toISOString(),
         synced: true,
       });
+      setSubmittedReport(res.report);
       setSubmitState('submitted');
       onReportCompleted({
         synced: true,
@@ -222,6 +236,30 @@ export default function ReportFloodModal({
                 : 'Your observation is queued locally and will sync automatically when connectivity returns.'}
             </p>
           </div>
+          {submitState === 'submitted' && submittedReport?.trustScore !== undefined && (
+            <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/60 p-3 text-xs space-y-1.5">
+              <div className="flex items-center justify-center gap-2">
+                <span className="font-semibold text-[var(--fg-ink)]">
+                  Trust Score: <span className="font-mono">{submittedReport.trustScore}/100</span>
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                    submittedReport.verificationTier === 'VERIFIED'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : submittedReport.verificationTier === 'PENDING_AUDIT'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {submittedReport.verificationTier === 'VERIFIED'
+                    ? 'Verified'
+                    : submittedReport.verificationTier === 'PENDING_AUDIT'
+                    ? 'Pending Audit'
+                    : 'Unverified'}
+                </span>
+              </div>
+            </div>
+          )}
           <Button variant="primary" onClick={onClose} className="w-full">
             Done
           </Button>
@@ -390,6 +428,10 @@ export default function ReportFloodModal({
 
               <DepthCalibratorCards value={depthCm} onChange={setDepthCm} />
 
+              <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 p-3 text-[11px] text-[var(--fg-secondary)] leading-relaxed">
+                Reports are cross-checked against ward consensus, rainfall, and live traffic/rail feeds. Rate limits apply and borderline reports go to operator audit before affecting dispatch.
+              </div>
+
               <div className="flex gap-2">
                 <Button
                   type="button"
@@ -458,35 +500,62 @@ export default function ReportFloodModal({
                 />
               </div>
 
-              <div className="rounded-xl border border-dashed border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <label className="inline-flex items-center gap-2 font-semibold text-[#0D9488] cursor-pointer">
+              <div className="rounded-xl border border-dashed border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 rounded-lg bg-[#0D9488] px-3 py-2 font-semibold text-white cursor-pointer hover:opacity-95">
                     <Camera className="w-4 h-4" />
-                    <span>{photoName ? photoName : 'Attach Optional Photo'}</span>
+                    <span>Take Live Photo (Camera)</span>
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={handlePhotoChange}
+                      capture="environment"
+                      onChange={(e) => handlePhotoChange(e, 'live_camera')}
                       className="hidden"
                     />
                   </label>
-                  {photoPreview && (
+
+                  <label className="inline-flex items-center gap-1 font-semibold text-[var(--fg-teal)] hover:underline cursor-pointer">
+                    <span>Upload from Gallery</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handlePhotoChange(e, 'gallery')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {photoPreview && (
+                  <div className="flex items-center justify-between gap-2 text-xs pt-1">
+                    <span className="truncate text-[var(--fg-ink)] font-medium">
+                      {photoName} ·{' '}
+                      <span className="text-[var(--fg-teal)]">
+                        {captureSource === 'live_camera' ? 'Live Camera' : 'Gallery'}
+                      </span>
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
                         setPhotoPreview(null);
                         setPhotoName(null);
+                        setCaptureSource('none');
+                        setCapturedAt(null);
                       }}
-                      className="text-[#DC2626] inline-flex items-center gap-1 text-[11px]"
+                      className="text-[#DC2626] inline-flex items-center gap-1 text-[11px] shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Remove
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
+
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#059669]">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   EXIF metadata auto-stripped for citizen privacy
                 </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 p-3 text-[11px] text-[var(--fg-secondary)] leading-relaxed">
+                Reports are cross-checked against ward consensus, rainfall, and live traffic/rail feeds. Rate limits apply and borderline reports go to operator audit before affecting dispatch.
               </div>
 
               <div className="flex gap-2">
@@ -528,6 +597,10 @@ export default function ReportFloodModal({
                   {error}
                 </div>
               )}
+
+              <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 p-3 text-[11px] text-[var(--fg-secondary)] leading-relaxed">
+                Reports are cross-checked against ward consensus, rainfall, and live traffic/rail feeds. Rate limits apply and borderline reports go to operator audit before affecting dispatch.
+              </div>
 
               <div className="flex gap-2">
                 <Button

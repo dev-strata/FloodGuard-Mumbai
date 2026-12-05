@@ -1,14 +1,22 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Car,
   Compass,
   MapPin,
   Navigation,
   ShieldAlert,
+  Train,
   X,
 } from 'lucide-react';
+import {
+  fetchRailStatus,
+  fetchTrafficIncidents,
+  type RailStatusResponse,
+  type TrafficIncidentsResponse,
+} from '@/lib/api';
 import {
   MUMBAI_HOSPITALS_META,
   MUMBAI_NEIGHBOURHOODS,
@@ -168,6 +176,25 @@ export default function CitizenTravelTab({
   onCloseExplain,
 }: CitizenTravelTabProps) {
   const [mapExpanded, setMapExpanded] = useState(true);
+  const [railStatus, setRailStatus] = useState<RailStatusResponse | null>(null);
+  const [trafficStatus, setTrafficStatus] = useState<TrafficIncidentsResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchRailStatus()
+      .then((res) => {
+        if (!cancelled) setRailStatus(res);
+      })
+      .catch(() => {});
+    fetchTrafficIncidents()
+      .then((res) => {
+        if (!cancelled) setTrafficStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const originValue = origin ? `${origin.lat},${origin.lng}` : '';
   const destValue = dest ? `${dest.lat},${dest.lng}` : '';
@@ -324,6 +351,80 @@ export default function CitizenTravelTab({
           >
             Compare Route Candidates
           </AnimatedButton>
+        </div>
+      </section>
+
+      {/* Mumbai Rail & Traffic Spillover Strip */}
+      <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Train className="w-4 h-4 text-[var(--fg-teal)] shrink-0" />
+            <h2 className="font-heading text-sm font-bold text-[var(--fg-ink)]">
+              Mumbai Rail &amp; Traffic Spillover
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+            <span
+              className={`rounded-full px-2 py-0.5 whitespace-nowrap ${
+                railStatus?.live
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              RAIL: {railStatus?.live ? 'LIVE' : railStatus?.status === 'STALE_CACHE' ? 'CACHED' : 'FALLBACK'}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 whitespace-nowrap ${
+                trafficStatus?.live
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              TRAFFIC: {trafficStatus?.live ? 'LIVE' : trafficStatus?.status === 'STALE_CACHE' ? 'CACHED' : 'FALLBACK'}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(railStatus?.corridors ?? [
+            { id: 'western', name: 'Western Line', status: 'normal', delayMinutes: 0, stations: [] },
+            { id: 'central', name: 'Central Line', status: 'normal', delayMinutes: 0, stations: [] },
+            { id: 'harbour', name: 'Harbour Line', status: 'normal', delayMinutes: 0, stations: [] },
+          ]).map((c) => {
+            const delayed = c.status !== 'normal' || c.delayMinutes > 0;
+            return (
+              <div
+                key={c.id}
+                className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)]/60 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="font-semibold text-[var(--fg-ink)] truncate">{c.name}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                    delayed
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {delayed ? (c.delayMinutes > 0 ? `+${c.delayMinutes}m` : c.status.toUpperCase()) : 'Normal'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-secondary)] pt-0.5">
+          <span className="inline-flex items-center gap-1.5">
+            <Car className="w-3.5 h-3.5 text-[var(--fg-teal)] shrink-0" />
+            <span>
+              Active road incidents:{' '}
+              <strong className="font-mono text-[var(--fg-ink)]">
+                {trafficStatus?.incidentCount ?? 0}
+              </strong>
+            </span>
+          </span>
+          <span className="text-[11px]">
+            Greater Mumbai corridor spillover context
+          </span>
         </div>
       </section>
 

@@ -272,7 +272,35 @@ export default function CitizenCommunityTab({
                       {getLabelEntry(rep.hazardType).label} • Ward {rep.ward || 'Mumbai'} • {distKm.toFixed(1)} km away
                     </div>
                   </div>
-                  <StatusBadge tone={evidenceToBadgeTone(rep.evidenceStatus)} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const tier =
+                        rep.verificationTier ??
+                        (rep.evidenceStatus === 'verified'
+                          ? 'VERIFIED'
+                          : rep.evidenceStatus === 'corroborated'
+                          ? 'PENDING_AUDIT'
+                          : 'UNVERIFIED');
+                      return (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                            tier === 'VERIFIED'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : tier === 'PENDING_AUDIT'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {tier === 'VERIFIED'
+                            ? 'Verified (75+)'
+                            : tier === 'PENDING_AUDIT'
+                            ? 'Pending Audit'
+                            : 'Unverified'}
+                        </span>
+                      );
+                    })()}
+                    <StatusBadge tone={evidenceToBadgeTone(rep.evidenceStatus)} />
+                  </div>
                 </div>
 
                 {rep.description && (

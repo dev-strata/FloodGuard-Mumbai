@@ -32,6 +32,9 @@ from app.services.supabase_db import (
     report_store,
 )
 from app.services.verification import (
+    attach_default_trust_fields,
+    cache_report_trust,
+    compute_report_trust_score,
     evaluate_corroboration_for_reports,
     evaluate_simulated_sensor_correlations,
 )
@@ -53,6 +56,8 @@ class CreateReportBody(BaseModel):
     description: str = Field(default="", max_length=500)
     vehicleStuck: bool = False
     photoBase64: str | None = Field(default=None, max_length=450000)
+    captureSource: Literal["live_camera", "gallery", "none"] = "none"
+    capturedAt: str | None = Field(default=None, max_length=64)
 
     @field_validator("locationName", "description")
     @classmethod
@@ -111,7 +116,10 @@ async def list_public_reports(
 ):
     """Public sanitised report feed: omits operator_notes, internal history, clientReportId, creator hashes, and raw photo URLs."""
     _ensure_device_cookie(request, response, fg_device_token)
-    reports = report_store.list_active_reports(include_closed=False, include_operator_details=False)
+    reports = [
+        attach_default_trust_fields(r)
+        for r in report_store.list_active_reports(include_closed=False, include_operator_details=False)
+    ]
     out: dict = {"reports": reports}
     if include_simulated:
         sensors = sensor_store.list_active_sensors()
@@ -151,7 +159,8 @@ async def track_citizen_reports(
         )
 
     try:
-        return {"reports": report_store.track_reports_by_ids(verified_ids)}
+        tracked = [attach_default_trust_fields(r) for r in report_store.track_reports_by_ids(verified_ids)]
+        return {"reports": tracked}
     except DatabasePersistenceError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -162,7 +171,10 @@ async def track_citizen_reports(
 @router.get("/reports/admin", dependencies=[Depends(require_operator)])
 async def list_admin_reports(include_closed: bool = Query(default=False)):
     """Operator-only report list with full audit history, notes, and simulated scenario correlation overlays."""
-    reports = report_store.list_active_reports(include_closed=include_closed, include_operator_details=True)
+    reports = [
+        attach_default_trust_fields(r)
+        for r in report_store.list_active_reports(include_closed=include_closed, include_operator_details=True)
+    ]
     sensors = sensor_store.list_active_sensors()
     return {
         "reports": reports,
@@ -179,9 +191,10 @@ async def create_report(
     notify_client_hash: str | None = Depends(optional_notify_client),
 ):
     creator_hash = _ensure_device_cookie(request, response, fg_device_token)
+    active_before = report_store.list_active_reports(include_operator_details=True)
     try:
         record, deduplicated = report_store.create_report(
-            body.model_dump(),
+            body.model_dump(exclude={"captureSource", "capturedAt"}),
             creator_token_hash=creator_hash,
             creator_notify_hash=notify_client_hash,
         )
@@ -219,6 +232,16 @@ async def create_report(
 
     sanitized = report_store._normalize_record(record, include_operator_details=False)
     sanitized["clientReportId"] = record.get("clientReportId")
+    trust_data = await compute_report_trust_score(
+        {**sanitized, "id": record["id"], "creatorTokenHash": creator_hash},
+        active_reports=active_before,
+        reporter_id=creator_hash,
+        capture_source=body.captureSource,
+        captured_at=body.capturedAt,
+        photo_base64=body.photoBase64,
+    )
+    cache_report_trust(record["id"], trust_data)
+    sanitized.update(trust_data)
     tracking_token = create_report_tracking_token(record["id"])
     if not deduplicated:
         outbox_store.enqueue_event(
@@ -274,7 +297,7 @@ async def transition_report_status(report_id: str, body: TransitionReportBody):
             "operationalStatus": updated.get("operationalStatus"),
         },
     )
-    return {"report": updated}
+    return {"report": attach_default_trust_fields(updated)}
 
 
 @router.post("/reports/{report_id}/upvote", dependencies=[Depends(require_citizen_or_operator), Depends(rate_limit_reports)])
@@ -315,4 +338,4 @@ async def upvote_report(
                 "evidenceStatus": updated.get("evidenceStatus"),
             },
         )
-    return {"report": updated}
+    return {"report": attach_default_trust_fields(updated)}

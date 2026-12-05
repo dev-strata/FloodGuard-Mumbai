@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # Configurable hospital & ambulance screening threshold (0-100 risk index)
     ambulance_max_screening_risk: float = 64.0
 
+    # Optional external traffic & suburban rail feeds (empty = deterministic fallback)
+    tomtom_api_key: str = ""
+    railcore_api_key: str = ""
+
 
 settings = Settings()
 

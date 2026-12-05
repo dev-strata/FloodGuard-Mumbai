@@ -652,3 +652,297 @@ def map_closures_and_incidents_to_graph(
 ) -> dict[Any, dict[str, Any]]:
     per_edge, _amb = map_closures_and_incidents_with_ambiguity(g, reports, incidents, max_snap_m=max_snap_m)
     return per_edge
+
+
+# ---------------------------------------------------------------------------
+# Multi-Signal Zone Verification Engine (0-100) + pHash Duplicate Blocking
+# ---------------------------------------------------------------------------
+
+import base64
+import hashlib
+import io
+from collections import Counter
+
+_RECENT_PHOTO_HASHES: list[dict[str, Any]] = []
+_TRUST_SCORE_CACHE: dict[str, dict[str, Any]] = {}
+_PHASH_MAX_HAMMING = 6
+_PHASH_HISTORY_LIMIT = 300
+
+
+def _decode_photo_bytes(photo_base64: str | None) -> bytes | None:
+    if not photo_base64 or not isinstance(photo_base64, str):
+        return None
+    raw = photo_base64.strip()
+    if not raw:
+        return None
+    if "," in raw and raw.startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    try:
+        return base64.b64decode(raw, validate=False)
+    except Exception:
+        return None
+
+
+def _compute_image_fingerprint(img_bytes: bytes) -> tuple[int | None, str]:
+    """Compute 64-bit dHash with Pillow; fall back safely to SHA-256 if Pillow is unavailable."""
+    sha = hashlib.sha256(img_bytes).hexdigest()
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(io.BytesIO(img_bytes)) as img:
+            gray = img.convert("L").resize((9, 8))
+            pixels = list(gray.getdata())
+        bits = 0
+        for row in range(8):
+            offset = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
+        return bits, sha
+    except Exception:
+        return None, sha
+
+
+def _salted_reporter_hash(raw_identifier: str) -> str:
+    return hashlib.sha256(f"fg-mumbai-quorum:{raw_identifier}".encode("utf-8")).hexdigest()[:24]
+
+
+def _severity_bucket(report: dict[str, Any]) -> str:
+    sev = str(report.get("severity") or "").lower().strip()
+    if sev in ("high", "critical", "severe"):
+        return "high"
+    if sev in ("moderate", "medium"):
+        return "moderate"
+    if sev in ("low", "minor"):
+        return "low"
+    depth = report.get("reportedDepthCm")
+    if isinstance(depth, (int, float)):
+        if depth >= 35:
+            return "high"
+        if depth >= 15:
+            return "moderate"
+    ht = str(report.get("hazardType") or "waterlogging")
+    return "high" if ht in ("subway_flood", "road_closure") else "moderate"
+
+
+def attach_default_trust_fields(report: dict[str, Any]) -> dict[str, Any]:
+    """Ensure every report includes trust fields, using cached scores or graceful defaults."""
+    rep_id = str(report.get("id") or "")
+    cached = _TRUST_SCORE_CACHE.get(rep_id)
+    if cached:
+        return {**report, **cached}
+    if "trustScore" in report and "verificationTier" in report and "trustBreakdown" in report:
+        return report
+
+    ev = str(report.get("evidenceStatus") or "reported")
+    if ev == "verified":
+        score, tier = 82, "VERIFIED"
+    elif ev == "corroborated":
+        score, tier = 60, "PENDING_AUDIT"
+    else:
+        score, tier = 28, "UNVERIFIED"
+    return {
+        **report,
+        "trustScore": report.get("trustScore", score),
+        "verificationTier": report.get("verificationTier", tier),
+        "trustBreakdown": report.get(
+            "trustBreakdown",
+            {"zoneConsensusPts": 8, "photoIntegrityPts": 10, "crossSignalPts": max(0, score - 18)},
+        ),
+        "trustFlags": report.get("trustFlags", []),
+    }
+
+
+def cache_report_trust(report_id: str, trust_data: dict[str, Any]) -> None:
+    if report_id:
+        _TRUST_SCORE_CACHE[report_id] = trust_data
+
+
+async def compute_report_trust_score(
+    report: dict[str, Any],
+    *,
+    active_reports: list[dict[str, Any]] | None = None,
+    reporter_id: str | None = None,
+    capture_source: str = "none",
+    captured_at: str | None = None,
+    photo_base64: str | None = None,
+    rainfall_mm_hr: float | None = None,
+    traffic_snapshot: dict[str, Any] | None = None,
+    rail_snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute Multi-Signal Zone Verification Trust Score (0-100) for a citizen flood report."""
+    now = datetime.now(IST)
+    trust_flags: list[str] = []
+
+    lat = float(report.get("lat", 19.0760))
+    lng = float(report.get("lng", 72.8777))
+    ward = str(report.get("ward") or "").strip().upper()
+    loc_name = str(report.get("locationName") or "").lower()
+    report_id = str(report.get("id") or "")
+
+    # 1. Zone Consensus / Crowd Quorum (40 pts max)
+    own_raw = reporter_id or str(report.get("creatorTokenHash") or report.get("clientReportId") or report_id or "anon")
+    own_hash = _salted_reporter_hash(own_raw)
+    own_sev = _severity_bucket(report)
+
+    quorum_by_reporter: dict[str, str] = {own_hash: own_sev}
+    for other in (active_reports or []):
+        if str(other.get("operationalStatus") or "active") == "resolved":
+            continue
+        if str(other.get("evidenceStatus") or "reported") == "rejected":
+            continue
+        o_time = _parse_ts(str(other.get("createdAt") or ""), now)
+        if abs((now - o_time).total_seconds()) > 30 * 60:
+            continue
+        o_ward = str(other.get("ward") or "").strip().upper()
+        o_lat = float(other.get("lat", 0.0))
+        o_lng = float(other.get("lng", 0.0))
+        same_ward = bool(ward and o_ward and ward == o_ward)
+        within_500m = _geodesic_m(lat, lng, o_lat, o_lng) <= 500.0
+        if not (same_ward or within_500m):
+            continue
+        o_raw = str(
+            other.get("creatorTokenHash")
+            or other.get("clientReportId")
+            or other.get("id")
+            or ""
+        )
+        if not o_raw:
+            continue
+        o_hash = _salted_reporter_hash(o_raw)
+        if o_hash not in quorum_by_reporter:
+            quorum_by_reporter[o_hash] = _severity_bucket(other)
+
+    unique_count = len(quorum_by_reporter)
+    sev_counts = Counter(quorum_by_reporter.values())
+    top_sev_count = sev_counts.most_common(1)[0][1] if sev_counts else 1
+    agreement_ratio = top_sev_count / max(1, unique_count)
+    matching_own = sev_counts.get(own_sev, 1)
+
+    if unique_count >= 4 or (unique_count >= 3 and agreement_ratio >= 0.70):
+        zone_consensus_pts = 40
+        trust_flags.append("CROWD_CORROBORATED")
+    elif unique_count >= 2 and matching_own >= 2:
+        zone_consensus_pts = 26
+    else:
+        zone_consensus_pts = 8
+
+    # 2. Photo & Metadata Integrity (25 pts max)
+    in_mumbai = 18.85 <= lat <= 19.35 and 72.70 <= lng <= 73.05
+    cap_dt = _parse_ts(captured_at, now) if captured_at else now
+    is_recent = abs((now - cap_dt).total_seconds()) <= 30 * 60
+    geofence_recency_pts = 10 if (in_mumbai and is_recent) else 0
+    live_cam_pts = 0
+    if capture_source == "live_camera":
+        live_cam_pts = 5
+        trust_flags.append("LIVE_CAMERA_CAPTURE")
+
+    phash_pts = 0
+    duplicate_photo = False
+    img_bytes = _decode_photo_bytes(photo_base64 or report.get("photoBase64"))
+    if img_bytes:
+        dhash, sha = _compute_image_fingerprint(img_bytes)
+        for prev in _RECENT_PHOTO_HASHES:
+            if report_id and prev.get("reportId") == report_id:
+                continue
+            prev_dhash = prev.get("dhash")
+            if dhash is not None and prev_dhash is not None:
+                if (dhash ^ prev_dhash).bit_count() <= _PHASH_MAX_HAMMING:
+                    duplicate_photo = True
+                    break
+            elif prev.get("sha") == sha:
+                duplicate_photo = True
+                break
+
+        if duplicate_photo:
+            trust_flags.append("DUPLICATE_PHOTO_DETECTED")
+        else:
+            phash_pts = 10
+            _RECENT_PHOTO_HASHES.append({"reportId": report_id, "dhash": dhash, "sha": sha})
+            if len(_RECENT_PHOTO_HASHES) > _PHASH_HISTORY_LIMIT:
+                del _RECENT_PHOTO_HASHES[0]
+
+    photo_integrity_pts = 0 if duplicate_photo else min(25, geofence_recency_pts + live_cam_pts + phash_pts)
+
+    # 3. Cross-Signal Corroboration (35 pts max)
+    rain_pts = 0
+    rain_val = rainfall_mm_hr
+    if rain_val is None:
+        try:
+            from app.services.weather_tide import resolve_telemetry
+
+            telem = await resolve_telemetry()
+            raw_rain = telem.get("rainfallMmHr")
+            rain_val = float(raw_rain) if raw_rain is not None else None
+        except Exception:
+            rain_val = None
+
+    if rain_val is not None:
+        if rain_val >= 40.0:
+            rain_pts = 20
+        elif rain_val >= 15.0:
+            rain_pts = 15
+        elif rain_val <= 0.0:
+            rain_pts = 0
+            trust_flags.append("DRY_WEATHER_MISMATCH")
+
+    traffic_pts = 0
+    t_snap = traffic_snapshot
+    if t_snap is None:
+        try:
+            from app.routers.traffic import get_traffic_incidents_snapshot
+
+            t_snap = await get_traffic_incidents_snapshot()
+        except Exception:
+            t_snap = {"incidents": []}
+    for inc in (t_snap or {}).get("incidents", []) or []:
+        i_lat, i_lng = inc.get("lat"), inc.get("lng")
+        if isinstance(i_lat, (int, float)) and isinstance(i_lng, (int, float)):
+            if _geodesic_m(lat, lng, float(i_lat), float(i_lng)) <= 1500.0:
+                traffic_pts = 10
+                break
+        text_blob = f"{inc.get('from', '')} {inc.get('to', '')} {inc.get('description', '')}".lower()
+        if loc_name and any(tok in text_blob for tok in loc_name.split()[:2] if len(tok) > 3):
+            traffic_pts = 10
+            break
+
+    rail_pts = 0
+    r_snap = rail_snapshot
+    if r_snap is None:
+        try:
+            from app.routers.rail import get_rail_status_snapshot
+
+            r_snap = await get_rail_status_snapshot()
+        except Exception:
+            r_snap = {"corridors": []}
+    for corr in (r_snap or {}).get("corridors", []) or []:
+        c_status = str(corr.get("status") or "normal").lower()
+        delay_min = int(corr.get("delayMinutes") or 0)
+        if c_status != "normal" or delay_min > 0:
+            stations = [str(s).lower() for s in (corr.get("stations") or [])]
+            if not loc_name or any(st in loc_name for st in stations) or c_status in ("disrupted", "suspended", "delayed"):
+                rail_pts = 5
+                break
+
+    cross_signal_pts = min(35, rain_pts + traffic_pts + rail_pts)
+
+    total_score = min(100, max(0, zone_consensus_pts + photo_integrity_pts + cross_signal_pts))
+    if duplicate_photo:
+        total_score = min(total_score, 35)
+
+    if total_score >= 75:
+        tier = "VERIFIED"
+    elif total_score >= 45:
+        tier = "PENDING_AUDIT"
+    else:
+        tier = "UNVERIFIED"
+
+    return {
+        "trustScore": total_score,
+        "verificationTier": tier,
+        "trustBreakdown": {
+            "zoneConsensusPts": zone_consensus_pts,
+            "photoIntegrityPts": photo_integrity_pts,
+            "crossSignalPts": cross_signal_pts,
+        },
+        "trustFlags": trust_flags,
+    }

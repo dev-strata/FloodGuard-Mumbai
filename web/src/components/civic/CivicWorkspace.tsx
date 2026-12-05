@@ -1017,6 +1017,56 @@ export default function CivicWorkspace() {
                         </div>
                       )}
 
+                      {(() => {
+                        const breakdown = selectedReport.trustBreakdown ?? {
+                          zoneConsensusPts: selectedReport.evidenceStatus === 'verified' ? 26 : 8,
+                          photoIntegrityPts: 10,
+                          crossSignalPts: 10,
+                        };
+                        const flags = selectedReport.trustFlags ?? [];
+                        const FLAG_LABELS: Record<string, string> = {
+                          DUPLICATE_PHOTO_DETECTED: 'Duplicate Photo Blocked',
+                          DRY_WEATHER_MISMATCH: 'Dry Weather Mismatch',
+                          CROWD_CORROBORATED: 'Crowd Corroborated',
+                          LIVE_CAMERA_CAPTURE: 'Live Camera Capture',
+                        };
+                        return (
+                          <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[#102A43]">
+                                Multi-Signal Trust Breakdown
+                              </span>
+                              <span className="font-mono font-bold text-[#0D9488]">
+                                Score {selectedReport.trustScore ?? 28}/100
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2 text-[11px] font-mono text-[#475569]">
+                              <span>Zone Consensus: {breakdown.zoneConsensusPts}/40</span>
+                              <span>·</span>
+                              <span>Photo Integrity: {breakdown.photoIntegrityPts}/25</span>
+                              <span>·</span>
+                              <span>Cross-Signal: {breakdown.crossSignalPts}/35</span>
+                            </div>
+                            {flags.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {flags.map((flag) => (
+                                  <span
+                                    key={flag}
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                      flag === 'DUPLICATE_PHOTO_DETECTED' || flag === 'DRY_WEATHER_MISMATCH'
+                                        ? 'bg-red-100 text-red-800'
+                                        : 'bg-emerald-100 text-emerald-800'
+                                    }`}
+                                  >
+                                    {FLAG_LABELS[flag] || humanizeInternalKey(flag)}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-4 space-y-3">
                         <label className="block text-xs font-semibold text-[#102A43]">
                           Operator Verification Reason / Audit Note (Mandatory to Dismiss)
