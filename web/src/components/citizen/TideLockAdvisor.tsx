@@ -52,13 +52,13 @@ export function TideLockAdvisor({ telemetry, offlineMode = false }: TideLockAdvi
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          <div className="flex flex-nowrap gap-2.5 overflow-x-auto snap-x pb-1 sm:grid sm:grid-cols-6 sm:gap-2 sm:overflow-visible sm:pb-0">
             {slots.map((slot) => {
               const elevated = isTideLockOverlapSlot(slot);
               return (
                 <div
                   key={slot.label}
-                  className={`rounded-md p-2.5 text-xs space-y-1.5 ${
+                  className={`min-w-[112px] shrink-0 snap-start sm:min-w-0 sm:shrink rounded-md p-2.5 text-xs space-y-1.5 ${
                     elevated
                       ? 'bg-[var(--fg-amber-tint)] text-[var(--fg-amber-ink)]'
                       : 'bg-[var(--fg-subtle)] text-[var(--fg-ink)]'

@@ -241,37 +241,42 @@ export function EastWestCrossingMonitor({
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <AnimatedButton
-                    size="sm"
-                    variant="secondary"
-                    leftIcon={<MapPin className="w-3.5 h-3.5" />}
-                    onClick={() => onInspectOnMap(item.lat, item.lng)}
-                  >
-                    Inspect on map
-                  </AnimatedButton>
-                  {item.alternativeAvailableInGraph && item.alternativeConnector && (
+                <div className="space-y-2 pt-1 sm:flex sm:flex-wrap sm:items-center sm:gap-2 sm:space-y-0">
+                  <div className="grid grid-cols-2 gap-2 sm:contents">
                     <AnimatedButton
                       size="sm"
-                      variant="ghost"
-                      leftIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
-                      onClick={() =>
-                        onInspectOnMap(
-                          item.alternativeConnector!.lat,
-                          item.alternativeConnector!.lng,
-                          item.alternativeConnector!.edgeId
-                        )
-                      }
+                      variant="secondary"
+                      className="w-full justify-center sm:w-auto"
+                      leftIcon={<MapPin className="w-3.5 h-3.5" />}
+                      onClick={() => onInspectOnMap(item.lat, item.lng)}
                     >
-                      Inspect elevated
+                      Inspect on map
                     </AnimatedButton>
-                  )}
+                    {item.alternativeAvailableInGraph && item.alternativeConnector && (
+                      <AnimatedButton
+                        size="sm"
+                        variant="ghost"
+                        className="w-full justify-center sm:w-auto"
+                        leftIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                        onClick={() =>
+                          onInspectOnMap(
+                            item.alternativeConnector!.lat,
+                            item.alternativeConnector!.lng,
+                            item.alternativeConnector!.edgeId
+                          )
+                        }
+                      >
+                        Inspect elevated
+                      </AnimatedButton>
+                    )}
+                  </div>
                   {item.alternativeAvailableInGraph &&
                     item.alternativeConnector &&
                     onRouteViaAlternate && (
                       <MotionButton
                         size="sm"
                         variant="primary"
+                        className="w-full justify-center sm:w-auto"
                         trailingArrow
                         onClick={() =>
                           onRouteViaAlternate(

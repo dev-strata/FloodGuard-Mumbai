@@ -258,6 +258,7 @@ export default function CitizenAlertsTab({
           <SegmentedTabs
             ariaLabel="Alert categories"
             layoutId="alerts-category-tabs"
+            className="!flex !flex-nowrap gap-2 overflow-x-auto pb-1 w-full sm:w-auto [&>button]:shrink-0 [&>button]:whitespace-nowrap"
             value={activeCat}
             onChange={(v) => setActiveCat(v as AlertCategoryTab)}
             items={[

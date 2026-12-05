@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Map as MapIcon,
   Navigation,
+  Radio,
   RefreshCw,
   Search,
   UserPlus,
@@ -47,6 +48,7 @@ import {
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
+  ingestSimulatedSensor,
   loginOperator,
   logoutOperator,
   transitionIncident,
@@ -61,6 +63,7 @@ import MapCanvas, {
 } from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
 import VolunteerRegistration from '@/components/VolunteerRegistration';
+import { VirtualIoTSensorPanel } from '../civic/VirtualIoTSensorPanel';
 import OperatorShell, { type OperatorNavItem } from '@/components/operator/OperatorShell';
 import {
   EmptyState,
@@ -192,6 +195,7 @@ export default function EmergencyWorkspace() {
 
   // Map inspection
   const [layers, setLayers] = useState<MapLayerVisibility>(DEFAULT_LAYER_VISIBILITY);
+  const [showVirtualIoT, setShowVirtualIoT] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<{
     lat: number;
     lng: number;
@@ -226,7 +230,7 @@ export default function EmergencyWorkspace() {
       setAuthenticated(true);
       setApiReachable(true);
 
-      const q = { offlineMode, includeSimulated: false };
+      const q = { offlineMode, includeSimulated: layers.simulated || showVirtualIoT };
       const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes] =
         await Promise.all([
           fetchRiskGrid(q),
@@ -269,7 +273,7 @@ export default function EmergencyWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [offlineMode, selectedIncident]);
+  }, [offlineMode, selectedIncident, layers.simulated, showVirtualIoT]);
 
   useEffect(() => {
     if (
@@ -1287,32 +1291,63 @@ export default function EmergencyWorkspace() {
                   Community coordination prototype — not official BMC/NDRF/108 dispatch
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                {(
-                  [
-                    ['modelledRisk', 'Modelled Risk'],
-                    ['reports', 'Citizen Reports'],
-                    ['corroborated', 'Corroborated'],
-                    ['verifiedIncidents', 'Verified Incidents'],
-                    ['facilities', 'Hospitals & Screening Zones'],
-                    ['unknownCoverage', 'Unknown Drainage'],
-                    ['simulated', 'Simulated Overlays'],
-                  ] as Array<[keyof MapLayerVisibility, string]>
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setLayers((prev) => ({ ...prev, [k]: !prev[k] }))}
-                    className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
-                      layers[k]
-                        ? 'border-[#0C2334] bg-[#0C2334] text-white'
-                        : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['modelledRisk', 'Modelled Risk'],
+                      ['reports', 'Citizen Reports'],
+                      ['corroborated', 'Corroborated'],
+                      ['verifiedIncidents', 'Verified Incidents'],
+                      ['facilities', 'Hospitals & Screening Zones'],
+                      ['unknownCoverage', 'Unknown Drainage'],
+                      ['simulated', 'Simulated Overlays'],
+                    ] as Array<[keyof MapLayerVisibility, string]>
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setLayers((prev) => ({ ...prev, [k]: !prev[k] }))}
+                      className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
+                        layers[k]
+                          ? 'border-[#0C2334] bg-[#0C2334] text-white'
+                          : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVirtualIoT((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setLayers((l) => (l.simulated ? l : { ...l, simulated: true }));
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
+                    showVirtualIoT
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Stream Virtual IoT Spike</span>
+                </button>
               </div>
+              {showVirtualIoT && (
+                <VirtualIoTSensorPanel
+                  onTriggerReading={async (reading) => {
+                    await ingestSimulatedSensor(reading);
+                    setLayers((prev) => (prev.simulated ? prev : { ...prev, simulated: true }));
+                    await refreshWorld();
+                  }}
+                />
+              )}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-8 h-[560px]">
                   <MapCanvas

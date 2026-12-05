@@ -11,6 +11,7 @@ import {
   MapPin,
   MessageSquareWarning,
   Navigation,
+  Radio,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import type {
   HotspotStatus,
   PublicIncidentSummary,
   RiskGridResponse,
+  SimulatedSensorReading,
   TelemetryCondition,
 } from '@shared/types';
 import MapCanvas, {
@@ -55,6 +57,7 @@ interface CitizenHomeTabProps {
   riskGrid: RiskGridResponse | null;
   hotspots: HotspotStatus[];
   crossings?: CrossingComparisonItem[];
+  simulatedSensors?: SimulatedSensorReading[];
   reports: CitizenFloodReport[];
   publicIncidents: PublicIncidentSummary[];
   submittedHistory: SubmittedReportRecord[];
@@ -83,6 +86,7 @@ export default function CitizenHomeTab({
   riskGrid,
   hotspots,
   crossings = [],
+  simulatedSensors = [],
   reports,
   publicIncidents,
   submittedHistory,
@@ -136,6 +140,61 @@ export default function CitizenHomeTab({
       transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
       className="space-y-5"
     >
+      {simulatedSensors.length > 0 && (() => {
+        const topSpike = [...simulatedSensors].sort((a, b) => b.depthCm - a.depthCm)[0];
+        const critical = topSpike.depthCm > 35;
+        return (
+          <div
+            role="status"
+            className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+              critical
+                ? 'border-red-500/40 bg-red-500/10 text-red-900 dark:text-red-200'
+                : 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span
+                  className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                    critical ? 'bg-red-500' : 'bg-amber-500'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                    critical ? 'bg-red-600' : 'bg-amber-500'
+                  }`}
+                />
+              </span>
+              <Radio className="w-4 h-4 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider mr-2">
+                  SIMULATED IOT STREAM · DEMO
+                </span>
+                <span className="font-semibold">
+                  {topSpike.locationName} ({Math.round(topSpike.depthCm)} cm)
+                </span>
+                {simulatedSensors.length > 1 && (
+                  <span className="ml-1.5 opacity-80">
+                    +{simulatedSensors.length - 1} more
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                document
+                  .getElementById('citizen-east-west-crossings')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+            >
+              East–West Crossings →
+            </button>
+          </div>
+        );
+      })()}
+
       {/* 1. HERO CARD */}
       <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -156,7 +215,7 @@ export default function CitizenHomeTab({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full md:w-auto flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
             <select
               aria-label="Select Mumbai neighbourhood"
               value={selectedArea.id}
@@ -164,7 +223,7 @@ export default function CitizenHomeTab({
                 onSelectNeighbourhood(e.target.value);
                 setMapCenterOverride(null);
               }}
-              className="min-h-[44px] rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 text-xs font-semibold text-[var(--fg-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
+              className="w-full md:w-auto min-h-[44px] rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 text-xs font-semibold text-[var(--fg-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
             >
               {MUMBAI_NEIGHBOURHOODS.map((n) => (
                 <option key={n.id} value={n.id}>
@@ -173,30 +232,32 @@ export default function CitizenHomeTab({
               ))}
             </select>
 
-            <AnimatedButton
-              variant="secondary"
-              size="sm"
-              leftIcon={<Compass className="w-4 h-4" />}
-              onClick={onLocateMe}
-            >
-              Use GPS
-            </AnimatedButton>
+            <div className="grid grid-cols-2 gap-2 md:contents">
+              <AnimatedButton
+                variant="secondary"
+                size="sm"
+                className="w-full justify-center md:w-auto"
+                leftIcon={<Compass className="w-4 h-4" />}
+                onClick={onLocateMe}
+              >
+                Use GPS
+              </AnimatedButton>
 
-            <Popover
-              align="right"
-              trigger={({ open, toggle, ref }) => (
-                <button
-                  ref={ref}
-                  type="button"
-                  aria-expanded={open}
-                  onClick={toggle}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 text-xs font-semibold text-[var(--fg-ink)] hover:bg-[var(--fg-border)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
-                >
-                  <span>Data quality: {dataQualityLevel}</span>
-                  <Info className="w-3.5 h-3.5 text-[var(--fg-teal)]" />
-                </button>
-              )}
-            >
+              <Popover
+                align="right"
+                trigger={({ open, toggle, ref }) => (
+                  <button
+                    ref={ref}
+                    type="button"
+                    aria-expanded={open}
+                    onClick={toggle}
+                    className="w-full justify-center md:w-auto min-h-[44px] inline-flex items-center gap-1.5 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 text-xs font-semibold text-[var(--fg-ink)] hover:bg-[var(--fg-border)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
+                  >
+                    <span>Data quality: {dataQualityLevel}</span>
+                    <Info className="w-3.5 h-3.5 text-[var(--fg-teal)]" />
+                  </button>
+                )}
+              >
               <div className="space-y-3 text-xs">
                 <div className="font-semibold text-[var(--fg-ink)]">
                   Data Quality: {dataQualityLevel}
@@ -219,6 +280,7 @@ export default function CitizenHomeTab({
                 </Disclosure>
               </div>
             </Popover>
+            </div>
           </div>
         </div>
 
@@ -308,15 +370,17 @@ export default function CitizenHomeTab({
       <TideLockAdvisor telemetry={telemetry} offlineMode={offlineMode} />
 
       {/* 6. EAST-WEST CROSSING MONITOR */}
-      <EastWestCrossingMonitor
-        crossings={crossings}
-        offlineMode={offlineMode}
-        onInspectOnMap={(lat, lng, edgeId) => {
-          setMapCenterOverride({ lat, lng, zoom: 14 });
-          onMapInspect(lat, lng, edgeId);
-        }}
-        onRouteViaAlternate={onRouteViaAlternate}
-      />
+      <div id="citizen-east-west-crossings">
+        <EastWestCrossingMonitor
+          crossings={crossings}
+          offlineMode={offlineMode}
+          onInspectOnMap={(lat, lng, edgeId) => {
+            setMapCenterOverride({ lat, lng, zoom: 14 });
+            onMapInspect(lat, lng, edgeId);
+          }}
+          onRouteViaAlternate={onRouteViaAlternate}
+        />
+      </div>
 
       {/* 7. QUICK ACTIONS ROW */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -343,7 +407,7 @@ export default function CitizenHomeTab({
               Neighbourhood Flood Map
             </h2>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:gap-1.5">
             {(
               [
                 ['modelledRisk', 'Modelled Risk'],
@@ -375,6 +439,7 @@ export default function CitizenHomeTab({
             hotspots={hotspots}
             reports={reports}
             publicIncidents={publicIncidents}
+            sensors={simulatedSensors}
             routeResult={null}
             isolation={null}
             pickMode={null}
@@ -382,7 +447,10 @@ export default function CitizenHomeTab({
             destCoord={null}
             userLocation={userLocation}
             selectedEdgeId={selectedEdgeId}
-            visibleLayers={layerVisibility}
+            visibleLayers={{
+              ...layerVisibility,
+              simulated: layerVisibility.simulated || simulatedSensors.length > 0,
+            }}
             onMapClick={onMapInspect}
           />
         </div>

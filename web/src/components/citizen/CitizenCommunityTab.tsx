@@ -138,6 +138,7 @@ export default function CitizenCommunityTab({
             <AnimatedButton
               variant="primary"
               size="sm"
+              className="hidden md:inline-flex"
               leftIcon={<PlusCircle className="w-4 h-4" />}
               onClick={onOpenReportModal}
             >
@@ -162,8 +163,8 @@ export default function CitizenCommunityTab({
         </div>
 
         {/* Search & View Switch */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+          <div className="relative w-full sm:flex-1 sm:min-w-[220px]">
             <Search className="w-4 h-4 text-[var(--fg-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
@@ -178,6 +179,7 @@ export default function CitizenCommunityTab({
           <SegmentedTabs
             ariaLabel="Community view mode"
             layoutId="community-view-tabs"
+            className="w-full grid grid-cols-2 sm:w-auto sm:inline-flex"
             value={viewMode}
             onChange={(v) => setViewMode(v as 'list' | 'map')}
             items={[
@@ -188,7 +190,7 @@ export default function CitizenCommunityTab({
         </div>
 
         {/* Filter chips (rounded-md) */}
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:gap-1.5 sm:pb-0">
           {FILTER_OPTIONS.map((opt) => {
             const active = filter === opt.id;
             return (
@@ -196,7 +198,7 @@ export default function CitizenCommunityTab({
                 key={opt.id}
                 type="button"
                 onClick={() => setFilter(opt.id)}
-                className={`min-h-[36px] px-3 rounded-md border text-xs font-semibold transition-colors ${
+                className={`shrink-0 whitespace-nowrap min-h-[36px] px-3 rounded-md border text-xs font-semibold transition-colors ${
                   active
                     ? 'border-[var(--fg-teal)] bg-[var(--fg-teal-soft)] text-[var(--fg-ink)]'
                     : 'border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'

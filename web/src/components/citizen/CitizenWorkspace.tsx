@@ -27,6 +27,7 @@ import {
   MoreVertical,
   Navigation,
   PlusCircle,
+  Radio,
   Shield,
   Users,
   WifiOff,
@@ -42,6 +43,7 @@ import type {
   PublicIncidentSummary,
   RiskGridResponse,
   RouteResponse,
+  SimulatedSensorReading,
   SystemHealthStatus,
   TelemetryCondition,
 } from '@shared/types';
@@ -56,6 +58,7 @@ import {
   fetchPublicIncidents,
   fetchReports,
   fetchRiskGrid,
+  fetchSimulatedSensors,
   fetchSystemHealth,
   submitCitizenReportWithMeta,
   trackCitizenReports,
@@ -92,7 +95,7 @@ import ReportFloodModal from '@/components/ReportFloodModal';
 import CitizenHomeTab, { type CitizenSection } from '@/components/citizen/CitizenHomeTab';
 import CitizenTravelTab from '@/components/citizen/CitizenTravelTab';
 import CitizenCommunityTab from '@/components/citizen/CitizenCommunityTab';
-import CitizenAlertsTab from '@/components/citizen/CitizenAlertsTab';
+import CitizenSafetyTab from '@/components/citizen/CitizenSafetyTab';
 import CitizenWeatherTab from '@/components/citizen/CitizenWeatherTab';
 import CitizenHelpTab from '@/components/citizen/CitizenHelpTab';
 import { WeatherLocationProvider } from '@/lib/weatherLocationContext';
@@ -120,6 +123,8 @@ export default function CitizenWorkspace() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [liveDemoSync, setLiveDemoSync] = useState(false);
+  const [simulatedSensors, setSimulatedSensors] = useState<SimulatedSensorReading[]>([]);
   const [prefs, setPrefs] = useState<CitizenPreferences>(() => loadCitizenPrefs());
 
   const selectedArea = useMemo(
@@ -227,8 +232,8 @@ export default function CitizenWorkspace() {
     const seq = ++refreshSeqRef.current;
     try {
       setBackendError(null);
-      const q = { offlineMode, includeSimulated: false };
-      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes, crossingsRes] = await Promise.all([
+      const q = { offlineMode, includeSimulated: liveDemoSync };
+      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes, crossingsRes, sensRes] = await Promise.all([
         fetchRiskGrid(q),
         fetchHotspots(q),
         fetchReports(),
@@ -236,11 +241,21 @@ export default function CitizenWorkspace() {
         fetchMedicalIsolation(q).catch(() => null),
         fetchSystemHealth().catch(() => null),
         fetchCrossings(q).catch(() => null),
+        liveDemoSync && !offlineMode
+          ? fetchSimulatedSensors().catch(() => ({
+              sensors: [] as SimulatedSensorReading[],
+              simulatedCorrelations: [],
+            }))
+          : Promise.resolve({
+              sensors: [] as SimulatedSensorReading[],
+              simulatedCorrelations: [],
+            }),
       ]);
       if (refreshSeqRef.current !== seq) return;
       setRiskGrid(gridRes);
       setTelemetry(gridRes.telemetry);
       setHotspots(spotsRes.hotspots);
+      setSimulatedSensors(liveDemoSync && !offlineMode ? sensRes.sensors : []);
       if (crossingsRes?.crossings) setCrossings(crossingsRes.crossings);
       if (!offlineMode) {
         fetchCitizenInbox({ unreadOnly: true, limit: 20 })
@@ -288,11 +303,54 @@ export default function CitizenWorkspace() {
         setInitialLoading(false);
       }
     }
-  }, [offlineMode]);
+  }, [offlineMode, liveDemoSync]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === 'iot') {
+      setLiveDemoSync(true);
+      try {
+        window.localStorage.setItem('fg_live_iot_sync', 'true');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+    try {
+      if (window.localStorage.getItem('fg_live_iot_sync') === 'true') {
+        setLiveDemoSync(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleLiveDemoSync = useCallback(() => {
+    setLiveDemoSync((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem('fg_live_iot_sync', String(next));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     refreshWorld();
   }, [refreshWorld]);
+
+  useEffect(() => {
+    if (!liveDemoSync) return;
+    const timer = window.setInterval(() => {
+      void refreshWorld();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [liveDemoSync, refreshWorld]);
 
   useWorkspacePolling({ intervalMs: 45000, onRefresh: refreshWorld });
 
@@ -601,20 +659,20 @@ export default function CitizenWorkspace() {
     >
       {/* Citizen Shell Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 min-h-[64px] py-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 md:h-auto md:min-h-[64px] md:py-2 flex flex-nowrap items-center justify-between gap-2 md:gap-3">
+          <div className="flex items-center gap-2 md:gap-3 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2.5 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
+              className="flex items-center gap-2 md:gap-2.5 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--fg-navy)] text-white">
-                <Shield className="w-5 h-5" />
+              <span className="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-md bg-[var(--fg-navy)] text-white">
+                <Shield className="w-4 h-4 md:w-5 md:h-5" />
               </span>
               <div className="min-w-0">
-                <div className="font-heading text-base font-bold leading-tight tracking-tight">
+                <div className="font-heading text-sm md:text-base font-bold leading-tight tracking-tight truncate">
                   FloodGuard <span className="text-[#0D9488]">Mumbai</span>
                 </div>
-                <div className="text-[11px] font-medium text-[var(--fg-muted)] leading-snug break-words">
+                <div className="hidden sm:block text-[11px] font-medium text-[var(--fg-muted)] leading-snug break-words">
                   Know before you go • Citizen Portal
                 </div>
               </div>
@@ -622,8 +680,12 @@ export default function CitizenWorkspace() {
           </div>
 
           {/* Status & Primary Report CTA */}
-          <div className="flex items-center gap-2">
-            {demoMode && <StatusBadge tone="simulated" label="SIMULATED DEMO" />}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {demoMode && (
+              <span className="hidden sm:inline-flex">
+                <StatusBadge tone="simulated" label="SIMULATED DEMO" />
+              </span>
+            )}
 
             <NotificationBell
               workspace="citizen"
@@ -644,7 +706,8 @@ export default function CitizenWorkspace() {
             <AnimatedButton
               variant="primary"
               size="sm"
-              leftIcon={<PlusCircle className="w-4 h-4" />}
+              className="!min-h-[36px] !px-3 !py-1.5 text-xs whitespace-nowrap md:!min-h-[40px] md:!px-4"
+              leftIcon={<PlusCircle className="w-3.5 h-3.5 md:w-4 md:h-4" />}
               onClick={() => setReportModalOpen(true)}
             >
               <span className="sm:hidden">Report</span>
@@ -669,6 +732,15 @@ export default function CitizenWorkspace() {
                 title="Toggle simulated offline mode to test local queue persistence"
               >
                 {offlineMode ? 'Offline Sim' : 'Network On'}
+              </AnimatedButton>
+              <AnimatedButton
+                variant={liveDemoSync ? 'amber' : 'secondary'}
+                size="sm"
+                leftIcon={<Radio className="w-3.5 h-3.5" />}
+                onClick={toggleLiveDemoSync}
+                title="Sync simulated virtual IoT sensor spikes from /admin or /dispatch every 5s"
+              >
+                {liveDemoSync ? 'IoT Sync: ON' : 'IoT Sync'}
               </AnimatedButton>
               <button
                 type="button"
@@ -695,7 +767,7 @@ export default function CitizenWorkspace() {
                     aria-label="More controls"
                     aria-expanded={open}
                     onClick={toggle}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
                   >
                     <MoreVertical className="w-4 h-4" />
                   </button>
@@ -724,6 +796,15 @@ export default function CitizenWorkspace() {
                     className="w-full justify-start"
                   >
                     {offlineMode ? 'Offline Sim: On' : 'Network On'}
+                  </AnimatedButton>
+                  <AnimatedButton
+                    variant={liveDemoSync ? 'amber' : 'secondary'}
+                    size="sm"
+                    leftIcon={<Radio className="w-3.5 h-3.5" />}
+                    onClick={toggleLiveDemoSync}
+                    className="w-full justify-start"
+                  >
+                    {liveDemoSync ? 'Live IoT Sync: ON' : 'Live IoT Sync: Off'}
                   </AnimatedButton>
                   <AnimatedButton
                     variant="ghost"
@@ -831,6 +912,8 @@ export default function CitizenWorkspace() {
                 offlineMode={offlineMode}
                 riskGrid={riskGrid}
                 hotspots={hotspots}
+                crossings={crossings}
+                simulatedSensors={liveDemoSync ? simulatedSensors : []}
                 reports={reports}
                 publicIncidents={publicIncidents}
                 submittedHistory={submittedHistory}
@@ -913,23 +996,18 @@ export default function CitizenWorkspace() {
             )}
 
             {activeTab === 'alerts' && (
-              <CitizenAlertsTab
+              <CitizenSafetyTab
                 telemetry={telemetry}
-                offlineMode={offlineMode}
                 hotspots={hotspots}
-                reports={reports}
                 publicIncidents={publicIncidents}
-                submittedHistory={submittedHistory}
+                reports={reports}
+                isolation={isolation}
                 prefs={prefs}
                 onUpdatePrefs={handleUpdatePrefs}
-                onNavigateNotification={(item: InAppNotificationItem) => {
-                  if (item.reportId) {
-                    const found = reports.find((r) => r.id === item.reportId) || null;
-                    if (found) setSelectedCommunityReport(found);
-                    setActiveTab('community');
-                  } else {
-                    setActiveTab('home');
-                  }
+                onSelectReport={(reportId) => {
+                  const found = reports.find((r) => r.id === reportId) || null;
+                  if (found) setSelectedCommunityReport(found);
+                  setActiveTab('community');
                 }}
               />
             )}

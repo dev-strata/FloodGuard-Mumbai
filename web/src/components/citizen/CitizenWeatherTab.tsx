@@ -59,12 +59,12 @@ export default function CitizenWeatherTab({
       ? 42.5
       : liveRain ?? 0.0;
 
-  const effectiveTide =
+  const effectiveTide: number | null =
     previewMode === 'cloudburst'
       ? 4.48
       : previewMode === 'monsoon'
       ? 3.85
-      : liveTide ?? 0.0;
+      : liveTide;
 
   const isNight = useMemo(() => {
     const h = new Date().getHours();
@@ -214,8 +214,8 @@ export default function CitizenWeatherTab({
     return `${bezierPath} L ${last.x} 95 L ${first.x} 95 Z`;
   }, [bezierPath, chartSeries]);
 
-  const tideLockRisk = effectiveTide >= 4.2 || Boolean(telemetry?.tidalLockActive);
-  const tideRatio = Math.min(100, Math.max(8, (effectiveTide / 5.5) * 100));
+  const tideLockRisk = (effectiveTide !== null && effectiveTide >= 4.2) || Boolean(telemetry?.tidalLockActive);
+  const tideRatio = effectiveTide !== null ? Math.min(100, Math.max(8, (effectiveTide / 5.5) * 100)) : 8;
 
   return (
     <div className="space-y-6">
@@ -307,8 +307,8 @@ export default function CitizenWeatherTab({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative inline-grid grid-cols-3 rounded-full bg-black/25 backdrop-blur-md p-1 border border-white/15">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative grid grid-cols-3 w-full sm:w-auto rounded-full bg-black/25 backdrop-blur-md p-1 border border-white/15">
                 {(
                   [
                     { id: 'live', label: 'Live Feed' },
@@ -322,7 +322,7 @@ export default function CitizenWeatherTab({
                       key={m.id}
                       type="button"
                       onClick={() => setPreviewMode(m.id)}
-                      className={`relative z-10 min-h-[34px] px-3 rounded-full text-[11px] font-semibold transition-colors ${
+                      className={`relative z-10 min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                         active ? 'text-slate-900' : 'text-white/80 hover:text-white'
                       }`}
                     >
@@ -374,8 +374,8 @@ export default function CitizenWeatherTab({
                 </div>
               </div>
               <div className="text-sm font-semibold text-white/90 mt-1">
-                {skyTheme.name} · Rain {effectiveRain.toFixed(1)} mm/hr · Tide{' '}
-                {effectiveTide.toFixed(2)} m
+                {skyTheme.name} · Rain {effectiveRain.toFixed(1)} mm/hr ·{' '}
+                {effectiveTide !== null ? `Tide ${effectiveTide.toFixed(2)} m` : 'Tide Unavailable'}
               </div>
             </div>
 
@@ -522,7 +522,7 @@ export default function CitizenWeatherTab({
           </div>
           <div className="flex items-end justify-between gap-4">
             <div className="font-mono text-2xl font-bold text-[var(--fg-ink)]">
-              {effectiveTide.toFixed(2)} m
+              {effectiveTide !== null ? `${effectiveTide.toFixed(2)} m` : 'Unavailable'}
             </div>
             <svg viewBox="0 0 180 34" className="w-44 h-9">
               <line x1="0" y1="9" x2="180" y2="9" stroke="#DC2626" strokeDasharray="3 3" strokeWidth="1" />
