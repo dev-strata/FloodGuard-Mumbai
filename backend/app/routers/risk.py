@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
+from cachetools import TTLCache
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +25,28 @@ from app.services.verification import resolve_corridor_evidence
 from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["risk"])
+
+_GRAPH_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=64, ttl=60)
+
+
+def _graph_cache_key(
+    endpoint: str,
+    rainfall_mm_hr: float | None,
+    rainfall_duration_hours: float | None,
+    tide_height_m: float | None,
+    drainage_efficiency_pct: float | None,
+    drain_intervention_boost_pct: float,
+    offline_mode: bool,
+) -> tuple:
+    return (
+        endpoint,
+        round(rainfall_mm_hr, 1) if rainfall_mm_hr is not None else None,
+        round(rainfall_duration_hours, 1) if rainfall_duration_hours is not None else None,
+        round(tide_height_m, 2) if tide_height_m is not None else None,
+        round(drainage_efficiency_pct, 1) if drainage_efficiency_pct is not None else None,
+        round(drain_intervention_boost_pct, 1),
+        offline_mode,
+    )
 
 
 @router.get("/telemetry")
@@ -73,6 +96,21 @@ async def get_risk_grid(
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
+    cache_key = None
+    if not include_simulated:
+        cache_key = _graph_cache_key(
+            "risk_grid",
+            rainfall_mm_hr,
+            rainfall_duration_hours,
+            tide_height_m,
+            drainage_efficiency_pct,
+            drain_intervention_boost_pct,
+            offline_mode,
+        )
+        cached = _GRAPH_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     g = request.app.state.road_graph
     telemetry = await resolve_telemetry(
         rainfall_mm_hr=rainfall_mm_hr,
@@ -163,7 +201,7 @@ async def get_risk_grid(
         )
 
     total = len(features)
-    return {
+    out_payload = {
         "type": "FeatureCollection",
         "modelVersion": MODEL_VERSION,
         "telemetry": telemetry,
@@ -182,6 +220,9 @@ async def get_risk_grid(
         },
         "features": features,
     }
+    if cache_key is not None:
+        _GRAPH_CACHE[cache_key] = out_payload
+    return out_payload
 
 
 @router.get("/hotspots", dependencies=[Depends(require_citizen_or_operator)])
@@ -195,6 +236,21 @@ async def get_hotspots(
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
+    cache_key = None
+    if not include_simulated:
+        cache_key = _graph_cache_key(
+            "hotspots",
+            rainfall_mm_hr,
+            rainfall_duration_hours,
+            tide_height_m,
+            drainage_efficiency_pct,
+            drain_intervention_boost_pct,
+            offline_mode,
+        )
+        cached = _GRAPH_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     hotspots = request.app.state.hotspots
     telemetry = await resolve_telemetry(
         rainfall_mm_hr=rainfall_mm_hr,
@@ -267,7 +323,10 @@ async def get_hotspots(
         )
 
     out.sort(key=lambda x: x["riskScore"], reverse=True)
-    return {"telemetry": telemetry, "hotspots": out}
+    out_payload = {"telemetry": telemetry, "hotspots": out}
+    if cache_key is not None:
+        _GRAPH_CACHE[cache_key] = out_payload
+    return out_payload
 
 
 @router.get("/crossings")
@@ -282,6 +341,21 @@ async def get_east_west_crossings(
     include_simulated: bool = Query(default=True),
 ):
     """Graph-verified East-West crossing exposure comparison (subways/basins vs elevated bridge_deck edges)."""
+    cache_key = None
+    if not include_simulated:
+        cache_key = _graph_cache_key(
+            "crossings",
+            rainfall_mm_hr,
+            rainfall_duration_hours,
+            tide_height_m,
+            drainage_efficiency_pct,
+            drain_intervention_boost_pct,
+            offline_mode,
+        )
+        cached = _GRAPH_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     g = request.app.state.road_graph
     hotspots = request.app.state.hotspots
     telemetry = await resolve_telemetry(
@@ -390,7 +464,10 @@ async def get_east_west_crossings(
             }
         )
 
-    return {"telemetry": telemetry, "crossings": crossings_out}
+    out_payload = {"telemetry": telemetry, "crossings": crossings_out}
+    if cache_key is not None:
+        _GRAPH_CACHE[cache_key] = out_payload
+    return out_payload
 
 
 @router.get("/explain", dependencies=[Depends(require_citizen_or_operator)])

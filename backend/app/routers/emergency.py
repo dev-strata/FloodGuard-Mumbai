@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
+from cachetools import TTLCache
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
@@ -32,6 +33,7 @@ from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["emergency"])
+_ISOLATION_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=32, ttl=60)
 
 
 class OperatorLoginBody(BaseModel):
@@ -153,6 +155,20 @@ async def get_medical_isolation(
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
+    cache_key = None
+    if not include_simulated:
+        cache_key = (
+            round(rainfall_mm_hr, 1) if rainfall_mm_hr is not None else None,
+            round(rainfall_duration_hours, 1) if rainfall_duration_hours is not None else None,
+            round(tide_height_m, 2) if tide_height_m is not None else None,
+            round(drainage_efficiency_pct, 1) if drainage_efficiency_pct is not None else None,
+            round(drain_intervention_boost_pct, 1),
+            offline_mode,
+        )
+        cached = _ISOLATION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     g = request.app.state.road_graph
     hospitals = request.app.state.hospitals
     hotspots = request.app.state.hotspots
@@ -170,9 +186,12 @@ async def get_medical_isolation(
     sensors = sensor_store.list_active_sensors() if include_simulated else []
     hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
 
-    return compute_medical_isolation(
+    res = compute_medical_isolation(
         g, hydro_map, hospitals, hotspots, telemetry, reports, sensors=sensors, allow_simulated=include_simulated
     )
+    if cache_key is not None:
+        _ISOLATION_CACHE[cache_key] = res
+    return res
 
 
 @router.get("/civic-playbook", dependencies=[Depends(require_civic_operator)])

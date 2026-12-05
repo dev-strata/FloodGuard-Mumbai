@@ -1341,8 +1341,7 @@ export default function CivicWorkspace() {
                       trailingArrow
                       onClick={async () => {
                         setPumpLoading(true);
-                        const ctrl = new AbortController();
-                        const timeoutId = window.setTimeout(() => ctrl.abort(), 12000);
+                        let timeoutId: number | undefined;
                         let rain = sim.rainfallMmHr;
                         let tide = sim.tideHeightM;
                         try {
@@ -1373,10 +1372,9 @@ export default function CivicWorkspace() {
                           }
 
                           const timeoutPromise = new Promise<never>((_, reject) => {
-                            ctrl.signal.addEventListener(
-                              'abort',
+                            timeoutId = window.setTimeout(
                               () => reject(new Error('Pump optimizer request timed out after 12s')),
-                              { once: true }
+                              12000
                             );
                           });
 

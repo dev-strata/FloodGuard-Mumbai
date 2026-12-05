@@ -92,7 +92,7 @@ export function formatOperatorAuthError(err: unknown): string {
   return 'Unable to reach FloodGuard backend (network or CORS error). Check server connection.';
 }
 
-const DEFAULT_FETCH_TIMEOUT_MS = 25000;
+const DEFAULT_FETCH_TIMEOUT_MS = 15000;
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
@@ -113,12 +113,18 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     const controller = new AbortController();
     const timeoutId =
       typeof window !== 'undefined'
-        ? window.setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS)
-        : setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS);
+        ? window.setTimeout(
+            () => controller.abort(new Error('Server is waking up — retrying shortly')),
+            DEFAULT_FETCH_TIMEOUT_MS
+          )
+        : setTimeout(
+            () => controller.abort(new Error('Server is waking up — retrying shortly')),
+            DEFAULT_FETCH_TIMEOUT_MS
+          );
 
-    const onExternalAbort = () => controller.abort();
+    const onExternalAbort = () => controller.abort(init?.signal?.reason);
     if (init?.signal) {
-      if (init.signal.aborted) controller.abort();
+      if (init.signal.aborted) controller.abort(init.signal.reason);
       else init.signal.addEventListener('abort', onExternalAbort, { once: true });
     }
 
@@ -147,6 +153,11 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch (err) {
       if (err instanceof ApiError) {
         throw err;
+      }
+      const errName = err instanceof Error ? err.name : '';
+      const errMsg = err instanceof Error ? err.message : String(err ?? '');
+      if (errName === 'AbortError' || /signal is aborted/i.test(errMsg)) {
+        throw new Error('Server is waking up — retrying shortly');
       }
       if (attempt === 0 && !init?.signal?.aborted) {
         await new Promise((r) => setTimeout(r, 600));
