@@ -18,7 +18,6 @@ import type {
 } from '@shared/types';
 import { updateNotificationPreferences } from '@/lib/api';
 import { AnimatedButton } from '@/components/ui/Button';
-import { SegmentedTabs } from '@/components/ui/MotionPrimitives';
 import {
   Disclosure,
   EmptyState,
@@ -255,20 +254,76 @@ export default function CitizenAlertsTab({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Column (2/3) */}
         <div className="lg:col-span-8 space-y-4">
-          <SegmentedTabs
-            ariaLabel="Alert categories"
-            layoutId="alerts-category-tabs"
-            className="!flex !flex-nowrap gap-2 overflow-x-auto pb-1 w-full sm:w-auto [&>button]:shrink-0 [&>button]:whitespace-nowrap"
-            value={activeCat}
-            onChange={(v) => setActiveCat(v as AlertCategoryTab)}
-            items={[
-              { id: 'all', label: 'All', badge: allItems.length },
-              { id: 'operator', label: 'Operator', badge: operatorAlerts.length, icon: <ShieldAlert className="w-3.5 h-3.5" /> },
-              { id: 'forecasts', label: 'Forecasts', badge: forecastAlerts.length, icon: <CloudRain className="w-3.5 h-3.5" /> },
-              { id: 'community', label: 'Community', badge: communityAlerts.length, icon: <Users className="w-3.5 h-3.5" /> },
-              { id: 'my_reports', label: 'My Reports', badge: myReportAlerts.length, icon: <Bell className="w-3.5 h-3.5" /> },
-            ]}
-          />
+          <div
+            role="tablist"
+            aria-label="Alert categories"
+            className="flex flex-wrap gap-2"
+          >
+            {(
+              [
+                { id: 'all', label: 'All', badge: allItems.length },
+                {
+                  id: 'operator',
+                  label: 'Operator',
+                  badge: operatorAlerts.length,
+                  icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'forecasts',
+                  label: 'Forecasts',
+                  badge: forecastAlerts.length,
+                  icon: <CloudRain className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'community',
+                  label: 'Community',
+                  badge: communityAlerts.length,
+                  icon: <Users className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'my_reports',
+                  label: 'My Reports',
+                  badge: myReportAlerts.length,
+                  icon: <Bell className="h-3.5 w-3.5" />,
+                },
+              ] as Array<{
+                id: AlertCategoryTab;
+                label: string;
+                badge: number;
+                icon?: React.ReactNode;
+              }>
+            ).map((item) => {
+              const active = activeCat === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveCat(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap border transition-colors ${
+                    active
+                      ? 'bg-[#0E6D70] text-white border-[#0E6D70] shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 dark:bg-[var(--fg-surface)] dark:text-[var(--fg-ink)] dark:border-[var(--fg-border)]'
+                  }`}
+                >
+                  {item.icon && <span className="hidden sm:inline-flex">{item.icon}</span>}
+                  <span>{item.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : item.badge > 0
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-200'
+                        : 'bg-slate-100 text-slate-600 dark:bg-[var(--fg-subtle)] dark:text-[var(--fg-secondary)]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
           {/* Mobile Ward Subscriptions Disclosure */}
           <div className="lg:hidden">

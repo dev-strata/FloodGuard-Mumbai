@@ -52,7 +52,7 @@ export function TideLockAdvisor({ telemetry, offlineMode = false }: TideLockAdvi
         </div>
       ) : (
         <>
-          <div className="flex flex-nowrap gap-2.5 overflow-x-auto snap-x pb-1 sm:grid sm:grid-cols-6 sm:gap-2 sm:overflow-visible sm:pb-0">
+          <div className="flex flex-nowrap gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1 sm:grid sm:grid-cols-6 sm:gap-2 sm:overflow-visible sm:pb-0">
             {slots.map((slot) => {
               const elevated = isTideLockOverlapSlot(slot);
               return (

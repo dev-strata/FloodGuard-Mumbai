@@ -190,7 +190,7 @@ export default function CitizenCommunityTab({
         </div>
 
         {/* Filter chips (rounded-md) */}
-        <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:gap-1.5 sm:pb-0">
+        <div className="flex flex-nowrap gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:gap-1.5 sm:pb-0">
           {FILTER_OPTIONS.map((opt) => {
             const active = filter === opt.id;
             return (

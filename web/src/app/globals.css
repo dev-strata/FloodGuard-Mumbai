@@ -166,3 +166,11 @@ input[type='range'].urban-slider::-webkit-slider-thumb {
     scroll-behavior: auto !important;
   }
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
