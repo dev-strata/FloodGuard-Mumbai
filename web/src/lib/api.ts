@@ -651,3 +651,33 @@ export async function fetchNotificationDeliveriesAudit(
     `${API_BASE_URL}/api/notifications/admin/deliveries?limit=${limit}`
   );
 }
+
+export interface PumpAllocationResult {
+  isSimulated: boolean;
+  label: string;
+  pumpCount: number;
+  recommendedJunctions: Array<{
+    name: string;
+    ward: string;
+    currentRisk: number;
+    projectedRisk: number;
+    riskDropPts: number;
+    nearbyHospitalsCount: number;
+  }>;
+  segmentsRelieved: number;
+  meanRiskDropPts: number;
+  hospitalApproachesImproved: number;
+}
+
+export async function simulatePumpAllocation(payload: {
+  pumpCount: number;
+  rainfallIntensityMmHr: number;
+  durationHours: number;
+  tideMeters: number;
+  drainageEfficiencyPct: number;
+}): Promise<PumpAllocationResult> {
+  return fetchJson<PumpAllocationResult>(`${API_BASE_URL}/api/simulate-pumps`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

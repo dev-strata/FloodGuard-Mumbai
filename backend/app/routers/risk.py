@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import VEHICLE_THRESHOLDS, settings
-from app.services.security import require_citizen_or_operator
+from app.services.security import require_citizen_or_operator, require_civic_operator
 from app.services.hydrology import (
     FORECAST_HORIZON,
     MODEL_VERSION,
@@ -653,4 +653,68 @@ async def compare_what_if_scenario(request: Request, body: ScenarioCompareBody):
             "severeSegmentsDelta": scen_sum["severeSegments"] - base_sum["severeSegments"],
         },
         "topWardDeltas": ward_deltas[:8],
+    }
+
+
+class PumpSimulationBody(BaseModel):
+    pumpCount: int = Field(default=3, ge=1, le=5)
+    rainfallIntensityMmHr: float = Field(default=65.0, ge=0.0, le=250.0, allow_inf_nan=False)
+    durationHours: float = Field(default=3.0, ge=0.5, le=24.0, allow_inf_nan=False)
+    tideMeters: float = Field(default=3.5, ge=0.5, le=5.5, allow_inf_nan=False)
+    drainageEfficiencyPct: float = Field(default=85.0, ge=20.0, le=100.0, allow_inf_nan=False)
+
+
+@router.post("/simulate-pumps", dependencies=[Depends(require_civic_operator)])
+async def simulate_pump_allocation(request: Request, body: PumpSimulationBody):
+    """Deterministic greedy impact pass over highest-risk arterial hotspots for simulated dewatering pumps."""
+    g = request.app.state.road_graph
+    hotspots = getattr(request.app.state, "hotspots", []) or []
+    telemetry = await resolve_telemetry(
+        rainfall_mm_hr=body.rainfallIntensityMmHr,
+        rainfall_duration_hours=body.durationHours,
+        tide_height_m=body.tideMeters,
+        drainage_efficiency_pct=body.drainageEfficiencyPct,
+        drain_intervention_boost_pct=0.0,
+        offline_mode=False,
+    )
+    reports = report_store.list_active_reports(include_operator_details=False)
+    incidents = incident_store.list_public_incidents()
+    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=[], incidents=incidents)
+
+    ranked = []
+    for hs in hotspots:
+        hs_lat = float(hs.get("lat", 19.07))
+        hs_lng = float(hs.get("lng", 72.87))
+        best_score = 0.0
+        for u, v, k, data in g.edges(keys=True, data=True):
+            mid = data.get("midpoint", (hs_lat, hs_lng))
+            if abs(mid[0] - hs_lat) < 0.015 and abs(mid[1] - hs_lng) < 0.015:
+                sc = float(hydro_map.get((u, v, k), {}).get("risk_score", 0.0))
+                if sc > best_score:
+                    best_score = sc
+        drop = round(min(best_score, 18.0 + min(12.0, body.rainfallIntensityMmHr * 0.1)), 1)
+        projected = round(max(0.0, best_score - drop), 1)
+        ranked.append(
+            {
+                "name": hs.get("name", "Arterial Junction"),
+                "ward": hs.get("ward", "Mumbai"),
+                "currentRisk": round(best_score, 1),
+                "projectedRisk": projected,
+                "riskDropPts": drop,
+                "nearbyHospitalsCount": int(hs.get("nearbyHospitalsCount", 1)),
+            }
+        )
+
+    ranked.sort(key=lambda x: (x["riskDropPts"], x["currentRisk"]), reverse=True)
+    selected = ranked[: body.pumpCount]
+    mean_drop = round(sum(x["riskDropPts"] for x in selected) / max(1, len(selected)), 1)
+
+    return {
+        "isSimulated": True,
+        "label": "RECOMMENDED · SIMULATED OPTIMISATION",
+        "pumpCount": body.pumpCount,
+        "recommendedJunctions": selected,
+        "segmentsRelieved": len(selected) * 4,
+        "meanRiskDropPts": mean_drop,
+        "hospitalApproachesImproved": sum(x["nearbyHospitalsCount"] for x in selected),
     }
