@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { CitizenProfileDrawer, loadCitizenProfile } from '@/components/citizen/CitizenProfileDrawer';
 import { LocalPreviewGateway } from '@/components/auth/LocalPreviewGateway';
 import {
   DEMO_CROSSINGS,
@@ -171,6 +172,8 @@ export default function CitizenWorkspace() {
 
   // Reporting, tracking & community confirmation
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [outsideMumbaiGps, setOutsideMumbaiGps] = useState(false);
   const [pickedReportCoord, setPickedReportCoord] = useState<{
     lat: number;
     lng: number;
@@ -388,9 +391,19 @@ export default function CitizenWorkspace() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const pt = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        const inMumbai = pt.lat >= 18.88 && pt.lat <= 19.32 && pt.lng >= 72.76 && pt.lng <= 73.02;
+        if (!inMumbai) {
+          setOutsideMumbaiGps(true);
+          setToast({
+            msg: `Desktop Wi-Fi GPS resolved outside Mumbai. Showing ${selectedArea.name}.`,
+            tone: 'info',
+          });
+          return;
+        }
+        setOutsideMumbaiGps(false);
         setUserLocation(pt);
         setOrigin({ name: 'Current GPS Location', lat: pt.lat, lng: pt.lng });
-        setToast({ msg: 'Device location locked for nearby distance screening.', tone: 'success' });
+        setToast({ msg: `Live GPS synced to ${selectedArea.name}.`, tone: 'success' });
       },
       () => {
         setToast({
@@ -657,21 +670,18 @@ export default function CitizenWorkspace() {
               >
                 {offlineMode ? 'Offline Sim' : 'Network On'}
               </AnimatedButton>
-              <AnimatedButton
-                variant="ghost"
-                size="sm"
-                leftIcon={<LogOut className="w-3.5 h-3.5" />}
-                onClick={() => {
-                  if (demoMode) {
-                    disableDevDemoMode();
-                    setDemoMode(false);
-                  } else {
-                    handleCitizenLogout();
-                  }
-                }}
+              <button
+                type="button"
+                onClick={() => setProfileDrawerOpen(true)}
+                className="min-h-[40px] inline-flex items-center gap-2 rounded-full border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 pl-1.5 pr-3 text-xs font-semibold text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] transition-colors"
               >
-                {demoMode ? 'Exit Demo' : 'Sign Out'}
-              </AnimatedButton>
+                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0C2D48] to-[#0D9488] text-white text-[10px] font-bold inline-flex items-center justify-center">
+                  {(citizenUser?.email?.[0] || 'M').toUpperCase()}
+                </span>
+                <span className="truncate max-w-[110px]">
+                  {loadCitizenProfile(citizenUser?.email).displayName}
+                </span>
+              </button>
             </div>
 
             {/* Mobile More Popover */}
@@ -751,6 +761,36 @@ export default function CitizenWorkspace() {
           onRetrySync={syncOfflineQueue}
           onToggleLive={() => setOfflineMode(false)}
         />
+
+        {outsideMumbaiGps && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Desktop Wi-Fi GPS resolved outside Mumbai. Showing {selectedArea.name} — tap Simulate Mumbai GPS for live field demo.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const hindmata = { lat: 19.0076, lng: 72.8424 };
+                  setUserLocation(hindmata);
+                  setOrigin({ name: 'Hindmata Junction (Simulated GPS)', ...hindmata });
+                  setOutsideMumbaiGps(false);
+                  setToast({ msg: 'Simulated Mumbai GPS set to Hindmata Junction.', tone: 'success' });
+                }}
+                className="rounded-lg bg-[#0D9488] px-3 py-1.5 text-[11px] font-semibold text-white"
+              >
+                Simulate Mumbai GPS (Hindmata)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutsideMumbaiGps(false)}
+                className="text-[11px] font-semibold underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {pickMode === 'report' && (
           <div className="rounded-xl border border-[#176B70] bg-[#E6F4F4] px-4 py-3 text-sm text-[#115256] flex flex-wrap items-center justify-between gap-2">
@@ -980,6 +1020,14 @@ export default function CitizenWorkspace() {
         message={toast?.msg || null}
         tone={toast?.tone || 'info'}
         onDismiss={() => setToast(null)}
+      />
+      <CitizenProfileDrawer
+        open={profileDrawerOpen}
+        onClose={() => setProfileDrawerOpen(false)}
+        email={citizenUser?.email}
+        submittedHistory={submittedHistory}
+        watchedWardsCount={prefs.neighbourhoodId ? 1 : 0}
+        onSignOut={handleCitizenLogout}
       />
     </div>
   );

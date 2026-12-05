@@ -698,6 +698,8 @@ async def simulate_pump_allocation(request: Request, body: PumpSimulationBody):
             {
                 "name": hs.get("name", "Arterial Junction"),
                 "ward": hs.get("ward", "Mumbai"),
+                "lat": hs_lat,
+                "lon": hs_lng,
                 "currentRisk": round(best_score, 1),
                 "projectedRisk": projected,
                 "riskDropPts": drop,

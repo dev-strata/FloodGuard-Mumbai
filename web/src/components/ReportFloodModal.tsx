@@ -70,6 +70,7 @@ export default function ReportFloodModal({
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoName, setPhotoName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [shareWithProfile, setShareWithProfile] = useState(true);
   const [submitState, setSubmitState] = useState<'idle' | 'syncing' | 'submitted' | 'queued' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const clientReportIdRef = useRef<string>('');
@@ -414,6 +415,30 @@ export default function ReportFloodModal({
           {/* Step 3: Notes & Optional Photo */}
           {step === 3 && (
             <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)] text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setShareWithProfile(true)}
+                  className={`min-h-[38px] rounded-lg px-2.5 transition-colors ${
+                    shareWithProfile
+                      ? 'bg-[var(--fg-surface)] text-[var(--fg-ink)] shadow-sm'
+                      : 'text-[var(--fg-muted)]'
+                  }`}
+                >
+                  Share with my Profile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShareWithProfile(false)}
+                  className={`min-h-[38px] rounded-lg px-2.5 transition-colors ${
+                    !shareWithProfile
+                      ? 'bg-[var(--fg-surface)] text-[var(--fg-ink)] shadow-sm'
+                      : 'text-[var(--fg-muted)]'
+                  }`}
+                >
+                  Submit Anonymously
+                </button>
+              </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-bold text-[var(--fg-ink)]">

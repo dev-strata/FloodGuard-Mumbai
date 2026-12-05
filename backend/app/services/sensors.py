@@ -188,14 +188,15 @@ class SimulatedSensorStore:
                 active = self.list_active_sensors()
                 count = len(active)
                 self._client.table("simulated_sensor_readings").delete().eq("is_simulated", True).execute()
-                self._client.table("operator_audit_log").insert(
-                    {
-                        "action": "simulated_sensors_cleared",
-                        "target_id": "all_simulated",
-                        "operator_role": actor,
-                        "notes": f"Cleared {count} simulated sensor reading(s)",
-                    }
-                ).execute()
+                if count > 0:
+                    self._client.table("operator_audit_log").insert(
+                        {
+                            "action": "simulated_sensors_cleared",
+                            "target_id": "all_simulated",
+                            "operator_role": actor,
+                            "notes": f"Cleared {count} simulated sensor reading(s)",
+                        }
+                    ).execute()
                 self._memory_sensors = []
                 self._persist_local()
                 return count

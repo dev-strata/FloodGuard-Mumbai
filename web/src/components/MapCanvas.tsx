@@ -66,6 +66,15 @@ interface MapCanvasProps {
   initialCenter?: { lat: number; lng: number; zoom?: number };
   onLocateMe?: () => void;
   showQuickControls?: boolean;
+  pumpMarkers?: Array<{
+    lat?: number;
+    lon?: number;
+    name: string;
+    ward: string;
+    currentRisk: number;
+    projectedRisk: number;
+    riskDropPts: number;
+  }>;
 }
 
 function makeCirclePolygon(lat: number, lng: number, radiusM: number, steps = 32): number[][] {
@@ -102,6 +111,7 @@ export default function MapCanvas({
   initialCenter,
   onLocateMe,
   showQuickControls = true,
+  pumpMarkers = [],
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -525,6 +535,21 @@ export default function MapCanvas({
           );
         });
     }
+
+    pumpMarkers.forEach((p, idx) => {
+      if (typeof p.lat !== 'number' || typeof p.lon !== 'number') return;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `Pump P${idx + 1}: ${p.name} (-${p.riskDropPts} pts)`;
+      el.innerHTML = `<div class="relative flex items-center justify-center"><span class="animate-ping absolute inline-flex h-6 w-6 rounded-full bg-cyan-400 opacity-50"></span><span class="relative px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-mono font-bold border border-white shadow">P${idx + 1}</span></div>`;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onMapClickRef.current(p.lat!, p.lon!);
+      });
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map)
+      );
+    });
 
     if (d.layersCfg.simulated) {
       d.sensors.forEach((s) => {
