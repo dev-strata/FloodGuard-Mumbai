@@ -26,6 +26,7 @@ import type {
   TelemetryCondition,
 } from '@shared/types';
 import MapCanvas from '@/components/MapCanvas';
+import { LiveTrafficBanner } from '@/components/traffic/LiveTrafficBanner';
 import ExplainPopup from '@/components/ExplainPopup';
 import { AnimatedButton } from '@/components/ui/Button';
 import { SegmentedTabs } from '@/components/ui/MotionPrimitives';
@@ -409,6 +410,18 @@ export default function CitizenTravelTab({
             {mapExpanded ? 'Hide map' : 'Show map'}
           </AnimatedButton>
         </div>
+        <LiveTrafficBanner
+          rainfallMmHr={
+            (offlineMode || (typeof window !== 'undefined' && window.location.search.includes('demo=1'))) &&
+            (telemetry?.rainfall1hMm ?? 0) < 10
+              ? 65
+              : telemetry?.rainfall1hMm ?? undefined
+          }
+          isSimulatedRain={
+            offlineMode ||
+            (typeof window !== 'undefined' && window.location.search.includes('demo=1'))
+          }
+        />
         {mapExpanded && (
           <div className="h-[340px] rounded-md overflow-hidden border border-[var(--fg-border)]">
             <MapCanvas

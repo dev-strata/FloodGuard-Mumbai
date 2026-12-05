@@ -74,6 +74,7 @@ import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
 import { useTabHistory } from '@/lib/useTabHistory';
 import WeatherSummaryCard from '@/components/weather/WeatherSummaryCard';
 import MapCanvas from '@/components/MapCanvas';
+import { LiveTrafficBanner } from '@/components/traffic/LiveTrafficBanner';
 import ExplainPopup from '@/components/ExplainPopup';
 import OperatorShell, { type OperatorNavItem } from '@/components/operator/OperatorShell';
 import type { SimSettings } from '@/components/StormSimulator';
@@ -1576,6 +1577,10 @@ export default function CivicWorkspace() {
                 </div>
 
                 <div className="lg:col-span-7 space-y-3">
+                  <LiveTrafficBanner
+                    rainfallMmHr={telemetry?.rainfall1hMm ?? undefined}
+                    isSimulatedRain={offlineMode}
+                  />
                   <div className="h-[460px]">
                     <MapCanvas
                       theme="light"

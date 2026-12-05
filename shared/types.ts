@@ -891,3 +891,32 @@ export interface NotificationDeliveryAuditResponse {
   deliveries: NotificationDeliveryRecord[];
   deliverySummary: Record<string, number>;
 }
+
+export type TrafficCrossCheckTag =
+  | 'normal_traffic_disruption'
+  | 'traffic_corroborated_disruption';
+
+export interface TrafficIncidentItem {
+  id: string;
+  geometryType: 'LineString' | 'Point' | string;
+  coordinates: unknown;
+  iconCategory: number;
+  categoryLabel: string;
+  magnitudeOfDelay: number;
+  magnitudeLabel: string;
+  from: string;
+  to: string;
+  delaySeconds?: number | null;
+  nearestCorridor?: string | null;
+  distanceToCorridorM?: number | null;
+  crossCheckTag: TrafficCrossCheckTag;
+}
+
+export interface TrafficIncidentsResponse {
+  status: 'live' | 'unavailable';
+  reason?: string | null;
+  provenance: string;
+  fetchedAt?: string | null;
+  rainfallMmHr: number;
+  incidents: TrafficIncidentItem[];
+}

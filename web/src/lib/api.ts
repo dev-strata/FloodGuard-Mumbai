@@ -681,3 +681,15 @@ export async function simulatePumpAllocation(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export async function getTrafficIncidents(
+  rainfallMmHr?: number
+): Promise<import('@shared/types').TrafficIncidentsResponse> {
+  const qs =
+    typeof rainfallMmHr === 'number' && Number.isFinite(rainfallMmHr)
+      ? `?rainfall_mm_hr=${encodeURIComponent(rainfallMmHr.toFixed(1))}`
+      : '';
+  return fetchJson<import('@shared/types').TrafficIncidentsResponse>(
+    `${API_BASE_URL}/api/traffic/incidents${qs}`
+  );
+}
