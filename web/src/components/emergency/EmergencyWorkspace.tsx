@@ -125,6 +125,51 @@ export default function EmergencyWorkspace() {
   const [incFilter, setIncFilter] = useState<string>('all');
   const [incSearch, setIncSearch] = useState('');
   const [selectedIncident, setSelectedIncident] = useState<FloodIncident | null>(null);
+  const [wardVolunteers, setWardVolunteers] = useState<
+    Array<{
+      id: string;
+      name: string;
+      phone: string;
+      ward: string;
+      specialty: string;
+      equipment: string[];
+      status: 'Standby' | 'Assigned' | 'On-Scene' | 'Off-Duty';
+      assignedIncidentId?: string;
+      lastGroundCheck?: { condition: string; depth: string; note: string; at: string };
+    }>
+  >(() => [
+    {
+      id: 'vol-fs-01',
+      name: 'Rohan Deshmukh',
+      phone: '+91-98200-11201',
+      ward: 'F/S',
+      specialty: 'Ground Depth Scout',
+      equipment: ['Torch', 'Rain Gear'],
+      status: 'Standby',
+    },
+    {
+      id: 'vol-gs-02',
+      name: 'Sneha Patil',
+      phone: '+91-98200-11202',
+      ward: 'G/S',
+      specialty: 'First Aid & Triage',
+      equipment: ['First Aid Kit', 'Torch'],
+      status: 'Standby',
+    },
+    {
+      id: 'vol-kw-03',
+      name: 'Vikram Sawant',
+      phone: '+91-98200-11203',
+      ward: 'K/W',
+      specialty: 'Water Rescue',
+      equipment: ['Rope', 'Torch', 'Rain Gear'],
+      status: 'Standby',
+    },
+  ]);
+  const [groundCheckVolId, setGroundCheckVolId] = useState<string | null>(null);
+  const [groundCheckCond, setGroundCheckCond] = useState<'Passable' | 'Waterlogged' | 'Blocked'>('Waterlogged');
+  const [groundCheckDepth, setGroundCheckDepth] = useState<string>('Unknown');
+  const [groundCheckNote, setGroundCheckNote] = useState<string>('');
   const [noteInput, setNoteInput] = useState('');
   const [taskInput, setTaskInput] = useState('');
   const [transitionBusy, setTransitionBusy] = useState(false);
@@ -792,6 +837,166 @@ export default function EmergencyWorkspace() {
                           </div>
                         ))}
                       </div>
+
+                      {/* Nearest Standby Volunteers & Field Ground-Check Loop */}
+                      <div className="pt-3 border-t border-[#DCE4E9] space-y-2.5">
+                        <div className="text-xs font-bold uppercase tracking-wider text-[#102A43]">
+                          Ward Volunteer Coordination (Aapda Mitra Prototype)
+                        </div>
+                        {wardVolunteers
+                          .filter((v) => v.assignedIncidentId === selectedIncident.id)
+                          .map((v) => (
+                            <div
+                              key={v.id}
+                              className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 text-xs space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[#102A43]">
+                                  {v.name} ({v.ward}) · {v.specialty}
+                                </span>
+                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                                  {v.status}
+                                </span>
+                              </div>
+                              {v.lastGroundCheck && (
+                                <div className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] text-[#059669] font-medium border border-emerald-200">
+                                  Field Ground-Check Logged: {v.lastGroundCheck.condition} ({v.lastGroundCheck.depth}) — {v.lastGroundCheck.note || 'No note'}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap gap-1.5">
+                                <MotionButton
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    const msg = `FloodGuard Brief (${v.id}): ${selectedIncident.title} [Ward ${selectedIncident.ward}]. Report field condition.`;
+                                    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                      void navigator.clipboard.writeText(msg);
+                                    }
+                                    setToast({ msg: 'Mission brief copied for WhatsApp/SMS.', tone: 'success' });
+                                  }}
+                                >
+                                  Copy Mission Brief
+                                </MotionButton>
+                                <MotionButton
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() =>
+                                    setGroundCheckVolId(groundCheckVolId === v.id ? null : v.id)
+                                  }
+                                >
+                                  Log Field Ground-Check
+                                </MotionButton>
+                              </div>
+                              {groundCheckVolId === v.id && (
+                                <div className="rounded-xl bg-white p-2.5 border border-[#DCE4E9] space-y-2">
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <select
+                                      value={groundCheckCond}
+                                      onChange={(e) =>
+                                        setGroundCheckCond(e.target.value as 'Passable' | 'Waterlogged' | 'Blocked')
+                                      }
+                                      className="rounded-lg border border-[#DCE4E9] px-2 py-1.5 text-xs"
+                                    >
+                                      <option value="Passable">Passable</option>
+                                      <option value="Waterlogged">Waterlogged</option>
+                                      <option value="Blocked">Blocked</option>
+                                    </select>
+                                    <select
+                                      value={groundCheckDepth}
+                                      onChange={(e) => setGroundCheckDepth(e.target.value)}
+                                      className="rounded-lg border border-[#DCE4E9] px-2 py-1.5 text-xs"
+                                    >
+                                      <option value="Unknown">Unknown</option>
+                                      <option value="Ankle ~15cm">Ankle ~15cm</option>
+                                      <option value="Bumper ~30cm">Bumper ~30cm</option>
+                                      <option value="Waist ~50cm+">Waist ~50cm+</option>
+                                    </select>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={groundCheckNote}
+                                    onChange={(e) => setGroundCheckNote(e.target.value)}
+                                    placeholder="1-line field observation..."
+                                    className="w-full rounded-lg border border-[#DCE4E9] px-2.5 py-1.5 text-xs"
+                                  />
+                                  <MotionButton
+                                    type="button"
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                      setWardVolunteers((prev) =>
+                                        prev.map((item) =>
+                                          item.id === v.id
+                                            ? {
+                                                ...item,
+                                                status: 'On-Scene',
+                                                lastGroundCheck: {
+                                                  condition: groundCheckCond,
+                                                  depth: groundCheckDepth,
+                                                  note: groundCheckNote,
+                                                  at: new Date().toISOString(),
+                                                },
+                                              }
+                                            : item
+                                        )
+                                      );
+                                      setGroundCheckVolId(null);
+                                      setGroundCheckNote('');
+                                    }}
+                                    className="w-full"
+                                  >
+                                    Save Ground-Check
+                                  </MotionButton>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-semibold text-[#627586]">
+                            Nearest Standby Volunteers
+                          </div>
+                          {wardVolunteers
+                            .filter((v) => v.status === 'Standby')
+                            .sort((a, b) =>
+                              a.ward === selectedIncident.ward ? -1 : b.ward === selectedIncident.ward ? 1 : 0
+                            )
+                            .slice(0, 3)
+                            .map((v) => (
+                              <div
+                                key={v.id}
+                                className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[#102A43] truncate">
+                                    {v.name} · Ward {v.ward}
+                                  </div>
+                                  <div className="text-[11px] text-[#627586]">
+                                    {v.specialty} · {v.equipment.join(', ')}
+                                  </div>
+                                </div>
+                                <MotionButton
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setWardVolunteers((prev) =>
+                                      prev.map((item) =>
+                                        item.id === v.id
+                                          ? { ...item, status: 'Assigned', assignedIncidentId: selectedIncident.id }
+                                          : item
+                                      )
+                                    );
+                                  }}
+                                >
+                                  Assign Volunteer
+                                </MotionButton>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
                     </div>
                   ) : (
                     <EmptyState
@@ -1068,6 +1273,20 @@ export default function EmergencyWorkspace() {
                 title="Emergency Situation Map"
                 subtitle="Toggle operational layers and inspect corridor provenance."
               />
+              <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3">
+                  <span className="font-semibold text-[#102A43]">Field Volunteer Coverage:</span>
+                  <span className="font-mono text-[#059669] font-bold">
+                    {wardVolunteers.filter((v) => v.status === 'Standby').length} Standby
+                  </span>
+                  <span className="font-mono text-[#4F46E5] font-bold">
+                    {wardVolunteers.filter((v) => v.status === 'Assigned' || v.status === 'On-Scene').length} Deployed / On-Scene
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#64748B]">
+                  Community coordination prototype — not official BMC/NDRF/108 dispatch
+                </span>
+              </div>
               <div className="flex flex-wrap gap-2 text-xs">
                 {(
                   [
