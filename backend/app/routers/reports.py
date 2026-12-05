@@ -55,7 +55,7 @@ class CreateReportBody(BaseModel):
     depthUnknown: bool = False
     description: str = Field(default="", max_length=500)
     vehicleStuck: bool = False
-    photoBase64: str | None = Field(default=None, max_length=450000)
+    photoBase64: str | None = Field(default=None, max_length=1000000)
     captureSource: Literal["live_camera", "gallery", "none"] = "none"
     capturedAt: str | None = Field(default=None, max_length=64)
 

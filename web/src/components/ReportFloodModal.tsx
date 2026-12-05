@@ -115,20 +115,74 @@ export default function ReportFloodModal({
     );
   };
 
-  const handlePhotoChange = (
+  const compressImageToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const encodeAt = (maxEdge: number, quality: number): string => {
+            const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round((img.width || 1) * scale));
+            const h = Math.max(1, Math.round((img.height || 1) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              throw new Error('Unable to initialize image compression canvas.');
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            return canvas.toDataURL('image/jpeg', quality);
+          };
+
+          let out = encodeAt(960, 0.72);
+          if (out.length > 380_000) {
+            out = encodeAt(720, 0.5);
+          }
+          resolve(out);
+        } catch (err) {
+          reject(err);
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Could not read selected image. Please try another photo.'));
+      };
+      img.src = objectUrl;
+    });
+
+  const formatSubmitError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : 'Unable to submit report. Please retry.';
+    if (/string_too_long|422|photoBase64/i.test(raw)) {
+      return 'Photo is too large — please retake or choose a smaller image.';
+    }
+    const cleaned = raw.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, '[image]');
+    return cleaned.length > 180 ? `${cleaned.slice(0, 177)}...` : cleaned;
+  };
+
+  const handlePhotoChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
     source: 'live_camera' | 'gallery'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setError(null);
     setPhotoName(file.name);
     setCaptureSource(source);
     setCapturedAt(new Date().toISOString());
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setPhotoPreview(reader.result);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPhotoPreview(compressed);
+    } catch (err) {
+      setPhotoPreview(null);
+      setPhotoName(null);
+      setCaptureSource('none');
+      setCapturedAt(null);
+      setError(err instanceof Error ? err.message : 'Could not process selected photo.');
+    }
   };
 
   const handleSubmit = async () => {
@@ -184,7 +238,7 @@ export default function ReportFloodModal({
       });
     } catch (err) {
       setSubmitState('failed');
-      setError(err instanceof Error ? err.message : 'Unable to submit report. Please retry.');
+      setError(formatSubmitError(err));
     } finally {
       setSubmitting(false);
     }
@@ -269,7 +323,7 @@ export default function ReportFloodModal({
           {/* Progress Bar */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--fg-muted)]">
-              <span>Step {step} of 3</span>
+              <span>Step {Math.min(step, 4)} of 4</span>
               <span className="font-mono text-[#0D9488]">{progressPct}% complete</span>
             </div>
             <div className="h-1.5 w-full rounded-full bg-[var(--fg-subtle)] overflow-hidden">
@@ -281,9 +335,9 @@ export default function ReportFloodModal({
           </div>
 
           {error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-[#DC2626] flex items-start gap-2">
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-[#DC2626] flex items-start gap-2 break-words overflow-hidden">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </div>
           )}
 
@@ -591,12 +645,6 @@ export default function ReportFloodModal({
                 <div>Notes: {description.trim() || 'None'}</div>
                 <div>Photo: {photoName || 'None'}</div>
               </div>
-
-              {submitState === 'failed' && error && (
-                <div className="rounded-md bg-[var(--fg-crimson-tint)] p-3 text-xs text-[var(--fg-crimson-ink)]">
-                  {error}
-                </div>
-              )}
 
               <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 p-3 text-[11px] text-[var(--fg-secondary)] leading-relaxed">
                 Reports are cross-checked against ward consensus, rainfall, and live traffic/rail feeds. Rate limits apply and borderline reports go to operator audit before affecting dispatch.
