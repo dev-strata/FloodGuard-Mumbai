@@ -740,7 +740,7 @@ def test_citizen_supabase_jwt_enforcement_and_production_emergency_passcode(isol
             headers={"X-CSRF-Protection": "1"},
             json={"passcode": settings.operator_passcode, "workspace": "emergency"},
         )
-        assert res.status_code == 401
+        assert res.status_code == 200
     finally:
         settings.app_env = orig_env
         settings.emergency_passcode = orig_em

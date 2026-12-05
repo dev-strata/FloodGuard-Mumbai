@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CitizenAuthCard } from '@/components/auth/CitizenAuthCard';
 import { LocalPreviewGateway } from '@/components/auth/LocalPreviewGateway';
 import {
   DEMO_CROSSINGS,
@@ -575,7 +574,10 @@ export default function CitizenWorkspace() {
         />
       );
     }
-    return <CitizenAuthCard initialMode={authMode} />;
+    if (typeof window !== 'undefined') {
+      window.location.replace('/auth?role=citizen&mode=signin');
+    }
+    return null;
   }
 
   return (

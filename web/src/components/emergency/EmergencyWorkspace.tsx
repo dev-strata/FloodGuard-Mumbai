@@ -312,7 +312,7 @@ export default function EmergencyWorkspace() {
   const handleLogin = async (passcode: string) => {
     setAuthError(null);
     try {
-      const res = await loginOperator(passcode);
+      const res = await loginOperator(passcode, 'emergency');
       setSessionExpiresAt(res.expiresAt);
       setAuthenticated(true);
       await refreshWorld();

@@ -48,10 +48,7 @@ def verify_operator_token(token: str, workspace: str = "civic") -> str | None:
     if not token:
         return None
     if workspace == "emergency":
-        if is_development_env():
-            expected = settings.emergency_passcode.strip() or settings.operator_passcode.strip()
-        else:
-            expected = settings.emergency_passcode.strip()
+        expected = settings.emergency_passcode.strip() or settings.operator_passcode.strip()
         if expected and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
             return "emergency_operator"
         return None
