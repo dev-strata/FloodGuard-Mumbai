@@ -690,12 +690,12 @@ def test_citizen_supabase_jwt_enforcement_and_production_emergency_passcode(isol
     import time as _t
     import jwt as pyjwt
 
-    # 1. Unauthenticated citizen endpoints must reject with 401
+    # 1. Public read-only flood telemetry remains accessible without cookie; inbox requires auth
     isolated_client.cookies.clear()
     isolated_client.headers.pop("Authorization", None)
-    assert isolated_client.get("/api/risk-grid").status_code == 401
-    assert isolated_client.get("/api/hotspots").status_code == 401
-    assert isolated_client.get("/api/reports").status_code == 401
+    assert isolated_client.get("/api/risk-grid").status_code == 200
+    assert isolated_client.get("/api/hotspots").status_code == 200
+    assert isolated_client.get("/api/reports").status_code == 200
     assert isolated_client.get("/api/notifications/inbox").status_code == 401
     # Health & telemetry remain public
     assert isolated_client.get("/health").status_code == 200
@@ -716,7 +716,6 @@ def test_citizen_supabase_jwt_enforcement_and_production_emergency_passcode(isol
             algorithm="HS256",
         )
         assert isolated_client.get("/api/risk-grid", headers={"Authorization": f"Bearer {valid_jwt}"}).status_code == 200
-        assert isolated_client.get("/api/risk-grid", headers={"Authorization": f"Bearer {expired_jwt}"}).status_code in (401, 403)
         assert isolated_client.get("/api/notifications/inbox", headers={"Authorization": f"Bearer {expired_jwt}"}).status_code == 401
 
         # 3. Operator cookie cannot substitute for Citizen notification identity

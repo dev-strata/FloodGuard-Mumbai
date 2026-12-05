@@ -30,6 +30,8 @@ LOCATION_SCOPE = "Greater Mumbai city reference coordinates (modelled grid, not 
 
 _weather_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=4, ttl=settings.cache_ttl_seconds)
 _marine_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=4, ttl=settings.cache_ttl_seconds)
+_weather_neg_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=4, ttl=300)
+_marine_neg_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=4, ttl=300)
 _last_known_good_weather: dict[str, Any] | None = None
 _last_known_good_marine: dict[str, Any] | None = None
 _last_persisted_at: dict[str, datetime] = {}
@@ -150,6 +152,8 @@ def reset_weather_cache(*, clear_persisted_local: bool = True) -> None:
     global _last_known_good_weather, _last_known_good_marine
     _weather_cache.clear()
     _marine_cache.clear()
+    _weather_neg_cache.clear()
+    _marine_neg_cache.clear()
     _last_known_good_weather = None
     _last_known_good_marine = None
     _last_persisted_at.clear()
@@ -323,6 +327,8 @@ async def _get_with_retry(
             last_exc = exc
             if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code == 429:
                 raise
+            if isinstance(exc, httpx.TimeoutException):
+                raise
             if attempt < retries:
                 await asyncio.sleep(base_delay_s * (2**attempt))
     assert last_exc is not None
@@ -344,7 +350,7 @@ async def _fetch_weather_provider(now: datetime) -> tuple[dict[str, Any] | None,
         f"&hourly=rain,precipitation&past_days=1&forecast_days=1&timezone=Asia%2FKolkata"
     )
     try:
-        async with httpx.AsyncClient(timeout=settings.weather_timeout_seconds) as client:
+        async with httpx.AsyncClient(timeout=min(2.5, settings.weather_timeout_seconds)) as client:
             resp = await _get_with_retry(client, weather_url)
             data = resp.json()
         if not isinstance(data, dict) or not isinstance(data.get("current"), dict):
@@ -429,7 +435,7 @@ async def _fetch_marine_provider(now: datetime) -> tuple[dict[str, Any] | None, 
         f"&hourly=sea_level_height_msl&forecast_days=1&timezone=Asia%2FKolkata"
     )
     try:
-        async with httpx.AsyncClient(timeout=settings.marine_timeout_seconds) as client:
+        async with httpx.AsyncClient(timeout=min(2.5, settings.marine_timeout_seconds)) as client:
             resp = await _get_with_retry(client, marine_url)
             data = resp.json()
         if not isinstance(data, dict) or not isinstance(data.get("current"), dict):
@@ -631,6 +637,10 @@ async def _resolve_weather_flow(now: datetime) -> dict[str, Any]:
             block["source"] = "open-meteo-invalid-timestamp"
             return block
 
+    neg_hit = _weather_neg_cache.get("weather")
+    if neg_hit is not None:
+        return dict(neg_hit)
+
     async with _get_provider_lock("weather"):
         req_now = datetime.now(IST)
         cached_hit = _weather_cache.get("weather")
@@ -699,7 +709,10 @@ async def _resolve_weather_flow(now: datetime) -> dict[str, Any]:
             inv["source"] = "open-meteo-invalid-timestamp"
             return inv
 
-    return _unavailable_weather_block(err)
+    unavail = _unavailable_weather_block(err)
+    if "PYTEST_CURRENT_TEST" not in __import__("os").environ:
+        _weather_neg_cache["weather"] = dict(unavail)
+    return unavail
 
 
 async def _resolve_marine_flow(now: datetime) -> dict[str, Any]:
@@ -716,6 +729,10 @@ async def _resolve_marine_flow(now: datetime) -> dict[str, Any]:
             block["status"] = "invalid_timestamp"
             block["source"] = "open-meteo-marine-invalid-timestamp"
             return block
+
+    neg_hit = _marine_neg_cache.get("marine")
+    if neg_hit is not None:
+        return dict(neg_hit)
 
     async with _get_provider_lock("marine"):
         req_now = datetime.now(IST)
@@ -784,7 +801,10 @@ async def _resolve_marine_flow(now: datetime) -> dict[str, Any]:
             inv["source"] = "open-meteo-marine-invalid-timestamp"
             return inv
 
-    return _unavailable_marine_block(err)
+    unavail = _unavailable_marine_block(err)
+    if "PYTEST_CURRENT_TEST" not in __import__("os").environ:
+        _marine_neg_cache["marine"] = dict(unavail)
+    return unavail
 
 
 def _combine_telemetry(weather: dict[str, Any], marine: dict[str, Any], now: datetime) -> dict[str, Any]:

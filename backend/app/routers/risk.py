@@ -7,6 +7,7 @@ from typing import Any
 import networkx as nx
 from cachetools import TTLCache
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import VEHICLE_THRESHOLDS, settings
@@ -26,7 +27,51 @@ from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["risk"])
 
-_GRAPH_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=64, ttl=60)
+_GRAPH_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=64, ttl=300)
+_CROSSING_ALT_CACHE: dict[int, dict[str, tuple[str, str, float, float, dict, float] | None]] = {}
+
+
+def _get_memoized_crossing_alts(
+    g: nx.DiGraph | nx.MultiDiGraph,
+    hotspot_by_id: dict[str, dict],
+    target_ids: tuple[str, ...],
+) -> dict[str, tuple[str, str, float, float, dict, float] | None]:
+    gid = id(g)
+    cached = _CROSSING_ALT_CACHE.get(gid)
+    if cached is not None:
+        return cached
+
+    elevated_edges: list[tuple[str, str, float, float, dict]] = []
+    for u, v, data in g.edges(data=True):
+        if str(data.get("structure_class", "surface")) != "bridge_deck":
+            continue
+        u_n, v_n = g.nodes[u], g.nodes[v]
+        mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
+        mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
+        elevated_edges.append(
+            (str(data.get("edge_id", f"{u}__{v}")), str(data.get("name", "Elevated Connector")), mid_lat, mid_lng, data)
+        )
+
+    alt_map: dict[str, tuple[str, str, float, float, dict, float] | None] = {}
+    for cid in target_ids:
+        spot = hotspot_by_id.get(cid)
+        if not spot:
+            alt_map[cid] = None
+            continue
+        slat, slng = float(spot["lat"]), float(spot["lng"])
+        best: tuple[str, str, float, float, dict, float] | None = None
+        best_dist = 1201.0
+        for edge_id, ename, elat, elng, edata in elevated_edges:
+            d_m = haversine_m(slat, slng, elat, elng)
+            if d_m < best_dist:
+                best_dist = d_m
+                best = (edge_id, ename, elat, elng, edata, d_m)
+        alt_map[cid] = best
+
+    if len(_CROSSING_ALT_CACHE) > 8:
+        _CROSSING_ALT_CACHE.clear()
+    _CROSSING_ALT_CACHE[gid] = alt_map
+    return alt_map
 
 
 def _graph_cache_key(
@@ -85,7 +130,7 @@ def _iter_edges(g: nx.DiGraph | nx.MultiDiGraph):
             yield u, v, 0, data, (u, v)
 
 
-@router.get("/risk-grid", dependencies=[Depends(require_citizen_or_operator)])
+@router.get("/risk-grid")
 async def get_risk_grid(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -96,6 +141,14 @@ async def get_risk_grid(
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
+    telemetry = await resolve_telemetry(
+        rainfall_mm_hr=rainfall_mm_hr,
+        rainfall_duration_hours=rainfall_duration_hours,
+        tide_height_m=tide_height_m,
+        drainage_efficiency_pct=drainage_efficiency_pct,
+        drain_intervention_boost_pct=drain_intervention_boost_pct,
+        offline_mode=offline_mode,
+    )
     cache_key = None
     if not include_simulated:
         cache_key = _graph_cache_key(
@@ -106,24 +159,18 @@ async def get_risk_grid(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        )
+        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached
 
     g = request.app.state.road_graph
-    telemetry = await resolve_telemetry(
-        rainfall_mm_hr=rainfall_mm_hr,
-        rainfall_duration_hours=rainfall_duration_hours,
-        tide_height_m=tide_height_m,
-        drainage_efficiency_pct=drainage_efficiency_pct,
-        drain_intervention_boost_pct=drain_intervention_boost_pct,
-        offline_mode=offline_mode,
-    )
     reports = report_store.list_active_reports(include_operator_details=False)
     incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
+    hydro_map = await run_in_threadpool(
+        evaluate_graph_hydrology, g, telemetry, reports, sensors=sensors, incidents=incidents
+    )
 
     features = []
     counts = {"safe": 0, "caution": 0, "deep": 0, "critical": 0}
@@ -225,7 +272,7 @@ async def get_risk_grid(
     return out_payload
 
 
-@router.get("/hotspots", dependencies=[Depends(require_citizen_or_operator)])
+@router.get("/hotspots")
 async def get_hotspots(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
@@ -236,6 +283,14 @@ async def get_hotspots(
     offline_mode: bool = Query(default=False),
     include_simulated: bool = Query(default=False),
 ):
+    telemetry = await resolve_telemetry(
+        rainfall_mm_hr=rainfall_mm_hr,
+        rainfall_duration_hours=rainfall_duration_hours,
+        tide_height_m=tide_height_m,
+        drainage_efficiency_pct=drainage_efficiency_pct,
+        drain_intervention_boost_pct=drain_intervention_boost_pct,
+        offline_mode=offline_mode,
+    )
     cache_key = None
     if not include_simulated:
         cache_key = _graph_cache_key(
@@ -246,20 +301,12 @@ async def get_hotspots(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        )
+        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached
 
     hotspots = request.app.state.hotspots
-    telemetry = await resolve_telemetry(
-        rainfall_mm_hr=rainfall_mm_hr,
-        rainfall_duration_hours=rainfall_duration_hours,
-        tide_height_m=tide_height_m,
-        drainage_efficiency_pct=drainage_efficiency_pct,
-        drain_intervention_boost_pct=drain_intervention_boost_pct,
-        offline_mode=offline_mode,
-    )
     reports = report_store.list_active_reports(include_operator_details=False)
     sensors = sensor_store.list_active_sensors() if include_simulated else []
     prov = telemetry.get("provenance", {})
@@ -341,6 +388,14 @@ async def get_east_west_crossings(
     include_simulated: bool = Query(default=True),
 ):
     """Graph-verified East-West crossing exposure comparison (subways/basins vs elevated bridge_deck edges)."""
+    telemetry = await resolve_telemetry(
+        rainfall_mm_hr=rainfall_mm_hr,
+        rainfall_duration_hours=rainfall_duration_hours,
+        tide_height_m=tide_height_m,
+        drainage_efficiency_pct=drainage_efficiency_pct,
+        drain_intervention_boost_pct=drain_intervention_boost_pct,
+        offline_mode=offline_mode,
+    )
     cache_key = None
     if not include_simulated:
         cache_key = _graph_cache_key(
@@ -351,36 +406,20 @@ async def get_east_west_crossings(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        )
+        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached
 
     g = request.app.state.road_graph
     hotspots = request.app.state.hotspots
-    telemetry = await resolve_telemetry(
-        rainfall_mm_hr=rainfall_mm_hr,
-        rainfall_duration_hours=rainfall_duration_hours,
-        tide_height_m=tide_height_m,
-        drainage_efficiency_pct=drainage_efficiency_pct,
-        drain_intervention_boost_pct=drain_intervention_boost_pct,
-        offline_mode=offline_mode,
-    )
     reports = report_store.list_active_reports(include_operator_details=False)
     incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
 
     target_ids = ("andheri_subway", "milan_subway", "khar_subway", "malad_subway", "hindmata")
     hotspot_by_id = {str(h.get("id")): h for h in hotspots}
-
-    elevated_edges: list[tuple[str, str, float, float, dict]] = []
-    for u, v, data in g.edges(data=True):
-        if str(data.get("structure_class", "surface")) != "bridge_deck":
-            continue
-        u_n, v_n = g.nodes[u], g.nodes[v]
-        mid_lat = (float(u_n["y"]) + float(v_n["y"])) / 2.0
-        mid_lng = (float(u_n["x"]) + float(v_n["x"])) / 2.0
-        elevated_edges.append((str(data.get("edge_id", f"{u}__{v}")), str(data.get("name", "Elevated Connector")), mid_lat, mid_lng, data))
+    memo_alts = await run_in_threadpool(_get_memoized_crossing_alts, g, hotspot_by_id, target_ids)
 
     prov = telemetry.get("provenance", {})
     crossings_out: list[dict] = []
@@ -412,36 +451,33 @@ async def get_east_west_crossings(
             allow_simulated=include_simulated,
         )
 
-        # Find nearest graph-connected bridge_deck within 1200m
         best_alt = None
-        best_dist = 1201.0
-        for edge_id, ename, elat, elng, edata in elevated_edges:
-            d_m = haversine_m(slat, slng, elat, elng)
-            if d_m < best_dist:
-                best_dist = d_m
-                alt_hydro = compute_segment_risk(
-                    elevation_m=float(edata.get("elevation_m", 8.0)),
-                    slope_pct=float(edata.get("slope_pct", 1.5)),
-                    twi=float(edata.get("twi", 2.0)),
-                    basin_factor=float(edata.get("basin_factor", 1.0)),
-                    structure_class="bridge_deck",
-                    telemetry=telemetry,
-                    hand_proxy_m=float(edata.get("hand_proxy_m", 4.0)),
-                    imperviousness_proxy_pct=float(edata.get("imperviousness_proxy_pct", 70.0)),
-                    drainage_capacity_known=bool(int(edata.get("drainage_capacity_known", 0))),
-                    near_mapped_pumping_station=bool(int(edata.get("near_mapped_pumping_station", 0))),
-                    is_coastal_ward=bool(int(edata.get("is_coastal_ward", 0))),
-                )
-                best_alt = {
-                    "edgeId": edge_id,
-                    "name": ename,
-                    "structureClass": "bridge_deck",
-                    "distanceM": round(d_m),
-                    "lat": round(elat, 5),
-                    "lng": round(elng, 5),
-                    "riskScore": float(alt_hydro["risk_score"]),
-                    "riskCategory": alt_hydro["risk_category"],
-                }
+        alt_entry = memo_alts.get(cid)
+        if alt_entry is not None:
+            edge_id, ename, elat, elng, edata, d_m = alt_entry
+            alt_hydro = compute_segment_risk(
+                elevation_m=float(edata.get("elevation_m", 8.0)),
+                slope_pct=float(edata.get("slope_pct", 1.5)),
+                twi=float(edata.get("twi", 2.0)),
+                basin_factor=float(edata.get("basin_factor", 1.0)),
+                structure_class="bridge_deck",
+                telemetry=telemetry,
+                hand_proxy_m=float(edata.get("hand_proxy_m", 4.0)),
+                imperviousness_proxy_pct=float(edata.get("imperviousness_proxy_pct", 70.0)),
+                drainage_capacity_known=bool(int(edata.get("drainage_capacity_known", 0))),
+                near_mapped_pumping_station=bool(int(edata.get("near_mapped_pumping_station", 0))),
+                is_coastal_ward=bool(int(edata.get("is_coastal_ward", 0))),
+            )
+            best_alt = {
+                "edgeId": edge_id,
+                "name": ename,
+                "structureClass": "bridge_deck",
+                "distanceM": round(d_m),
+                "lat": round(elat, 5),
+                "lng": round(elng, 5),
+                "riskScore": float(alt_hydro["risk_score"]),
+                "riskCategory": alt_hydro["risk_category"],
+            }
 
         crossings_out.append(
             {

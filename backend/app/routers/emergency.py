@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from cachetools import TTLCache
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.config import settings
@@ -33,7 +34,7 @@ from app.services.supabase_db import report_store
 from app.services.weather_tide import resolve_telemetry
 
 router = APIRouter(prefix="/api", tags=["emergency"])
-_ISOLATION_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=32, ttl=60)
+_ISOLATION_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=32, ttl=300)
 
 
 class OperatorLoginBody(BaseModel):
@@ -184,9 +185,12 @@ async def get_medical_isolation(
     reports = report_store.list_active_reports(include_operator_details=False)
     incidents = incident_store.list_public_incidents()
     sensors = sensor_store.list_active_sensors() if include_simulated else []
-    hydro_map = evaluate_graph_hydrology(g, telemetry, reports, sensors=sensors, incidents=incidents)
+    hydro_map = await run_in_threadpool(
+        evaluate_graph_hydrology, g, telemetry, reports, sensors=sensors, incidents=incidents
+    )
 
-    res = compute_medical_isolation(
+    res = await run_in_threadpool(
+        compute_medical_isolation,
         g, hydro_map, hospitals, hotspots, telemetry, reports, sensors=sensors, allow_simulated=include_simulated
     )
     if cache_key is not None:
