@@ -120,6 +120,12 @@ function createDomHarness() {
     clearInterval(id) {
       intervals.delete(id);
     },
+    setTimeout(fn, ms) {
+      return globalThis.setTimeout(fn, ms);
+    },
+    clearTimeout(id) {
+      globalThis.clearTimeout(id);
+    },
     addEventListener() {},
     removeEventListener() {},
     location: { origin: 'http://localhost:3000', pathname: '/' },
@@ -398,6 +404,8 @@ function makeFreshApiStubs(opts = {}) {
       return makeIncidents();
     },
     fetchPublicIncidents: async () => [],
+    fetchCrossings: async () => ({ crossings: [] }),
+    fetchCitizenInbox: async () => ({ unreadCount: 0, items: [] }),
     fetchMedicalIsolation: async () => ({
       telemetry: makeTelemetry(),
       screeningThresholdRisk: 64,
@@ -466,6 +474,7 @@ function buildWorkspaceStubs(pollingMod, api) {
     MapLegendPanel: () => null,
     MetricCard: ({ label, value }) => React.createElement('div', null, `${label}:${value}`),
     OfflineBanner: () => null,
+    Popover: () => null,
     SectionHeader: ({ title }) => React.createElement('h2', null, title),
     StatusBadge: () => null,
     ToastNotice: () => null,
@@ -500,8 +509,28 @@ function buildWorkspaceStubs(pollingMod, api) {
       saveCitizenPrefs: () => {},
       saveWebOfflineQueue: () => [],
     },
+    '@/lib/communityAidStorage': {
+      loadCommunityAidState: () => ({ requests: [], volunteers: [], activity: [] }),
+      markCommunityAidQueueSynced: () => {},
+      subscribeToCommunityAid: () => () => {},
+    },
     '@/components/weather/WeatherSummaryCard': () => null,
     '@/components/MapCanvas': Object.assign(() => null, { DEFAULT_LAYER_VISIBILITY: {} }),
+    '@/components/auth/LocalPreviewGateway': () => null,
+    '@/lib/devDemoMode': {
+      DEMO_CROSSINGS: [],
+      DEMO_HOTSPOTS: [],
+      DEMO_REPORTS: [],
+      DEMO_RISK_GRID: {},
+      DEMO_TELEMETRY: {},
+      disableDevDemoMode: () => {},
+      enableDevDemoMode: () => {},
+      isDevDemoActive: () => false,
+      shouldShowLocalPreviewGateway: () => false,
+    },
+    '@/components/ui/Button': { AnimatedButton: () => null },
+    '@/lib/weatherLocationContext': { WeatherLocationProvider: ({ children }) => children },
+    '@/components/citizen/CitizenWeatherTab': () => null,
     '@/components/ExplainPopup': () => null,
     '@/components/ReportFloodModal': () => null,
     '@/components/StormSimulator': () => null,
@@ -520,8 +549,11 @@ function buildWorkspaceStubs(pollingMod, api) {
     '@/components/citizen/CitizenHomeTab': () => null,
     '@/components/citizen/CitizenTravelTab': () => null,
     '@/components/citizen/CitizenCommunityTab': () => null,
+    '@/components/citizen/CommunityAidHub': ({ children }) => children || null,
     '@/components/citizen/CitizenAlertsTab': () => null,
     '@/components/citizen/CitizenHelpTab': () => null,
+    '@/components/VolunteerRegistration': () => null,
+    '@/components/emergency/CommunityAidOperations': () => null,
     '@/components/notifications/NotificationCentre': { NotificationBell: () => null },
   };
 }
@@ -740,6 +772,77 @@ test('CitizenWorkspace guards against getSession/onAuthStateChange races and uns
   assert.equal(citizenSrc.includes('let authEventSeen = false;'), true);
   assert.equal(citizenSrc.includes('if (!active || authEventSeen) return;'), true);
   assert.equal(citizenSrc.includes('sub?.subscription?.unsubscribe()'), true);
+});
+
+test('CitizenWorkspace offers guest access when Supabase session restoration stalls', async () => {
+  const dom = createDomHarness();
+  try {
+    globalThis.window.setTimeout = (callback) => {
+      callback();
+      return 1;
+    };
+    const pollingMod = loadTsxModule('src/lib/useWorkspacePolling.ts', {});
+    const { api } = makeFreshApiStubs();
+    const stubs = buildWorkspaceStubs(pollingMod, api);
+    stubs['@/lib/supabase'] = {
+      subscribeToLiveReports: () => () => {},
+      supabase: {
+        auth: {
+          getSession: () => new Promise(() => {}),
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+        },
+      },
+    };
+    stubs['@/components/auth/CitizenAuthCard'] = {
+      CitizenAuthCard: ({ sessionRestoreTimedOut, onGuestAccess }) =>
+        React.createElement(
+          'button',
+          { type: 'button', onClick: onGuestAccess },
+          sessionRestoreTimedOut ? 'Continue as Guest after timeout' : 'Continue as Guest'
+        ),
+    };
+    const { default: CitizenWorkspace } = loadTsxModule(
+      'src/components/citizen/CitizenWorkspace.tsx',
+      stubs
+    );
+    const root = createRoot(dom.rootEl);
+    await React.act(async () => {
+      root.render(React.createElement(CitizenWorkspace));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    assert.match(dom.collectText(dom.rootEl), /Continue as Guest after timeout/);
+    assert.equal(dom.findButtons(dom.rootEl).length, 1, 'Timeout screen must offer guest access');
+    await React.act(async () => root.unmount());
+  } finally {
+    dom.restore();
+  }
+});
+
+test('CitizenWorkspace renders login and guest access immediately without Supabase', async () => {
+  const dom = createDomHarness();
+  try {
+    const pollingMod = loadTsxModule('src/lib/useWorkspacePolling.ts', {});
+    const { api } = makeFreshApiStubs();
+    const stubs = buildWorkspaceStubs(pollingMod, api);
+    stubs['@/lib/supabase'] = { supabase: null, subscribeToLiveReports: () => () => {} };
+    stubs['@/components/auth/CitizenAuthCard'] = {
+      CitizenAuthCard: () => React.createElement('div', null, 'Login / guest screen'),
+    };
+    const { default: CitizenWorkspace } = loadTsxModule(
+      'src/components/citizen/CitizenWorkspace.tsx',
+      stubs
+    );
+    const root = createRoot(dom.rootEl);
+    await React.act(async () => {
+      root.render(React.createElement(CitizenWorkspace));
+    });
+    const content = dom.collectText(dom.rootEl);
+    assert.match(content, /Login \/ guest screen/);
+    assert.doesNotMatch(content, /Restoring Citizen Session/);
+    await React.act(async () => root.unmount());
+  } finally {
+    dom.restore();
+  }
 });
 
 test('Citizen session persistence and navigation: Back/Forward, refresh, reopen, Sign Out, and 403 preservation', async () => {

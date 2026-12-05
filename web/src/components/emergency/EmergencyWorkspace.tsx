@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Ambulance,
   ClipboardList,
+  HeartHandshake,
   Hospital,
   LayoutDashboard,
   Map as MapIcon,
@@ -61,6 +62,7 @@ import MapCanvas, {
 } from '@/components/MapCanvas';
 import ExplainPopup from '@/components/ExplainPopup';
 import VolunteerRegistration from '@/components/VolunteerRegistration';
+import CommunityAidOperations from '@/components/emergency/CommunityAidOperations';
 import OperatorShell, { type OperatorNavItem } from '@/components/operator/OperatorShell';
 import {
   EmptyState,
@@ -81,6 +83,7 @@ type DispatchTab =
   | 'routes'
   | 'map'
   | 'activity'
+  | 'community-aid'
   | 'volunteers';
 
 const VALID_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 'new'>>> = {
@@ -440,6 +443,7 @@ export default function EmergencyWorkspace() {
     { id: 'routes', label: 'Route Analysis', icon: <Navigation className="w-4 h-4" /> },
     { id: 'map', label: 'Situation Map', icon: <MapIcon className="w-4 h-4" /> },
     { id: 'activity', label: 'Activity Log', icon: <Activity className="w-4 h-4" /> },
+    { id: 'community-aid', label: 'Community Aid', icon: <HeartHandshake className="w-4 h-4" /> },
     { id: 'volunteers', label: 'Volunteer Registration', icon: <UserPlus className="w-4 h-4" /> },
   ];
 
@@ -1422,11 +1426,13 @@ export default function EmergencyWorkspace() {
             <div className="space-y-5">
               <SectionHeader
                 title="Volunteer Registration & Field Roster"
-                subtitle="Coordinate local emergency volunteers by Mumbai ward and support specialty (operator browser staging roster)."
+                subtitle="Review citizen-submitted registrations, verify volunteer skills, and check private operator-only contact details."
               />
-              <VolunteerRegistration theme="light" />
+              <VolunteerRegistration mode="operator" theme="light" />
             </div>
           )}
+
+          {activeTab === 'community-aid' && <CommunityAidOperations />}
         </>
       )}
     </OperatorShell>

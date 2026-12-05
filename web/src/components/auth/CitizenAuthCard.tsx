@@ -44,9 +44,13 @@ function passwordStrength(pw: string): { label: string; pct: number; color: stri
 export function CitizenAuthCard({
   initialMode = 'signin',
   onSuccess,
+  onGuestAccess,
+  sessionRestoreTimedOut = false,
 }: {
   initialMode?: 'signin' | 'signup';
   onSuccess?: () => void;
+  onGuestAccess?: () => void;
+  sessionRestoreTimedOut?: boolean;
 }) {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [fullName, setFullName] = useState('');
@@ -202,6 +206,18 @@ export function CitizenAuthCard({
               </p>
             </div>
 
+            {sessionRestoreTimedOut && (
+              <div role="status" className="rounded-xl border border-slate-400/30 bg-slate-500/10 p-3 text-xs font-medium text-[var(--fg-muted)]">
+                Session restore is taking longer than expected. You can sign in or continue as a guest.
+              </div>
+            )}
+
+            {!supabase && (
+              <div role="status" className="rounded-xl border border-teal-600/20 bg-teal-500/5 p-3 text-xs font-medium text-[var(--fg-muted)]">
+                Account sign-in is not configured in this environment. You can still continue as a guest.
+              </div>
+            )}
+
             {notice && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-[#059669]">
                 {notice}
@@ -346,6 +362,15 @@ export function CitizenAuthCard({
                 </>
               )}
             </button>
+            {onGuestAccess && (
+              <button
+                type="button"
+                onClick={onGuestAccess}
+                className="font-semibold text-[#0D9488] hover:text-[#0F766E]"
+              >
+                Continue as Guest
+              </button>
+            )}
             <Link href="/" className="font-semibold text-[var(--fg-ink)] hover:text-[#0D9488]">
               Explore Mumbai Map as Guest →
             </Link>

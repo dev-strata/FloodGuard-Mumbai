@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { CitizenAuthCard } from '@/components/auth/CitizenAuthCard';
 import { LocalPreviewGateway } from '@/components/auth/LocalPreviewGateway';
 import {
   DEMO_CROSSINGS,
@@ -91,10 +92,17 @@ import ReportFloodModal from '@/components/ReportFloodModal';
 import CitizenHomeTab, { type CitizenSection } from '@/components/citizen/CitizenHomeTab';
 import CitizenTravelTab from '@/components/citizen/CitizenTravelTab';
 import CitizenCommunityTab from '@/components/citizen/CitizenCommunityTab';
+import CommunityAidHub from '@/components/citizen/CommunityAidHub';
 import CitizenAlertsTab from '@/components/citizen/CitizenAlertsTab';
 import CitizenWeatherTab from '@/components/citizen/CitizenWeatherTab';
 import CitizenHelpTab from '@/components/citizen/CitizenHelpTab';
 import { WeatherLocationProvider } from '@/lib/weatherLocationContext';
+import {
+  loadCommunityAidState,
+  markCommunityAidQueueSynced,
+  subscribeToCommunityAid,
+  type CommunityAidState,
+} from '@/lib/communityAidStorage';
 
 const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -111,7 +119,9 @@ export default function CitizenWorkspace() {
   const [activeTab, setActiveTab] = useTabHistory<CitizenSection>('home', CITIZEN_SECTIONS);
   const [citizenUser, setCitizenUser] = useState<{ email?: string } | null>(null);
   const [demoMode, setDemoMode] = useState(false);
-  const [sessionChecking, setSessionChecking] = useState(true);
+  const [sessionChecking, setSessionChecking] = useState(() => Boolean(supabase));
+  const [sessionRestoreTimedOut, setSessionRestoreTimedOut] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -119,6 +129,8 @@ export default function CitizenWorkspace() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [networkOnline, setNetworkOnline] = useState(true);
+  const [communityAidState, setCommunityAidState] = useState<CommunityAidState>(() => loadCommunityAidState());
   const [prefs, setPrefs] = useState<CitizenPreferences>(() => loadCitizenPrefs());
 
   const selectedArea = useMemo(
@@ -195,6 +207,33 @@ export default function CitizenWorkspace() {
   useEffect(() => {
     reloadLocalRecords();
   }, [reloadLocalRecords]);
+
+  useEffect(() => {
+    setNetworkOnline(navigator.onLine);
+    setCommunityAidState(loadCommunityAidState());
+    if (navigator.onLine && !offlineMode && !backendError && systemHealth) markCommunityAidQueueSynced();
+    const unsubscribe = subscribeToCommunityAid(setCommunityAidState);
+    const updateOnline = () => {
+      setNetworkOnline(navigator.onLine);
+      if (navigator.onLine && !offlineMode && !backendError && systemHealth) markCommunityAidQueueSynced();
+    };
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, [offlineMode, backendError, systemHealth]);
+
+  const apiConnected = networkOnline && !offlineMode && !backendError && Boolean(systemHealth);
+  const queuedCommunityItem = [
+    ...communityAidState.requests,
+    ...communityAidState.volunteers,
+  ].find((item) => item.syncStatus === 'queued');
+  const connectionStatusLabel = apiConnected
+    ? 'API Connected'
+    : `Queued Offline${queuedCommunityItem ? ` (${queuedCommunityItem.uuid})` : offlineQueue[0] ? ` (${offlineQueue[0].clientReportId})` : ''}`;
 
   const handleUpdatePrefs = (next: CitizenPreferences) => {
     setPrefs(next);
@@ -469,24 +508,35 @@ export default function CitizenWorkspace() {
     }
     let active = true;
     let authEventSeen = false;
+    const restoreTimeout = window.setTimeout(() => {
+      if (!active || authEventSeen) return;
+      setSessionRestoreTimedOut(true);
+      setSessionChecking(false);
+    }, 2500);
     supabase.auth
       .getSession()
       .then(({ data }) => {
         if (!active || authEventSeen) return;
+        window.clearTimeout(restoreTimeout);
+        setSessionRestoreTimedOut(false);
         setCitizenUser(data.session?.user ? { email: data.session.user.email } : null);
         setSessionChecking(false);
       })
       .catch(() => {
+        window.clearTimeout(restoreTimeout);
         if (active && !authEventSeen) setSessionChecking(false);
       });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       authEventSeen = true;
+      window.clearTimeout(restoreTimeout);
+      setSessionRestoreTimedOut(false);
       setCitizenUser(session?.user ? { email: session.user.email } : null);
       setSessionChecking(false);
     });
     return () => {
       active = false;
+      window.clearTimeout(restoreTimeout);
       sub?.subscription?.unsubscribe();
     };
   }, []);
@@ -538,9 +588,10 @@ export default function CitizenWorkspace() {
   };
 
   const handleCitizenLogout = async () => {
-    if (supabase) {
+    if (supabase && !guestMode) {
       await supabase.auth.signOut().catch(() => {});
     }
+    setGuestMode(false);
     setCitizenUser(null);
     if (typeof window !== 'undefined') {
       window.location.replace('/auth?role=citizen&mode=signin');
@@ -558,7 +609,7 @@ export default function CitizenWorkspace() {
     );
   }
 
-  if (!citizenUser && !demoMode) {
+  if (!citizenUser && !demoMode && !guestMode) {
     if (process.env.NODE_ENV === 'development' && shouldShowLocalPreviewGateway()) {
       return (
         <LocalPreviewGateway
@@ -574,10 +625,13 @@ export default function CitizenWorkspace() {
         />
       );
     }
-    if (typeof window !== 'undefined') {
-      window.location.replace('/auth?role=citizen&mode=signin');
-    }
-    return null;
+    return (
+      <CitizenAuthCard
+        initialMode={authMode}
+        sessionRestoreTimedOut={sessionRestoreTimedOut}
+        onGuestAccess={() => setGuestMode(true)}
+      />
+    );
   }
 
   return (
@@ -641,6 +695,17 @@ export default function CitizenWorkspace() {
             {/* Desktop inline controls */}
             <div className="hidden md:flex items-center gap-2">
               <ThemeToggle />
+              <span
+                role="status"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold ${
+                  apiConnected
+                    ? 'border-teal-600/25 bg-teal-500/10 text-teal-800 dark:text-teal-300'
+                    : 'border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${apiConnected ? 'bg-teal-600' : 'bg-slate-500'}`} />
+                {connectionStatusLabel}
+              </span>
               <FreshnessIndicator
                 telemetry={telemetry}
                 offlineMode={offlineMode}
@@ -670,7 +735,7 @@ export default function CitizenWorkspace() {
                   }
                 }}
               >
-                {demoMode ? 'Exit Demo' : 'Sign Out'}
+                {demoMode ? 'Exit Demo' : guestMode ? 'Exit Guest' : 'Sign Out'}
               </AnimatedButton>
             </div>
 
@@ -695,6 +760,19 @@ export default function CitizenWorkspace() {
                   <div className="flex items-center justify-between gap-2 min-h-[44px]">
                     <span className="text-xs font-semibold text-[var(--fg-ink)]">Theme</span>
                     <ThemeToggle />
+                  </div>
+                  <div className="flex items-start justify-between gap-2 min-h-[44px]">
+                    <span className="pt-1 text-xs font-semibold text-[var(--fg-ink)]">Connection</span>
+                    <span
+                      role="status"
+                      className={`max-w-[200px] break-all rounded-lg border px-2 py-1 text-right text-[10px] font-semibold ${
+                        apiConnected
+                          ? 'border-teal-600/25 bg-teal-500/10 text-teal-800 dark:text-teal-300'
+                          : 'border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {connectionStatusLabel}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 min-h-[44px]">
                     <span className="text-xs font-semibold text-[var(--fg-ink)]">Feed Health</span>
@@ -729,7 +807,7 @@ export default function CitizenWorkspace() {
                     }}
                     className="w-full justify-start"
                   >
-                    {demoMode ? 'Exit Demo' : 'Sign Out'}
+                    {demoMode ? 'Exit Demo' : guestMode ? 'Exit Guest' : 'Sign Out'}
                   </AnimatedButton>
                 </div>
               </Popover>
@@ -854,22 +932,24 @@ export default function CitizenWorkspace() {
             )}
 
             {activeTab === 'community' && (
-              <CitizenCommunityTab
-                selectedArea={selectedArea}
-                userLocation={userLocation}
-                telemetry={telemetry}
-                offlineMode={offlineMode}
-                riskGrid={riskGrid}
-                hotspots={hotspots}
-                reports={reports}
-                publicIncidents={publicIncidents}
-                confirmedReportIds={confirmedIds}
-                submittedHistory={submittedHistory}
-                selectedReport={selectedCommunityReport}
-                onSelectReport={setSelectedCommunityReport}
-                onConfirmObservation={handleConfirmObservation}
-                onOpenReportModal={() => setReportModalOpen(true)}
-              />
+              <CommunityAidHub offlineMode={offlineMode} apiConnected={apiConnected}>
+                <CitizenCommunityTab
+                  selectedArea={selectedArea}
+                  userLocation={userLocation}
+                  telemetry={telemetry}
+                  offlineMode={offlineMode}
+                  riskGrid={riskGrid}
+                  hotspots={hotspots}
+                  reports={reports}
+                  publicIncidents={publicIncidents}
+                  confirmedReportIds={confirmedIds}
+                  submittedHistory={submittedHistory}
+                  selectedReport={selectedCommunityReport}
+                  onSelectReport={setSelectedCommunityReport}
+                  onConfirmObservation={handleConfirmObservation}
+                  onOpenReportModal={() => setReportModalOpen(true)}
+                />
+              </CommunityAidHub>
             )}
 
             {activeTab === 'alerts' && (

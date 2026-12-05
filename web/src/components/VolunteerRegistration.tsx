@@ -2,634 +2,304 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Phone, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
-import { MUMBAI_NEIGHBOURHOODS } from '@shared/constants';
-
-export interface Volunteer {
-  id: string;
-  name: string;
-  phone: string;
-  ward: string;
-  role: string;
-  status: 'Available' | 'Deployed';
-  registeredAt?: string;
-}
+import {
+  addCommunityVolunteer,
+  COMMUNITY_WARDS,
+  loadCommunityAidState,
+  subscribeToCommunityAid,
+  updateCommunityVolunteer,
+  VOLUNTEER_AVAILABILITY,
+  VOLUNTEER_LANGUAGES,
+  VOLUNTEER_SKILLS,
+  type CommunityAidState,
+  type CommunityVolunteer,
+} from '@/lib/communityAidStorage';
 
 interface VolunteerRegistrationProps {
+  mode?: 'citizen' | 'operator';
   theme?: 'dark' | 'light';
+  offlineMode?: boolean;
 }
 
-const STORAGE_KEY = 'mumbai_volunteers';
+const cardClass = 'civic-card rounded-2xl p-4 sm:p-5';
+const inputClass =
+  'w-full rounded-xl border border-[var(--fg-border)] bg-[var(--fg-canvas)] px-3 py-2.5 text-sm text-[var(--fg-ink)] placeholder:text-[var(--fg-muted)] outline-none focus:border-[#0D9488] focus:ring-2 focus:ring-[#0D9488]/15';
 
-const VOLUNTEER_ROLES = [
-  'Water Rescue',
-  'First Aid & Triage',
-  'Traffic & Barricade Support',
-  'Food, Water & Relief',
-  'Pump & Drainage Watch',
-] as const;
-
-const INITIAL_VOLUNTEERS: Volunteer[] = [
-  {
-    id: 'VOL-101',
-    name: 'Rohan Deshmukh',
-    phone: '+91 98201 44110',
-    ward: 'F/S — Hindmata / Dadar TT',
-    role: 'Water Rescue',
-    status: 'Deployed',
-  },
-  {
-    id: 'VOL-102',
-    name: 'Ananya Kulkarni',
-    phone: '+91 98190 77231',
-    ward: 'F/N — Sion / King Circle',
-    role: 'First Aid & Triage',
-    status: 'Available',
-  },
-  {
-    id: 'VOL-103',
-    name: 'Imran Shaikh',
-    phone: '+91 98214 63089',
-    ward: 'L — Kurla / LBS Marg',
-    role: 'Traffic & Barricade Support',
-    status: 'Available',
-  },
-];
-
-export default function VolunteerRegistration({ theme = 'light' }: VolunteerRegistrationProps) {
-  const isDark = theme === 'dark';
-
-  const [volunteers, setVolunteers] = useState<Volunteer[]>(INITIAL_VOLUNTEERS);
-  const [hydrated, setHydrated] = useState(false);
-
+export default function VolunteerRegistration({
+  mode = 'operator',
+  theme = 'light',
+  offlineMode = false,
+}: VolunteerRegistrationProps) {
+  const [state, setState] = useState<CommunityAidState>(() => loadCommunityAidState());
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [ward, setWard] = useState(
-    `${MUMBAI_NEIGHBOURHOODS[1]?.ward ?? 'F/S'} — ${MUMBAI_NEIGHBOURHOODS[1]?.name ?? 'Hindmata'}`
-  );
-  const [role, setRole] = useState<string>(VOLUNTEER_ROLES[0]);
-  const [status, setStatus] = useState<Volunteer['status']>('Available');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'Available' | 'Deployed'>('all');
-  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [ward, setWard] = useState<(typeof COMMUNITY_WARDS)[number]>(COMMUNITY_WARDS[0]);
+  const [adjacentWards, setAdjacentWards] = useState(false);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [languages, setLanguages] = useState<string[]>([]);
+  const [availability, setAvailability] = useState<(typeof VOLUNTEER_AVAILABILITY)[number]>('On-Call Now');
   const [formError, setFormError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [wardFilter, setWardFilter] = useState('all');
+  const [verificationFilter, setVerificationFilter] = useState('all');
+
+  const isDark = theme === 'dark';
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setVolunteers(parsed);
-        }
-      }
-    } catch {
-      setStorageError('Could not load the saved volunteer roster from this browser.');
-    } finally {
-      setHydrated(true);
-    }
+    setState(loadCommunityAidState());
+    return subscribeToCommunityAid(setState);
   }, []);
 
-  function saveVolunteers(nextVolunteers: Volunteer[]) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextVolunteers));
-      setVolunteers(nextVolunteers);
-      setStorageError(null);
-      return true;
-    } catch {
-      setStorageError(
-        'Could not save this roster update in the browser. Check available storage and try again.'
-      );
-      return false;
-    }
+  const pendingCount = state.volunteers.filter((item) => item.verification === 'Pending Verification').length;
+  const verifiedOnCallCount = state.volunteers.filter(
+    (item) => item.verification === 'Verified' && item.availability === 'On-Call Now' && item.deployment === 'Available'
+  ).length;
+  const displayedVolunteers = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return state.volunteers.filter((volunteer) => {
+      if (wardFilter !== 'all' && volunteer.ward !== wardFilter) return false;
+      if (verificationFilter !== 'all' && volunteer.verification !== verificationFilter) return false;
+      if (!query) return true;
+      return [volunteer.name, volunteer.id, volunteer.ward, ...volunteer.skills, ...volunteer.languages]
+        .join(' ')
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [state.volunteers, search, wardFilter, verificationFilter]);
+
+  function toggleValue(value: string, values: string[], setter: (next: string[]) => void) {
+    setter(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
   }
 
-  async function handleRegister(e: React.FormEvent) {
-    e.preventDefault();
-    if (isSubmitting) return;
-
-    const trimmedName = name.trim();
-    const phoneDigits = phone.replace(/\D/g, '');
-    const mobileNumber =
-      phoneDigits.length === 12 && phoneDigits.startsWith('91')
-        ? phoneDigits.slice(2)
-        : phoneDigits;
-
-    if (trimmedName.length < 2) {
-      setFormError('Enter a full name with at least 2 characters.');
-      return;
-    }
-    if (mobileNumber.length !== 10 || !/^[6-9]\d{9}$/.test(mobileNumber)) {
-      setFormError(
-        'Enter a valid 10-digit Indian mobile number, optionally with the +91 country code.'
-      );
-      return;
-    }
-
-    const newVolunteer: Volunteer = {
-      id: `VOL-${Math.floor(100 + Math.random() * 900)}`,
-      name: trimmedName,
-      phone: phone.trim(),
-      ward,
-      role,
-      status,
-      registeredAt: new Date().toISOString(),
-    };
-
+  function handleRegister(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setFormError(null);
-    setIsSubmitting(true);
-    await Promise.resolve();
+    setStorageError(null);
+    setJustAdded(null);
+    const digits = phone.replace(/\D/g, '');
+    const mobile = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+    if (name.trim().length < 2) {
+      setFormError('Enter your full name with at least 2 characters.');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      setFormError('Enter a valid 10-digit Indian mobile number, optionally with +91.');
+      return;
+    }
+    if (skills.length === 0 || languages.length === 0) {
+      setFormError('Select at least one primary skill and spoken language.');
+      return;
+    }
     try {
-      if (!saveVolunteers([newVolunteer, ...volunteers])) return;
+      const volunteer = addCommunityVolunteer(
+        {
+          name: name.trim(),
+          phone: phone.trim(),
+          ward,
+          adjacentWards,
+          skills,
+          languages,
+          availability,
+        },
+        offlineMode || (typeof navigator !== 'undefined' && !navigator.onLine)
+      );
       setName('');
       setPhone('');
-      setStatus('Available');
-      setJustAdded(`${newVolunteer.name} (${newVolunteer.id}) — ${newVolunteer.status}`);
-    } finally {
-      setIsSubmitting(false);
+      setAdjacentWards(false);
+      setSkills([]);
+      setLanguages([]);
+      setJustAdded(volunteer.id);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Unable to save this registration.');
     }
   }
 
-  function toggleStatus(id: string) {
-    saveVolunteers(
-      volunteers.map((v) =>
-        v.id === id ? { ...v, status: v.status === 'Available' ? 'Deployed' : 'Available' } : v
-      )
-    );
-  }
-
-  const wardOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const n of MUMBAI_NEIGHBOURHOODS) {
-      const label = `${n.ward} — ${n.name}`;
-      if (!seen.has(label)) {
-        seen.add(label);
-        list.push(label);
-      }
-    }
-    return list;
-  }, []);
-
-  const filteredVolunteers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return volunteers.filter((v) => {
-      if (statusFilter !== 'all' && v.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        v.name.toLowerCase().includes(q) ||
-        v.ward.toLowerCase().includes(q) ||
-        v.role.toLowerCase().includes(q) ||
-        v.id.toLowerCase().includes(q)
-      );
-    });
-  }, [volunteers, searchQuery, statusFilter]);
-
-  const availableCount = volunteers.filter((v) => v.status === 'Available').length;
-  const deployedCount = volunteers.filter((v) => v.status === 'Deployed').length;
-
-  if (isDark) {
-    const darkInputClass =
-      'rounded-lg border px-2.5 py-1.5 text-xs outline-none bg-slate-900/80 border-slate-800 text-slate-100 placeholder:text-slate-500 focus:border-teal-400';
-
+  if (mode === 'citizen') {
+    const publicRoster = state.volunteers.slice(0, 8);
     return (
-      <div className="pointer-events-auto pt-3 border-t border-slate-800/80 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <UserPlus className="w-3.5 h-3.5 text-teal-400" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider opacity-75">
-              Volunteer Registration
-            </span>
-          </div>
-          <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30">
-            {volunteers.length} Active
-          </span>
-        </div>
-
-        <form onSubmit={handleRegister} className="space-y-2">
-          <input
-            type="text"
-            placeholder="Full Name"
-            aria-label="Full name"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setFormError(null);
-            }}
-            required
-            className={`w-full ${darkInputClass}`}
-          />
-          <input
-            type="tel"
-            placeholder="Phone (+91 98XXX XXXXX)"
-            aria-label="Contact number"
-            autoComplete="tel"
-            value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value);
-              setFormError(null);
-            }}
-            required
-            className={`w-full ${darkInputClass}`}
-          />
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              aria-label="Assigned ward or zone"
-              value={ward}
-              onChange={(e) => setWard(e.target.value)}
-              className={darkInputClass}
-            >
-              {wardOptions.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Support specialty"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className={darkInputClass}
-            >
-              {VOLUNTEER_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Availability status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as Volunteer['status'])}
-              className={darkInputClass}
-            >
-              <option value="Available">Available</option>
-              <option value="Deployed">Deployed</option>
-            </select>
-          </div>
-          {formError && (
-            <p role="alert" className="text-[11px] text-rose-300">
-              {formError}
-            </p>
-          )}
-          {storageError && (
-            <p role="alert" className="text-[11px] text-rose-300">
-              {storageError}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={isSubmitting || !hydrated}
-            className="w-full rounded-lg bg-teal-500/90 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-60 text-slate-950 font-semibold text-xs py-1.5 transition-colors"
-          >
-            {isSubmitting ? 'Saving Volunteer...' : '+ Register Volunteer'}
-          </button>
-        </form>
-
-        {justAdded && (
-          <p role="status" className="text-[10px] text-teal-300">
-            Registered {justAdded}.
-          </p>
-        )}
-
-        <div className="max-h-32 overflow-y-auto glass-scroll space-y-1 pr-1">
-          {volunteers.map((v) => (
-            <div
-              key={v.id}
-              className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border bg-slate-900/60 border-slate-800/80"
-            >
-              <div className="min-w-0 pr-2">
-                <div className="truncate font-medium">
-                  {v.name} <span className="font-mono text-[10px] text-sky-400">({v.id})</span>
-                </div>
-                <div className="truncate text-[10px] opacity-70">
-                  {v.ward} • {v.role} • {v.phone}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => toggleStatus(v.id)}
-                disabled={!hydrated}
-                aria-label={`Update ${v.name}'s status (currently ${v.status})`}
-                className={`shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded uppercase ${
-                  v.status === 'Deployed'
-                    ? 'bg-amber-500/20 text-amber-300'
-                    : 'bg-teal-500/20 text-teal-300'
-                }`}
-              >
-                {v.status}
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  const lightInputClass =
-    'w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0C2334] placeholder:text-[#94A3B8] focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-[#0D9488]/15 outline-none transition-all';
-
-  return (
-    <div className="space-y-5">
-      {/* KPI Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="rounded-xl border border-[#E2E8F0] border-l-4 border-l-[#0C2334] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)]">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-            <span>Registered Roster</span>
-            <Users className="w-4 h-4 text-[#0C2334]" />
-          </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[#0C2334]">
-            {volunteers.length}
-          </div>
-          <p className="mt-1 text-xs text-[#64748B]">Local browser operator roster</p>
-        </div>
-
-        <div className="rounded-xl border border-[#E2E8F0] border-l-4 border-l-[#0D9488] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)]">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-            <span>Available Standby</span>
-            <CheckCircle2 className="w-4 h-4 text-[#0D9488]" />
-          </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[#0C2334]">
-            {availableCount}
-          </div>
-          <p className="mt-1 text-xs text-[#64748B]">Ready for ward staging assignment</p>
-        </div>
-
-        <div className="rounded-xl border border-[#E2E8F0] border-l-4 border-l-[#D97706] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)]">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-            <span>Currently Deployed</span>
-            <ShieldCheck className="w-4 h-4 text-[#D97706]" />
-          </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[#0C2334]">
-            {deployedCount}
-          </div>
-          <p className="mt-1 text-xs text-[#64748B]">Active in Mumbai flood corridors</p>
-        </div>
-      </div>
-
-      {/* Main Split Workspace: Registration Form + Live Roster */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-4">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0D9488] border border-[#0D9488]/20">
-                <UserPlus className="w-4 h-4" />
-              </span>
-              <div>
-                <h3 className="text-base font-semibold text-[#0C2334]">Register Field Volunteer</h3>
-                <p className="text-xs text-[#64748B]">
-                  Assign ward coverage and emergency support specialty
-                </p>
-              </div>
+      <div className={`grid grid-cols-1 items-start gap-5 lg:grid-cols-12 ${isDark ? 'dark' : ''}`}>
+        <section className={`${cardClass} space-y-4 lg:col-span-7`}>
+          <div className="flex items-start gap-3 border-b border-[var(--fg-border)] pb-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-500/10 text-[#0D9488]"><UserPlus className="h-4 w-4" /></span>
+            <div>
+              <h2 className="text-base font-semibold text-[var(--fg-ink)]">Register as a volunteer</h2>
+              <p className="text-xs text-[var(--fg-muted)]">Your contact number is visible only to authorised operators.</p>
             </div>
           </div>
-
-          {justAdded && (
-            <div
-              role="status"
-              className="rounded-xl border border-[#0D9488]/30 bg-[#F0FDFA] px-3.5 py-2.5 text-xs text-[#0F766E] flex items-center justify-between gap-2"
-            >
-              <span>
-                Registered <strong>{justAdded}</strong> to the local roster.
-              </span>
-              <button
-                type="button"
-                onClick={() => setJustAdded(null)}
-                className="font-semibold underline hover:no-underline"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          {storageError && (
-            <p
-              role="alert"
-              className="rounded-xl border border-[#E11D48]/35 bg-[#FFF1F2] px-3.5 py-2.5 text-xs text-[#9F1239]"
-            >
-              {storageError}
-            </p>
-          )}
-
+          {justAdded && <p role="status" className="rounded-xl border border-teal-600/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-900 dark:text-teal-200">Registration {justAdded} received as Pending Verification.</p>}
+          {formError && <p role="alert" className="rounded-xl border border-slate-400/30 bg-slate-500/10 px-3 py-2 text-xs text-[var(--fg-ink)]">{formError}</p>}
+          {storageError && <p role="alert" className="rounded-xl border border-slate-400/30 bg-slate-500/10 px-3 py-2 text-xs text-[var(--fg-ink)]">{storageError}</p>}
           <form onSubmit={handleRegister} className="space-y-3.5">
-            <div>
-              <label
-                htmlFor="vol-name"
-                className="block text-xs font-semibold text-[#0C2334] mb-1.5"
-              >
-                Full Name
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold text-[var(--fg-muted)]">Full Name
+                <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" maxLength={100} required placeholder="e.g. Priya Sawant" className={`${inputClass} mt-1.5`} />
               </label>
-              <input
-                id="vol-name"
-                type="text"
-                placeholder="e.g. Priya Sawant"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setFormError(null);
-                }}
-                autoComplete="name"
-                maxLength={100}
-                required
-                className={lightInputClass}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="vol-phone"
-                className="block text-xs font-semibold text-[#0C2334] mb-1.5"
-              >
-                Contact Number
+              <label className="block text-xs font-semibold text-[var(--fg-muted)]">Contact Number <span className="font-normal">(operator-only)</span>
+                <input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} autoComplete="tel" maxLength={16} required placeholder="+91 98XXX XXXXX" className={`${inputClass} mt-1.5`} />
               </label>
-              <input
-                id="vol-phone"
-                type="tel"
-                placeholder="+91 98XXX XXXXX"
-                value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  setFormError(null);
-                }}
-                autoComplete="tel"
-                maxLength={16}
-                required
-                className={lightInputClass}
-              />
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="vol-ward"
-                  className="block text-xs font-semibold text-[#0C2334] mb-1.5"
-                >
-                  Assigned Ward / Zone
-                </label>
-                <select
-                  id="vol-ward"
-                  value={ward}
-                  onChange={(e) => setWard(e.target.value)}
-                  className={lightInputClass}
-                >
-                  {wardOptions.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
-                    </option>
-                  ))}
-                </select>
+            <label className="block text-xs font-semibold text-[var(--fg-muted)]">Mumbai BMC Ward
+              <select value={ward} onChange={(event) => setWard(event.target.value as (typeof COMMUNITY_WARDS)[number])} className={`${inputClass} mt-1.5`}>
+                {COMMUNITY_WARDS.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--fg-border)] bg-[var(--fg-canvas)] px-3 text-xs font-medium text-[var(--fg-ink)]">
+              <input type="checkbox" checked={adjacentWards} onChange={(event) => setAdjacentWards(event.target.checked)} className="h-4 w-4 accent-teal-700" />
+              Willing to deploy to adjacent flooded wards
+            </label>
+            <fieldset>
+              <legend className="mb-2 text-xs font-semibold text-[var(--fg-muted)]">Primary skills (select all that apply)</legend>
+              <div className="flex flex-wrap gap-2">
+                {VOLUNTEER_SKILLS.map((skill) => (
+                  <button key={skill} type="button" aria-pressed={skills.includes(skill)} onClick={() => toggleValue(skill, skills, setSkills)} className={`rounded-full border px-3 py-2 text-xs font-medium ${skills.includes(skill) ? 'border-teal-600/40 bg-teal-500/10 text-teal-800 dark:text-teal-300' : 'border-[var(--fg-border)] text-[var(--fg-muted)]'}`}>{skill}</button>
+                ))}
               </div>
-
-              <div>
-                <label
-                  htmlFor="vol-role"
-                  className="block text-xs font-semibold text-[#0C2334] mb-1.5"
-                >
-                  Support Specialty
-                </label>
-                <select
-                  id="vol-role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className={lightInputClass}
-                >
-                  {VOLUNTEER_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+            </fieldset>
+            <fieldset>
+              <legend className="mb-2 text-xs font-semibold text-[var(--fg-muted)]">Spoken Languages</legend>
+              <div className="flex flex-wrap gap-2">
+                {VOLUNTEER_LANGUAGES.map((language) => (
+                  <button key={language} type="button" aria-pressed={languages.includes(language)} onClick={() => toggleValue(language, languages, setLanguages)} className={`rounded-full border px-3 py-2 text-xs font-medium ${languages.includes(language) ? 'border-teal-600/40 bg-teal-500/10 text-teal-800 dark:text-teal-300' : 'border-[var(--fg-border)] text-[var(--fg-muted)]'}`}>{language}</button>
+                ))}
               </div>
-              <div>
-                <label
-                  htmlFor="vol-status"
-                  className="block text-xs font-semibold text-[#0C2334] mb-1.5"
-                >
-                  Availability Status
-                </label>
-                <select
-                  id="vol-status"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as Volunteer['status'])}
-                  className={lightInputClass}
-                >
-                  <option value="Available">Available</option>
-                  <option value="Deployed">Deployed</option>
-                </select>
-              </div>
+            </fieldset>
+            <label className="block text-xs font-semibold text-[var(--fg-muted)]">Availability
+              <select value={availability} onChange={(event) => setAvailability(event.target.value as (typeof VOLUNTEER_AVAILABILITY)[number])} className={`${inputClass} mt-1.5`}>
+                {VOLUNTEER_AVAILABILITY.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+            <div className="rounded-xl border border-teal-600/20 bg-teal-500/5 px-3.5 py-3 text-xs leading-relaxed text-[var(--fg-muted)]">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-teal-800 dark:text-teal-300"><ShieldCheck className="h-3.5 w-3.5" /> Pending verification guardrail</div>
+              Volunteer deployment is coordinated through authorised Emergency Operations reviewers alongside official BMC / 108 protocols. Registration does not confirm deployment.
             </div>
-
-            {formError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-[#E11D48]/35 bg-[#FFF1F2] px-3.5 py-2.5 text-xs text-[#9F1239]"
-              >
-                {formError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={isSubmitting || !hydrated}
-              className="w-full rounded-xl bg-[#0C2334] hover:bg-[#13354E] disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.99] text-white font-semibold text-sm py-2.5 px-4 transition-all inline-flex items-center justify-center gap-2 shadow-sm min-h-[42px]"
-            >
-              <UserPlus className="w-4 h-4 text-[#5EEAD4]" />
-              <span>{isSubmitting ? 'Saving Volunteer...' : 'Register Volunteer'}</span>
+            <button type="submit" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0C2D48] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#16415D]">
+              <UserPlus className="h-4 w-4 text-teal-200" /> Submit for Verification
             </button>
           </form>
+        </section>
 
-          <p className="text-[11px] text-[#64748B] leading-relaxed border-t border-[#E2E8F0] pt-3">
-            Note: Volunteer entries are stored locally in this operator browser session for quick staging reference and are separate from official BMC / 108 dispatch systems.
-          </p>
-        </div>
-
-        <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_3px_rgba(12,35,52,0.05)] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
-            <div>
-              <h3 className="text-base font-semibold text-[#0C2334]">
-                Active Volunteer Directory ({filteredVolunteers.length})
-              </h3>
-              <p className="text-xs text-[#64748B]">
-                Click status badge to toggle between Available and Deployed
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {(['all', 'Available', 'Deployed'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                    statusFilter === st
-                      ? 'border-[#0C2334] bg-[#0C2334] text-white'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:bg-white'
-                  }`}
-                >
-                  {st === 'all' ? 'All' : st}
-                </button>
+        <aside className={`${cardClass} space-y-4 lg:col-span-5`}>
+          <div>
+            <h2 className="text-base font-semibold text-[var(--fg-ink)]">Ward volunteer roster</h2>
+            <p className="mt-0.5 text-xs text-[var(--fg-muted)]">Public-safe summary • no contact numbers displayed</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-canvas)] p-3"><div className="text-[11px] text-[var(--fg-muted)]">Registered</div><div className="mt-1 font-mono text-xl font-bold text-[var(--fg-ink)]">{state.volunteers.length}</div></div>
+            <div className="rounded-xl border border-teal-600/20 bg-teal-500/5 p-3"><div className="text-[11px] text-[var(--fg-muted)]">Verified & on-call</div><div className="mt-1 font-mono text-xl font-bold text-teal-800 dark:text-teal-300">{verifiedOnCallCount}</div></div>
+          </div>
+          {publicRoster.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--fg-border)] p-5 text-center text-xs text-[var(--fg-muted)]">Volunteer registrations will appear here after submission.</div>
+          ) : (
+            <div className="max-h-[520px] space-y-2 overflow-y-auto pr-1 urban-scroll">
+              {publicRoster.map((volunteer) => (
+                <div key={volunteer.id} className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-canvas)] p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[var(--fg-ink)]">{volunteer.name}</div>
+                      <div className="mt-0.5 text-xs text-[var(--fg-muted)]">{volunteer.ward}</div>
+                    </div>
+                    <span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-semibold ${volunteer.verification === 'Verified' ? 'border-teal-600/25 bg-teal-500/10 text-teal-800 dark:text-teal-300' : 'border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300'}`}>{volunteer.verification}</span>
+                  </div>
+                  <div className="mt-2 text-[11px] text-[var(--fg-muted)]">{volunteer.skills.join(' • ') || 'Skills pending'}</div>
+                  <div className="mt-1 text-[11px] text-[var(--fg-muted)]">{volunteer.languages.join(', ')} • {volunteer.availability}</div>
+                </div>
               ))}
             </div>
-          </div>
+          )}
+        </aside>
+      </div>
+    );
+  }
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search volunteers by name, ward, ID, or role..."
-              className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3 py-2 text-sm text-[#0C2334] placeholder:text-[#94A3B8] focus:border-[#0D9488] focus:bg-white outline-none transition-colors"
-            />
-          </div>
-
-          <div className="space-y-2.5 max-h-[460px] overflow-y-auto urban-scroll pr-1">
-            {filteredVolunteers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B]">
-                No volunteers match your current search or status filter.
-              </div>
-            ) : (
-              filteredVolunteers.map((v) => (
-                <div
-                  key={v.id}
-                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white hover:border-[#CBD5E1] px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-all"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-[#0C2334]">{v.name}</span>
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[#0D9488] font-semibold">
-                        {v.id}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#475569]">
-                      <span>{v.ward}</span>
-                      <span className="text-[#CBD5E1]">•</span>
-                      <span className="font-medium text-[#0C2334]">{v.role}</span>
-                      <span className="text-[#CBD5E1]">•</span>
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                        <Phone className="w-3 h-3 text-[#64748B]" />
-                        {v.phone}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleStatus(v.id)}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
-                      v.status === 'Deployed'
-                        ? 'border-[#D97706]/35 bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]'
-                        : 'border-[#0D9488]/35 bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]'
-                    }`}
-                  >
-                    {v.status}
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+  return (
+    <div className={isDark ? 'dark' : ''}>
+      <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <KpiCard label="Registered Roster" value={state.volunteers.length} icon={<Users className="h-4 w-4" />} />
+          <KpiCard label="Verified & On-Call" value={verifiedOnCallCount} icon={<CheckCircle2 className="h-4 w-4" />} accent />
+          <KpiCard label="Pending Verification" value={pendingCount} icon={<ShieldCheck className="h-4 w-4" />} />
         </div>
+        <section className={`${cardClass} space-y-4`}>
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--fg-border)] pb-3">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--fg-ink)]">Volunteer review roster</h2>
+              <p className="text-xs text-[var(--fg-muted)]">Private contact details are available to authorised operators only.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select aria-label="Filter volunteers by ward" value={wardFilter} onChange={(event) => setWardFilter(event.target.value)} className="rounded-lg border border-[var(--fg-border)] bg-[var(--fg-canvas)] px-2.5 py-2 text-xs text-[var(--fg-ink)]">
+                <option value="all">All wards</option>
+                {COMMUNITY_WARDS.map((item) => <option key={item}>{item}</option>)}
+              </select>
+              <select aria-label="Filter volunteers by verification status" value={verificationFilter} onChange={(event) => setVerificationFilter(event.target.value)} className="rounded-lg border border-[var(--fg-border)] bg-[var(--fg-canvas)] px-2.5 py-2 text-xs text-[var(--fg-ink)]">
+                <option value="all">All verification states</option>
+                <option>Pending Verification</option>
+                <option>Verified</option>
+              </select>
+            </div>
+          </div>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, ward, skill, or ID" className={`${inputClass} pl-9`} />
+          </div>
+          {displayedVolunteers.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--fg-border)] bg-[var(--fg-canvas)] p-6 text-center text-xs text-[var(--fg-muted)]">No volunteer registrations match these filters.</div>
+          ) : (
+            <div className="space-y-2.5">
+              {displayedVolunteers.map((volunteer) => (
+                <VolunteerReviewCard
+                  key={volunteer.id}
+                  volunteer={volunteer}
+                  onVerify={() => updateCommunityVolunteer(volunteer.id, { verification: 'Verified' }, 'Volunteer verified', `${volunteer.name} • ${volunteer.ward}`)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+function KpiCard({ label, value, icon, accent = false }: { label: string; value: number; icon: React.ReactNode; accent?: boolean }) {
+  return (
+    <div className={`civic-card rounded-xl border-l-4 p-4 ${accent ? 'border-l-[#0D9488]' : 'border-l-[#0C2D48]'}`}>
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wide text-[var(--fg-muted)]">
+        <span>{label}</span><span className={accent ? 'text-[#0D9488]' : 'text-[var(--fg-navy)]'}>{icon}</span>
+      </div>
+      <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[var(--fg-ink)]">{value}</div>
+    </div>
+  );
+}
+
+function VolunteerReviewCard({ volunteer, onVerify }: { volunteer: CommunityVolunteer; onVerify: () => void }) {
+  return (
+    <article className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-canvas)] px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-[var(--fg-ink)]">{volunteer.name}</span>
+            <span className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0D9488]">{volunteer.id}</span>
+            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${volunteer.verification === 'Verified' ? 'border-teal-600/25 bg-teal-500/10 text-teal-800 dark:text-teal-300' : 'border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300'}`}>{volunteer.verification}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-muted)]">
+            <span>{volunteer.ward}</span><span>{volunteer.skills.join(', ')}</span><span>{volunteer.availability}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 text-xs text-[var(--fg-muted)]">
+            <span className="inline-flex items-center gap-1 font-mono"><Phone className="h-3 w-3" />{volunteer.phone}</span>
+            <span>{volunteer.languages.join(', ')}</span>
+            {volunteer.adjacentWards && <span>Adjacent wards: willing</span>}
+          </div>
+        </div>
+        {volunteer.verification === 'Pending Verification' ? (
+          <button type="button" onClick={onVerify} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-teal-600/25 bg-teal-500/10 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-500/15 dark:text-teal-300">
+            <ShieldCheck className="h-3.5 w-3.5" /> Verify volunteer
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-full border border-teal-600/25 bg-teal-500/10 px-2.5 py-1 text-[10px] font-semibold text-teal-800 dark:text-teal-300"><CheckCircle2 className="h-3 w-3" /> Verified</span>
+        )}
+      </div>
+    </article>
   );
 }
