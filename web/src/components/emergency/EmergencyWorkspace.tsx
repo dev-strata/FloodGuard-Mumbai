@@ -52,6 +52,8 @@ import {
   transitionIncident,
 } from '@/lib/api';
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
+import { humanizeInternalKey } from '@/lib/formatters';
+import { MotionButton } from '@/components/ui/Button';
 import { subscribeToLiveReports } from '@/lib/supabase';
 import MapCanvas, {
   DEFAULT_LAYER_VISIBILITY,
@@ -812,48 +814,106 @@ export default function EmergencyWorkspace() {
 
               {isolation ? (
                 <>
-                  <div className="rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-4 py-3 text-xs text-[#85580A] space-y-1">
-                    <div>
-                      <strong>Population Method ({isolation.populationSource}):</strong>{' '}
-                      {isolation.populationMethodology}
+                  <details className="rounded-xl border border-[#D69A35]/40 bg-[#FDF5E6] px-4 py-2.5 text-xs text-[#85580A]">
+                    <summary className="cursor-pointer font-semibold">
+                      Screening Methodology &amp; Caveats
+                    </summary>
+                    <div className="mt-2 space-y-1">
+                      <div>
+                        <strong>Population Method ({isolation.populationSource}):</strong>{' '}
+                        {isolation.populationMethodology}
+                      </div>
+                      <div>{isolation.disclaimer}</div>
                     </div>
-                    <div>{isolation.disclaimer}</div>
-                  </div>
+                  </details>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {isolation.hospitals.map((h) => (
-                      <div
-                        key={h.id}
-                        className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:shadow-md transition-all space-y-2.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-semibold text-[#627586]">
-                              Ward {h.ward} • {h.traumaLevel} ({h.beds} ref. beds)
+                    {isolation.hospitals.map((h) => {
+                      const isRestricted = h.isolationSeverity !== 'accessible';
+                      const alternate = isRestricted
+                        ? isolation.hospitals
+                            .filter((cand) => cand.id !== h.id && cand.isolationSeverity === 'accessible')
+                            .sort(
+                              (a, b) =>
+                                (a.nearestPassableEtaMins ?? 999) - (b.nearestPassableEtaMins ?? 999)
+                            )[0]
+                        : null;
+                      return (
+                        <div
+                          key={h.id}
+                          className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(12,35,52,0.05)] hover:border-[#CBD5E1] hover:shadow-md transition-all flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-[#627586]">
+                                  Ward {h.ward} • {h.traumaLevel} ({h.beds} ref. beds)
+                                </div>
+                                <h3 className="text-base font-semibold text-[#102A43] truncate">
+                                  {h.name}
+                                </h3>
+                              </div>
+                              <StatusBadge
+                                tone={
+                                  h.isolationSeverity === 'accessible'
+                                    ? 'accessible'
+                                    : h.isolationSeverity === 'restricted'
+                                    ? 'restricted'
+                                    : 'isolated'
+                                }
+                                label={
+                                  h.isolationSeverity === 'accessible'
+                                    ? 'Accessible'
+                                    : 'Approach Caution'
+                                }
+                                className="shrink-0 whitespace-nowrap"
+                              />
                             </div>
-                            <h3 className="text-base font-semibold text-[#102A43]">{h.name}</h3>
+                            <div className="text-xs text-[#627586] font-mono tabular-nums space-y-0.5">
+                              <div>
+                                Nearest clear graph ETA:{' '}
+                                {h.nearestPassableEtaMins !== null
+                                  ? `${h.nearestPassableEtaMins} min`
+                                  : 'Insufficient clear graph edges'}
+                              </div>
+                              <div>High-exposure approaches: {h.blockedApproachesCount}</div>
+                            </div>
                           </div>
-                          <StatusBadge
-                            tone={
-                              h.isolationSeverity === 'accessible'
-                                ? 'accessible'
-                                : h.isolationSeverity === 'restricted'
-                                ? 'restricted'
-                                : 'isolated'
-                            }
-                          />
+
+                          {isRestricted && alternate && (
+                            <details className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 text-xs">
+                              <summary className="cursor-pointer font-semibold text-amber-900">
+                                View Alternate Facility →
+                              </summary>
+                              <div className="mt-2 space-y-2">
+                                <div className="font-semibold text-[#102A43]">
+                                  {alternate.name} (Ward {alternate.ward})
+                                </div>
+                                <div className="text-[11px] font-mono text-[#475569]">
+                                  Clear graph ETA:{' '}
+                                  {alternate.nearestPassableEtaMins !== null
+                                    ? `${alternate.nearestPassableEtaMins} min`
+                                    : 'N/A'}
+                                </div>
+                                <MotionButton
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  trailingArrow
+                                  onClick={() => setActiveTab('routes')}
+                                  className="w-full"
+                                >
+                                  Analyse Route to Alternate
+                                </MotionButton>
+                                <p className="text-[10px] text-[#64748B]">
+                                  Graph-based screening recommendation only — not live ER bed availability or 108 dispatch.
+                                </p>
+                              </div>
+                            </details>
+                          )}
                         </div>
-                        <div className="text-xs text-[#627586] font-mono tabular-nums space-y-0.5">
-                          <div>
-                            Nearest clear graph ETA:{' '}
-                            {h.nearestPassableEtaMins !== null
-                              ? `${h.nearestPassableEtaMins} min`
-                              : 'Insufficient clear graph edges'}
-                          </div>
-                          <div>High-exposure approaches: {h.blockedApproachesCount}</div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               ) : (
@@ -1099,21 +1159,38 @@ export default function EmergencyWorkspace() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
-                      {auditEntries.map((entry) => (
-                        <tr key={entry.id} className="hover:bg-[#F8FAFC] transition-colors">
-                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap text-[#64748B]">
-                            {formatRelativeIstTime(entry.createdAt)}
-                          </td>
-                          <td className="px-4 py-3 font-mono font-semibold text-[#0C2334]">
-                            {entry.action}
-                          </td>
-                          <td className="px-4 py-3 text-[#64748B]">{entry.operatorRole}</td>
-                          <td className="px-4 py-3 font-mono text-[#0D9488]">
-                            {entry.targetId ? entry.targetId.slice(0, 12) : '—'}
-                          </td>
-                          <td className="px-4 py-3 text-[#0C2334]">{entry.notes || '—'}</td>
-                        </tr>
-                      ))}
+                      {auditEntries.map((entry) => {
+                        const actionLabel = humanizeInternalKey(entry.action);
+                        const pillClass =
+                          entry.action === 'operator_login_succeeded'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : entry.action === 'operator_logout'
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
+                            : entry.action === 'simulated_sensor_ingest'
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            : 'bg-teal-50 text-teal-700 border-teal-200';
+                        return (
+                          <tr key={entry.id} className="hover:bg-[#F8FAFC] transition-colors">
+                            <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap text-[#64748B]">
+                              {formatRelativeIstTime(entry.createdAt)}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}
+                              >
+                                {actionLabel}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-[#334155] font-medium whitespace-nowrap">
+                              {humanizeInternalKey(entry.operatorRole)}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[#0D9488] whitespace-nowrap">
+                              {entry.targetId ? humanizeInternalKey(entry.targetId) : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-[#0C2334]">{entry.notes || '—'}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
