@@ -544,7 +544,7 @@ export default function CitizenWorkspace() {
     }
     setCitizenUser(null);
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', window.location.pathname);
+      window.location.replace('/auth?role=citizen&mode=signin');
     }
   };
 

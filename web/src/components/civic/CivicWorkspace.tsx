@@ -243,7 +243,7 @@ export default function CivicWorkspace() {
       if (healthRes) setSystemHealth(healthRes);
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
-      if (!sess.authenticated) {
+      if (!sess.authenticated || ('role' in sess && sess.role && sess.role !== 'civic_operator')) {
         setAuthenticated(false);
         return;
       }
