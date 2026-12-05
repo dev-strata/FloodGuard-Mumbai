@@ -288,9 +288,6 @@ export default function OperatorShell({
                 {workspaceNotificationScope === 'emergency' ? 'Emergency Operations' : 'Civic Operations'}
               </div>
               <div className="text-[11px] font-semibold text-[#059669]">Session active</div>
-              <div className="pt-1 border-t border-[#E2E8F0] text-[11px] text-[#64748B]">
-                Note: Strict third-party cookie blockers (e.g. Brave Shields or Safari ITP) may block cross-domain sign-in cookies between separate frontend and API domains unless cookies are allowed for this site.
-              </div>
               <div className="pt-1 border-t border-[#E2E8F0] flex justify-between">
                 <Link href="/citizen" className="text-[#0D9488] font-semibold hover:underline">
                   Citizen

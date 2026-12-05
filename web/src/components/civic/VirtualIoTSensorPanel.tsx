@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Activity, Play, Radio, Square } from 'lucide-react';
+import { Activity, Play, Radio, Square, Trash2, Zap } from 'lucide-react';
+import type { SimulatedSensorReading } from '@shared/types';
 import { MotionButton } from '@/components/ui/Button';
 
 const BOTTLENECKS = [
@@ -13,6 +14,8 @@ const BOTTLENECKS = [
 
 export function VirtualIoTSensorPanel({
   onTriggerReading,
+  activeSensors = [],
+  onClearAll,
 }: {
   onTriggerReading: (payload: {
     deviceId: string;
@@ -21,10 +24,13 @@ export function VirtualIoTSensorPanel({
     lng: number;
     depthCm: number;
   }) => Promise<void>;
+  activeSensors?: SimulatedSensorReading[];
+  onClearAll?: () => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState(BOTTLENECKS[0].id);
   const [depthCm, setDepthCm] = useState(24);
   const [streaming, setStreaming] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<number[]>([12, 16, 19, 24]);
 
   const selected = BOTTLENECKS.find((b) => b.id === selectedId) || BOTTLENECKS[0];
@@ -128,16 +134,99 @@ export function VirtualIoTSensorPanel({
         </div>
       </div>
 
-      <MotionButton
-        type="button"
-        variant={streaming ? 'danger' : 'primary'}
-        size="sm"
-        leftIcon={streaming ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-        onClick={() => setStreaming((v) => !v)}
-        className="w-full"
-      >
-        {streaming ? 'Stop Live IoT Stream' : 'Stream Live IoT Telemetry'}
-      </MotionButton>
+      <div className="flex flex-wrap items-center gap-2">
+        <MotionButton
+          type="button"
+          variant={streaming ? 'danger' : 'primary'}
+          size="sm"
+          leftIcon={streaming ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          onClick={() => setStreaming((v) => !v)}
+          className="flex-1 min-w-[160px]"
+        >
+          {streaming ? 'Stop Live Stream' : 'Start Live Stream'}
+        </MotionButton>
+
+        <MotionButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          leftIcon={<Zap className="w-3.5 h-3.5 text-amber-600" />}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              setDepthCm(45);
+              setHistory((h) => [...h.slice(-11), 45]);
+              await onTriggerReading({
+                deviceId: selected.id,
+                locationName: selected.name,
+                lat: selected.lat,
+                lng: selected.lng,
+                depthCm: 45,
+              });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Instant 45 cm Flood Spike
+        </MotionButton>
+
+        {onClearAll && (
+          <MotionButton
+            type="button"
+            variant="danger"
+            size="sm"
+            disabled={busy}
+            leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+            onClick={async () => {
+              setStreaming(false);
+              setBusy(true);
+              try {
+                await onClearAll();
+                setDepthCm(0);
+                setHistory([0, 0, 0, 0]);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Clear All ({activeSensors.length})
+          </MotionButton>
+        )}
+      </div>
+
+      {activeSensors.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-900">
+            Active Simulated Readings
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {activeSensors.map((s) => {
+              const badgeLabel =
+                s.depthCm > 35
+                  ? 'Subway Flood Alert'
+                  : s.depthCm >= 15
+                  ? 'Watch'
+                  : 'Normal';
+              return (
+                <span
+                  key={s.id}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    s.depthCm > 35
+                      ? 'border-red-300 bg-red-50 text-red-800'
+                      : 'border-amber-300 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  <span>
+                    {s.locationName} · {Math.round(s.depthCm)} cm · {badgeLabel}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

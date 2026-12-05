@@ -882,19 +882,6 @@ export default function CivicWorkspace() {
                             />
                             <span>Record confirmed flood occurred (if resolving/closing)</span>
                           </label>
-                          <VirtualIoTSensorPanel
-                      onTriggerReading={async (reading) => {
-                        await ingestSimulatedSensor({
-                          deviceId: reading.deviceId,
-                          locationName: reading.locationName,
-                          lat: reading.lat,
-                          lng: reading.lng,
-                          depthCm: reading.depthCm,
-                          thresholdCm: 25,
-                        });
-                        await refreshWorld();
-                      }}
-                    />
                     <div className="flex flex-wrap gap-2">
                             {VALID_INCIDENT_NEXT[selectedIncident.status].map((st) => (
                               <button
@@ -1041,19 +1028,6 @@ export default function CivicWorkspace() {
                           placeholder="e.g. Confirmed via traffic patrol / Duplicate false pin / Cleared at outfall..."
                           className="w-full rounded-lg border border-[#DCE4E9] bg-white px-3 py-2 text-xs outline-none focus:border-[#176B70]"
                         />
-                        <VirtualIoTSensorPanel
-                      onTriggerReading={async (reading) => {
-                        await ingestSimulatedSensor({
-                          deviceId: reading.deviceId,
-                          locationName: reading.locationName,
-                          lat: reading.lat,
-                          lng: reading.lng,
-                          depthCm: reading.depthCm,
-                          thresholdCm: 25,
-                        });
-                        await refreshWorld();
-                      }}
-                    />
                     <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
@@ -1106,6 +1080,7 @@ export default function CivicWorkspace() {
                       Simulated gauges create temporary SIMULATED_SCENARIO_CORRELATION overlays only. They never promote citizen evidence states.
                     </p>
                     <VirtualIoTSensorPanel
+                      activeSensors={sensors}
                       onTriggerReading={async (reading) => {
                         await ingestSimulatedSensor({
                           deviceId: reading.deviceId,
@@ -1117,43 +1092,17 @@ export default function CivicWorkspace() {
                         });
                         await refreshWorld();
                       }}
+                      onClearAll={async () => {
+                        await clearSimulatedSensors();
+                        setSensors([]);
+                        setSimCorrelations([]);
+                        setToast({
+                          msg: 'Cleared all simulated IoT readings',
+                          tone: 'info',
+                        });
+                        await refreshWorld();
+                      }}
                     />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await ingestSimulatedSensor({
-                            deviceId: 'SIM-HINDMATA-01',
-                            locationName: 'Hindmata Underground Sump (Simulated)',
-                            lat: 19.0076,
-                            lng: 72.8424,
-                            depthCm: 48,
-                            thresholdCm: 25,
-                            ward: 'F/S',
-                          });
-                          setToast({
-                            msg: 'Simulated virtual sensor spike ingested (quarantined from citizen verification).',
-                            tone: 'info',
-                          });
-                          await refreshWorld();
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--fg-info)] px-3 py-1.5 text-xs font-semibold text-white"
-                      >
-                        <Zap className="w-3.5 h-3.5" /> Trigger Simulated Spike (Hindmata)
-                      </button>
-                      {sensors.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await clearSimulatedSensors();
-                            await refreshWorld();
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#C65B50] bg-white px-3 py-1.5 text-xs font-semibold text-[#8A2E25]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Clear Simulated ({sensors.length})
-                        </button>
-                      )}
-                    </div>
                     {simCorrelations.length > 0 && (
                       <div className="text-xs text-[#4C1D95] space-y-1">
                         {simCorrelations.map((c, idx) => (
@@ -1342,9 +1291,11 @@ export default function CivicWorkspace() {
                       trailingArrow
                       onClick={async () => {
                         setPumpLoading(true);
+                        const ctrl = new AbortController();
+                        const timeoutId = window.setTimeout(() => ctrl.abort(), 12000);
+                        let rain = sim.rainfallMmHr;
+                        let tide = sim.tideHeightM;
                         try {
-                          let rain = sim.rainfallMmHr;
-                          let tide = sim.tideHeightM;
                           if (rain < 15) {
                             rain = 65;
                             tide = 4.25;
@@ -1355,25 +1306,85 @@ export default function CivicWorkspace() {
                               tideHeightM: 4.25,
                             }));
                             setPumpAutoNotice(
-                              'Live rain is < 15 mm/hr — auto-applied 65 mm/hr Heavy Monsoon stress-test'
+                              'Live rain is < 15 mm/hr — auto-applied 65 mm/hr Heavy Monsoon + 4.25 m tide stress-test'
                             );
+                            compareWhatIfScenario({
+                              rainfallMmHr: rain,
+                              rainfallDurationHours: sim.rainfallDurationHours,
+                              tideHeightM: tide,
+                              drainageEfficiencyPct: sim.drainageEfficiencyPct,
+                              drainInterventionBoostPct: sim.drainInterventionBoostPct,
+                              offlineMode,
+                            })
+                              .then(setWhatIfCompare)
+                              .catch(() => {});
                           } else {
                             setPumpAutoNotice(null);
                           }
-                          const res = await simulatePumpAllocation({
-                            pumpCount,
-                            rainfallIntensityMmHr: rain,
-                            durationHours: sim.rainfallDurationHours,
-                            tideMeters: tide,
-                            drainageEfficiencyPct: sim.drainageEfficiencyPct,
+
+                          const timeoutPromise = new Promise<never>((_, reject) => {
+                            ctrl.signal.addEventListener(
+                              'abort',
+                              () => reject(new Error('Pump optimizer request timed out after 12s')),
+                              { once: true }
+                            );
                           });
+
+                          const res = await Promise.race([
+                            simulatePumpAllocation({
+                              pumpCount,
+                              rainfallIntensityMmHr: rain,
+                              durationHours: sim.rainfallDurationHours,
+                              tideMeters: tide,
+                              drainageEfficiencyPct: sim.drainageEfficiencyPct,
+                            }),
+                            timeoutPromise,
+                          ]);
                           setPumpResult(res);
-                        } catch (err) {
+                        } catch {
+                          const sorted = [...hotspots]
+                            .sort((a, b) => b.riskScore - a.riskScore)
+                            .slice(0, pumpCount);
+                          const recommendedJunctions = sorted.map((h) => {
+                            const currentRisk = Math.min(98, Math.max(Math.round(h.riskScore), Math.round(rain * 0.72 + (tide >= 4.2 ? 18 : 6))));
+                            const riskDropPts = Math.max(12, Math.min(34, Math.round(currentRisk * 0.34)));
+                            const projectedRisk = Math.max(8, currentRisk - riskDropPts);
+                            return {
+                              name: h.name,
+                              ward: h.ward,
+                              lat: h.lat,
+                              lon: h.lng,
+                              currentRisk,
+                              projectedRisk,
+                              riskDropPts,
+                              nearbyHospitalsCount: 1,
+                            };
+                          });
+                          const meanRiskDropPts =
+                            recommendedJunctions.length > 0
+                              ? Math.round(
+                                  recommendedJunctions.reduce((acc, j) => acc + j.riskDropPts, 0) /
+                                    recommendedJunctions.length
+                                )
+                              : 0;
+                          setPumpResult({
+                            isSimulated: true,
+                            label: 'Client-Side Top-K Fallback (Simulated)',
+                            pumpCount,
+                            recommendedJunctions,
+                            segmentsRelieved: recommendedJunctions.length * 3,
+                            meanRiskDropPts,
+                            hospitalApproachesImproved: recommendedJunctions.reduce(
+                              (acc, j) => acc + (j.nearbyHospitalsCount > 0 ? 1 : 0),
+                              0
+                            ),
+                          } as PumpAllocationResult);
                           setToast({
-                            msg: err instanceof Error ? err.message : 'Pump optimizer failed',
-                            tone: 'error',
+                            msg: 'Pump optimizer API timed out/unavailable — showing deterministic Top-K fallback.',
+                            tone: 'info',
                           });
                         } finally {
+                          window.clearTimeout(timeoutId);
                           setPumpLoading(false);
                         }
                       }}
