@@ -801,6 +801,11 @@ export default function CitizenWorkspace() {
                 onLocateMe={handleLocateMe}
                 onNavigateTab={setActiveTab}
                 onOpenReportModal={() => setReportModalOpen(true)}
+                onRouteViaAlternate={(nextOrigin, nextDest) => {
+                  setOrigin(nextOrigin);
+                  setDest(nextDest);
+                  setActiveTab('travel');
+                }}
                 onMapInspect={handleMapClick}
                 onCloseExplain={() => {
                   setSelectedInspectTarget(null);

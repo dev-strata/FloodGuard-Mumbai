@@ -3,7 +3,7 @@
 import React from 'react';
 import { ArrowUpRight, GitFork, MapPin } from 'lucide-react';
 import type { CrossingComparisonItem } from '@shared/types';
-import { AnimatedButton } from '@/components/ui/Button';
+import { AnimatedButton, MotionButton } from '@/components/ui/Button';
 import { ProvenanceBadge, RiskIndicator } from '@/components/ui/Primitives';
 import { getLabelEntry } from '@/lib/labels';
 
@@ -12,6 +12,10 @@ interface EastWestCrossingMonitorProps {
   loading?: boolean;
   offlineMode?: boolean;
   onInspectOnMap: (lat: number, lng: number, edgeId?: string) => void;
+  onRouteViaAlternate?: (
+    origin: { lat: number; lng: number; name: string },
+    dest: { lat: number; lng: number; name: string }
+  ) => void;
 }
 
 export function EastWestCrossingMonitor({
@@ -19,6 +23,7 @@ export function EastWestCrossingMonitor({
   loading = false,
   offlineMode = false,
   onInspectOnMap,
+  onRouteViaAlternate,
 }: EastWestCrossingMonitorProps) {
   return (
     <section
@@ -123,6 +128,27 @@ export function EastWestCrossingMonitor({
                       Inspect elevated
                     </AnimatedButton>
                   )}
+                  {item.alternativeAvailableInGraph &&
+                    item.alternativeConnector &&
+                    onRouteViaAlternate && (
+                      <MotionButton
+                        size="sm"
+                        variant="primary"
+                        trailingArrow
+                        onClick={() =>
+                          onRouteViaAlternate(
+                            { lat: item.lat, lng: item.lng, name: item.name },
+                            {
+                              lat: item.alternativeConnector!.lat,
+                              lng: item.alternativeConnector!.lng,
+                              name: item.alternativeConnector!.name,
+                            }
+                          )
+                        }
+                      >
+                        Route via Elevated Alternate
+                      </MotionButton>
+                    )}
                 </div>
               </div>
             );

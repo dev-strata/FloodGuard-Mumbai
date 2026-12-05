@@ -65,6 +65,10 @@ interface CitizenHomeTabProps {
   onLocateMe: () => void;
   onNavigateTab: (tab: CitizenSection) => void;
   onOpenReportModal: () => void;
+  onRouteViaAlternate?: (
+    origin: { lat: number; lng: number; name: string },
+    dest: { lat: number; lng: number; name: string }
+  ) => void;
   onMapInspect: (lat: number, lng: number, edgeId?: string) => void;
   onCloseExplain: () => void;
   onSyncOfflineQueue: () => void;
@@ -89,6 +93,7 @@ export default function CitizenHomeTab({
   onLocateMe,
   onNavigateTab,
   onOpenReportModal,
+  onRouteViaAlternate,
   onMapInspect,
   onCloseExplain,
   onSyncOfflineQueue,
@@ -310,6 +315,7 @@ export default function CitizenHomeTab({
           setMapCenterOverride({ lat, lng, zoom: 14 });
           onMapInspect(lat, lng, edgeId);
         }}
+        onRouteViaAlternate={onRouteViaAlternate}
       />
 
       {/* 7. QUICK ACTIONS ROW */}
