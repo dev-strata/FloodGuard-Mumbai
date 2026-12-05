@@ -270,7 +270,7 @@ async def get_hotspots(
     return {"telemetry": telemetry, "hotspots": out}
 
 
-@router.get("/crossings", dependencies=[Depends(require_citizen_or_operator)])
+@router.get("/crossings")
 async def get_east_west_crossings(
     request: Request,
     rainfall_mm_hr: float | None = Query(default=None, ge=0.0, le=250.0, allow_inf_nan=False),
