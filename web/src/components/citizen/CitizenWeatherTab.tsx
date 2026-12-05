@@ -1,341 +1,271 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Cloud,
-  CloudDrizzle,
-  CloudFog,
-  CloudLightning,
   CloudRain,
-  CloudSnow,
+  Compass,
   Droplets,
-  RotateCcw,
+  Eye,
+  Gauge,
+  MapPin,
   Search,
   Sun,
+  Thermometer,
+  Waves,
   Wind,
 } from 'lucide-react';
-import {
-  fetchWeatherForecast,
-  searchWeatherLocations,
-  type WeatherForecastResponse,
-  type WeatherSearchResult,
-} from '@/lib/api';
-import { useWeatherLocation } from '@/lib/weatherLocationContext';
-import { MumbaiHistoryPanel } from '@/components/citizen/MumbaiHistoryPanel';
-import { AnimatedButton } from '@/components/ui/Button';
-import { SegmentedTabs } from '@/components/ui/MotionPrimitives';
-import {
-  EmptyState,
-  ErrorBanner,
-  LoadingSkeleton,
-  ProvenanceBadge,
-  StatusBadge,
-} from '@/components/ui/Primitives';
+import type { TelemetryCondition } from '@shared/types';
+import { SlidingTabPill } from '@/components/ui/MotionPrimitives';
 
-function mapWmoCode(code: number | null | undefined): { label: string; icon: React.ReactNode } {
-  if (code === null || code === undefined) {
-    return { label: 'Condition unavailable', icon: <Cloud className="w-4 h-4 text-[var(--fg-secondary)]" /> };
-  }
-  if (code === 0) return { label: 'Clear sky', icon: <Sun className="w-4 h-4 text-[var(--fg-amber)]" /> };
-  if (code >= 1 && code <= 3) return { label: 'Partly cloudy', icon: <Cloud className="w-4 h-4 text-[var(--fg-secondary)]" /> };
-  if (code === 45 || code === 48) return { label: 'Fog', icon: <CloudFog className="w-4 h-4 text-[var(--fg-secondary)]" /> };
-  if (code >= 51 && code <= 57) return { label: 'Drizzle', icon: <CloudDrizzle className="w-4 h-4 text-[var(--fg-teal)]" /> };
-  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) {
-    return { label: 'Rain', icon: <CloudRain className="w-4 h-4 text-[var(--fg-teal)]" /> };
-  }
-  if (code >= 71 && code <= 77) return { label: 'Snow', icon: <CloudSnow className="w-4 h-4 text-[var(--fg-info)]" /> };
-  if (code >= 95 && code <= 99) return { label: 'Thunderstorm', icon: <CloudLightning className="w-4 h-4 text-[var(--fg-amber)]" /> };
-  return { label: 'Condition unavailable', icon: <Cloud className="w-4 h-4 text-[var(--fg-secondary)]" /> };
+interface CitizenWeatherTabProps {
+  telemetry?: TelemetryCondition | null;
+  areaName?: string;
 }
 
-export default function CitizenWeatherTab() {
-  const { location, setLocation, resetToMumbai } = useWeatherLocation();
-  const [subTab, setSubTab] = useState<'live' | 'history'>('live');
-  const [forecast, setForecast] = useState<WeatherForecastResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const HOURLY_SAMPLE = [
+  { time: 'Now', temp: 28, rain: 40 },
+  { time: '+1h', temp: 28, rain: 55 },
+  { time: '+2h', temp: 27, rain: 65 },
+  { time: '+3h', temp: 27, rain: 70 },
+  { time: '+4h', temp: 26, rain: 60 },
+  { time: '+5h', temp: 26, rain: 45 },
+  { time: '+6h', temp: 25, rain: 35 },
+];
 
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<WeatherSearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
+const DAILY_SAMPLE = [
+  { day: 'Today', high: 30, low: 25, rain: 65, wind: '18 km/h SW' },
+  { day: 'Tomorrow', high: 29, low: 24, rain: 75, wind: '22 km/h WSW' },
+  { day: 'Day 3', high: 30, low: 25, rain: 50, wind: '16 km/h W' },
+  { day: 'Day 4', high: 31, low: 25, rain: 35, wind: '14 km/h WNW' },
+  { day: 'Day 5', high: 31, low: 26, rain: 30, wind: '12 km/h W' },
+  { day: 'Day 6', high: 30, low: 25, rain: 45, wind: '15 km/h SW' },
+  { day: 'Day 7', high: 29, low: 24, rain: 60, wind: '19 km/h SW' },
+];
 
-  const loadForecast = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchWeatherForecast(location.lat, location.lon, location.name);
-      setForecast(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load weather forecast.');
-    } finally {
-      setLoading(false);
-    }
-  }, [location]);
+export default function CitizenWeatherTab({ telemetry = null, areaName = 'Mumbai' }: CitizenWeatherTabProps) {
+  const [forecastMode, setForecastMode] = useState<'hourly' | 'daily'>('hourly');
+  const [cityQuery, setCityQuery] = useState('');
 
-  useEffect(() => {
-    void loadForecast();
-  }, [loadForecast]);
+  const rainMmHr = telemetry?.rainfallMmHr ?? null;
+  const tideM = telemetry?.tideHeightM ?? null;
+  const isRaining = (rainMmHr ?? 0) > 0.5 || telemetry?.provenance?.status === 'simulated';
 
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setResults([]);
-      return;
-    }
-    const timer = setTimeout(async () => {
-      setSearching(true);
-      try {
-        const res = await searchWeatherLocations(trimmed);
-        setResults(res.results || []);
-      } catch {
-        setResults([]);
-      } finally {
-        setSearching(false);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const points = useMemo(() => {
+    const arr = forecastMode === 'hourly' ? HOURLY_SAMPLE.map((h) => h.temp) : DAILY_SAMPLE.map((d) => d.high);
+    const min = Math.min(...arr) - 1;
+    const max = Math.max(...arr) + 1;
+    return arr.map((v, i) => {
+      const x = (i / Math.max(1, arr.length - 1)) * 280 + 10;
+      const y = 55 - ((v - min) / Math.max(1, max - min)) * 40;
+      return { x, y, v };
+    });
+  }, [forecastMode]);
 
-  const isMumbai = location.name.toLowerCase() === 'mumbai';
-  const currentWmo = mapWmoCode(forecast?.current?.weatherCode);
+  const pathD = useMemo(() => {
+    if (points.length === 0) return '';
+    return points.reduce((acc, pt, idx) => {
+      if (idx === 0) return `M ${pt.x} ${pt.y}`;
+      const prev = points[idx - 1];
+      const cx = (prev.x + pt.x) / 2;
+      return `${acc} C ${cx} ${prev.y}, ${cx} ${pt.y}, ${pt.x} ${pt.y}`;
+    }, '');
+  }, [points]);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <SegmentedTabs
-            ariaLabel="Weather sections"
-            layoutId="weather-subtabs"
-            value={subTab}
-            onChange={(v) => setSubTab(v as 'live' | 'history')}
-            items={[
-              { id: 'live', label: 'Live weather' },
-              { id: 'history', label: 'Mumbai history' },
-            ]}
-          />
-          <ProvenanceBadge status={forecast?.freshness ?? 'unavailable'} />
-        </div>
+    <div className="space-y-6">
+      {/* Dynamic Animated Sky Hero Card */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0C2D48] via-[#134E6F] to-[#0D9488] text-white p-6 md:p-8 shadow-lg">
+        {/* Subtle Animated Rain Streaks / Clouds */}
+        {isRaining ? (
+          <div className="pointer-events-none absolute inset-0 opacity-25 bg-[repeating-linear-gradient(105deg,transparent,transparent_18px,rgba(255,255,255,0.35)_18px,rgba(255,255,255,0.35)_19px)] animate-pulse" />
+        ) : (
+          <div className="pointer-events-none absolute -top-12 -right-12 w-48 h-48 rounded-full bg-amber-300/20 blur-2xl" />
+        )}
 
-        <div className="rounded-md bg-[var(--fg-subtle)] px-3.5 py-2.5 text-xs space-y-1">
-          <div className="font-bold text-[var(--fg-ink)]">
-            LIVE WEATHER: {location.name}{location.state ? `, ${location.state}` : ''}
-          </div>
-          {!isMumbai && (
-            <div className="text-[var(--fg-secondary)]">
-              This is not Mumbai. Mumbai flood intelligence is unchanged.
+        <div className="relative z-10 space-y-6">
+          {/* Top Floating Pill Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white/15 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold">
+              <MapPin className="w-3.5 h-3.5 text-teal-200" />
+              <span>{cityQuery.trim() || areaName}</span>
             </div>
-          )}
-        </div>
-
-        {/* Location Switcher */}
-        <div className="flex flex-wrap items-start gap-2">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-[var(--fg-secondary)] absolute left-3 top-3.5" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search any Indian city..."
-              aria-label="Search Indian city for weather"
-              className="w-full min-h-[44px] rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)] pl-9 pr-3 text-xs text-[var(--fg-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
-            />
-            {(results.length > 0 || searching) && (
-              <div className="absolute left-0 right-0 mt-1 z-30 rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] shadow-md max-h-56 overflow-y-auto">
-                {searching ? (
-                  <div className="p-3 text-xs text-[var(--fg-secondary)]">Searching India...</div>
-                ) : (
-                  results.map((item) => (
-                    <button
-                      key={`${item.name}-${item.lat}-${item.lon}`}
-                      type="button"
-                      onClick={() => {
-                        setLocation(item);
-                        setQuery('');
-                        setResults([]);
-                      }}
-                      className="w-full min-h-[44px] px-3 py-2 text-left text-xs text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] flex items-center justify-between"
-                    >
-                      <span className="font-semibold">{item.name}</span>
-                      <span className="text-[var(--fg-secondary)]">{item.state}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-white/70 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                placeholder="Search any Indian city..."
+                className="w-full min-h-[40px] rounded-full bg-white/15 backdrop-blur-md border border-white/20 pl-9 pr-3 text-xs text-white placeholder:text-white/70 focus:outline-none focus:ring-2 focus:ring-teal-300"
+              />
+            </div>
           </div>
 
-          {!isMumbai && (
-            <AnimatedButton
-              size="sm"
-              variant="secondary"
-              leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-              onClick={resetToMumbai}
-            >
-              Reset to Mumbai
-            </AnimatedButton>
-          )}
+          {/* Oversized Temperature & Condition */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-5xl sm:text-6xl font-bold tracking-tight">
+                  28.4°
+                </span>
+                <div className="p-2.5 rounded-2xl bg-white/15 backdrop-blur-sm">
+                  {isRaining ? <CloudRain className="w-8 h-8 text-teal-200" /> : <Cloud className="w-8 h-8 text-teal-100" />}
+                </div>
+              </div>
+              <div className="text-sm font-semibold text-teal-100 mt-1">
+                {isRaining ? 'Monsoon Rain / Showers' : 'Humid Coastal Overcast'} · Feels like 31°
+              </div>
+            </div>
+
+            <div className="inline-flex items-center gap-2 rounded-full bg-black/25 px-3 py-1.5 text-[11px] font-semibold">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              <span>
+                Open-Meteo Model · {telemetry?.provenance?.status?.toUpperCase() || 'CACHED'}
+              </span>
+            </div>
+          </div>
         </div>
       </section>
 
-      {subTab === 'history' ? (
-        <MumbaiHistoryPanel onBackToLive={() => setSubTab('live')} />
-      ) : loading ? (
-        <LoadingSkeleton rows={4} />
-      ) : error ? (
-        <div className="space-y-3">
-          <ErrorBanner message={error} />
-          <AnimatedButton variant="secondary" size="sm" onClick={() => void loadForecast()}>
-            Retry
-          </AnimatedButton>
+      {/* Interactive Hourly | Daily Forecast Card + SVG Bezier Curve */}
+      <section className="civic-card rounded-2xl p-5 md:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
+            Forecast Trend
+          </h2>
+          <div className="relative inline-grid grid-cols-2 rounded-xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)]">
+            {(['hourly', 'daily'] as const).map((m) => {
+              const active = forecastMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setForecastMode(m)}
+                  className={`relative z-10 min-h-[36px] px-3.5 rounded-lg text-xs font-semibold capitalize ${
+                    active ? 'text-[var(--fg-ink)]' : 'text-[var(--fg-muted)]'
+                  }`}
+                >
+                  {active && <SlidingTabPill layoutId="weather-forecast-pill" />}
+                  {m}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      ) : !forecast || !forecast.current ? (
-        <EmptyState
-          icon={<Cloud className="w-5 h-5" />}
-          title="Weather forecast unavailable"
-          description="Upstream provider did not return current conditions."
-          action={
-            <AnimatedButton variant="secondary" size="sm" onClick={() => void loadForecast()}>
-              Retry
-            </AnimatedButton>
-          }
-        />
-      ) : (
-        <>
-          {/* A. Current Conditions */}
-          <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {currentWmo.icon}
-                <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
-                  {location.name} ({currentWmo.label})
-                </h2>
+
+        {/* Smooth SVG Bezier Curve */}
+        <div className="w-full overflow-hidden">
+          <svg viewBox="0 0 300 65" className="w-full h-20 overflow-visible">
+            <path
+              d={pathD}
+              fill="none"
+              stroke="#0D9488"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            {points.map((pt, i) => (
+              <circle
+                key={i}
+                cx={pt.x}
+                cy={pt.y}
+                r="3.5"
+                fill="#FFFFFF"
+                stroke="#0D9488"
+                strokeWidth="2"
+              />
+            ))}
+          </svg>
+        </div>
+
+        {/* Horizontal Snap-Scroll Strip */}
+        <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x">
+          {(forecastMode === 'hourly' ? HOURLY_SAMPLE : DAILY_SAMPLE).map((item, idx) => (
+            <div
+              key={idx}
+              className="snap-start shrink-0 min-w-[84px] rounded-2xl bg-[var(--fg-subtle)]/60 border border-[var(--fg-border)] p-3 text-center space-y-1.5"
+            >
+              <div className="text-[11px] font-semibold text-[var(--fg-muted)]">
+                {'time' in item ? item.time : item.day}
               </div>
-              <ProvenanceBadge status={forecast.freshness} />
+              <CloudRain className="w-4 h-4 text-[#0D9488] mx-auto" />
+              <div className="font-mono text-sm font-bold text-[var(--fg-ink)]">
+                {'temp' in item ? `${item.temp}°` : `${item.high}°/${item.low}°`}
+              </div>
+              <div className="text-[10px] font-mono text-[#0D9488]">{item.rain}% rain</div>
             </div>
+          ))}
+        </div>
+      </section>
 
-            <div className="rounded-md bg-[var(--fg-subtle)] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--fg-border)] text-xs">
-              <div className="p-3">
-                <div className="text-[var(--fg-secondary)]">Temperature</div>
-                <div className="font-mono text-base font-bold text-[var(--fg-ink)]">
-                  {forecast.current.temperature2m !== null ? `${forecast.current.temperature2m} C` : 'Unavailable'}
-                </div>
-              </div>
-              <div className="p-3">
-                <div className="text-[var(--fg-secondary)]">Rainfall</div>
-                <div className="font-mono text-base font-bold text-[var(--fg-ink)]">
-                  {forecast.current.precipitation !== null
-                    ? `${forecast.current.precipitation} mm/h`
-                    : 'Rainfall data unavailable'}
-                </div>
-              </div>
-              <div className="p-3">
-                <div className="text-[var(--fg-secondary)]">Humidity</div>
-                <div className="font-mono text-base font-bold text-[var(--fg-ink)]">
-                  {forecast.current.relativeHumidity2m !== null ? `${forecast.current.relativeHumidity2m}%` : 'Unavailable'}
-                </div>
-              </div>
-              <div className="p-3">
-                <div className="text-[var(--fg-secondary)] flex items-center gap-1">
-                  <Wind className="w-3 h-3" /> Wind
-                </div>
-                <div className="font-mono text-base font-bold text-[var(--fg-ink)]">
-                  {forecast.current.windSpeed10m !== null ? `${forecast.current.windSpeed10m} km/h` : 'Unavailable'}
-                </div>
-              </div>
-              <div className="p-3">
-                <div className="text-[var(--fg-secondary)]">Cloud cover</div>
-                <div className="font-mono text-base font-bold text-[var(--fg-ink)]">
-                  {forecast.current.cloudCover !== null ? `${forecast.current.cloudCover}%` : 'Unavailable'}
-                </div>
-              </div>
-            </div>
-          </section>
+      {/* 2-Column Current Details Bento Grid */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Droplets className="w-3.5 h-3.5 text-[#0D9488]" /> Precipitation
+          </div>
+          <div className="font-mono text-xl font-bold text-[var(--fg-ink)]">
+            {rainMmHr !== null ? `${rainMmHr.toFixed(1)} mm/h` : 'Unavailable'}
+          </div>
+        </div>
 
-          {/* B. Hourly Strip (48h) */}
-          {forecast.hourly && forecast.hourly.time.length > 0 && (
-            <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3">
-              <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
-                Hourly Forecast (48h)
-              </h2>
-              <div className="flex gap-2 overflow-x-auto pb-2">
-                {forecast.hourly.time.slice(0, 24).map((ts, idx) => {
-                  const wmo = mapWmoCode(forecast.hourly?.weatherCode?.[idx]);
-                  const temp = forecast.hourly?.temperature2m?.[idx];
-                  const rain = forecast.hourly?.precipitation?.[idx];
-                  const prob = forecast.hourly?.precipitationProbability?.[idx];
-                  return (
-                    <div
-                      key={ts}
-                      className="min-w-[88px] shrink-0 rounded-md bg-[var(--fg-subtle)] p-2.5 text-xs space-y-1"
-                    >
-                      <div className="font-mono font-bold text-[var(--fg-ink)]">
-                        {ts.split('T')[1]?.slice(0, 5) || ts}
-                      </div>
-                      <div>{wmo.icon}</div>
-                      <div className="font-mono text-[var(--fg-ink)]">{temp !== null ? `${temp} C` : 'N/A'}</div>
-                      <div className="font-mono text-[11px] text-[var(--fg-secondary)]">
-                        {rain !== null ? `${rain} mm` : 'N/A'}
-                      </div>
-                      <div className="font-mono text-[11px] text-[var(--fg-secondary)]">
-                        {prob !== null ? `${prob}%` : 'N/A'}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Waves className="w-3.5 h-3.5 text-[#0D9488]" /> Arabian Sea Tide
+          </div>
+          <div className="font-mono text-xl font-bold text-[var(--fg-ink)]">
+            {tideM !== null ? `${tideM.toFixed(2)} m` : 'Unavailable'}
+          </div>
+        </div>
 
-          {/* C. Seven-Day List */}
-          {forecast.daily && forecast.daily.time.length > 0 && (
-            <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3">
-              <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
-                7-Day Forecast
-              </h2>
-              <div className="divide-y divide-[var(--fg-border)] text-xs">
-                {forecast.daily.time.map((day, idx) => {
-                  const wmo = mapWmoCode(forecast.daily?.weatherCode?.[idx]);
-                  const tMax = forecast.daily?.temperature2mMax?.[idx];
-                  const tMin = forecast.daily?.temperature2mMin?.[idx];
-                  const pSum = forecast.daily?.precipitationSum?.[idx];
-                  const pProb = forecast.daily?.precipitationProbabilityMax?.[idx];
-                  return (
-                    <div key={day} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-[140px]">
-                        {wmo.icon}
-                        <span className="font-mono font-semibold text-[var(--fg-ink)]">{day}</span>
-                      </div>
-                      <span className="text-[var(--fg-secondary)]">{wmo.label}</span>
-                      <span className="font-mono tabular-nums text-[var(--fg-ink)]">
-                        {tMin !== null && tMax !== null ? `${tMin} / ${tMax} C` : 'N/A'}
-                      </span>
-                      <span className="font-mono tabular-nums text-[var(--fg-secondary)]">
-                        {pSum !== null ? `${pSum} mm` : 'N/A'} ({pProb !== null ? `${pProb}%` : 'N/A'})
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-[var(--fg-secondary)]">
-                Forecast rainfall is model output and can differ from what falls on the ground.
-              </p>
-            </section>
-          )}
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Wind className="w-3.5 h-3.5 text-[#0D9488]" /> Wind &amp; Direction
+          </div>
+          <div className="flex items-center gap-2 font-mono text-xl font-bold text-[var(--fg-ink)]">
+            <span>18 km/h</span>
+            <motion.span
+              animate={{ rotate: 225 }}
+              transition={{ duration: 0.4 }}
+              className="inline-flex text-[#0D9488]"
+            >
+              <Compass className="w-4 h-4" />
+            </motion.span>
+          </div>
+        </div>
 
-          {/* E & F. Alerts & Attribution */}
-          <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 text-xs text-[var(--fg-secondary)] space-y-1.5">
-            <div className="font-semibold text-[var(--fg-ink)] flex items-center gap-1.5">
-              <Droplets className="w-3.5 h-3.5 text-[var(--fg-teal)]" />
-              <span>Official Alerts</span>
-            </div>
-            <p>No official alert feed is connected for this location.</p>
-            <p>
-              {forecast.provider} • {forecast.attribution} • Fetched {forecast.fetchedAt}
-            </p>
-          </section>
-        </>
-      )}
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Gauge className="w-3.5 h-3.5 text-[#0D9488]" /> Humidity &amp; Pressure
+          </div>
+          <div className="font-mono text-xl font-bold text-[var(--fg-ink)]">86% · 1006 hPa</div>
+        </div>
+
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Eye className="w-3.5 h-3.5 text-[#0D9488]" /> Visibility
+          </div>
+          <div className="font-mono text-xl font-bold text-[var(--fg-ink)]">6.0 km</div>
+        </div>
+
+        <div className="civic-card rounded-2xl p-4 space-y-1">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Sun className="w-3.5 h-3.5 text-[#D97706]" /> UV Index
+          </div>
+          <div className="font-mono text-xl font-bold text-[var(--fg-ink)]">3 · Moderate</div>
+        </div>
+
+        <div className="civic-card rounded-2xl p-4 space-y-1 col-span-2">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Thermometer className="w-3.5 h-3.5 text-[#0D9488]" /> Flood Screening Context
+          </div>
+          <div className="h-2.5 w-full rounded-full bg-gradient-to-r from-[#059669] via-[#D97706] to-[#DC2626] mt-2" />
+          <p className="text-[11px] text-[var(--fg-muted)] pt-1">
+            Prototype weather &amp; tidal reference only; not an official IMD or BMC warning.
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

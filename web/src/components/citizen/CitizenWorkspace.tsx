@@ -101,12 +101,11 @@ const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNod
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
   { id: 'travel', label: 'Travel', icon: <Navigation className="w-4 h-4" /> },
   { id: 'community', label: 'Community', icon: <Users className="w-4 h-4" /> },
-  { id: 'alerts', label: 'Alerts', icon: <Bell className="w-4 h-4" /> },
   { id: 'weather', label: 'Weather', icon: <CloudRain className="w-4 h-4" /> },
-  { id: 'help', label: 'Help', icon: <LifeBuoy className="w-4 h-4" /> },
+  { id: 'alerts', label: 'Safety', icon: <LifeBuoy className="w-4 h-4" /> },
 ];
 
-const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'alerts', 'weather', 'help'];
+const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'weather', 'alerts', 'help'];
 
 export default function CitizenWorkspace() {
   const prefersReducedMotion = useReducedMotion();
