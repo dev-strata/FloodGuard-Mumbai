@@ -181,16 +181,13 @@ export default function CitizenTravelTab({
 
   useEffect(() => {
     let cancelled = false;
-    fetchRailStatus()
-      .then((res) => {
-        if (!cancelled) setRailStatus(res);
-      })
-      .catch(() => {});
-    fetchTrafficIncidents()
-      .then((res) => {
-        if (!cancelled) setTrafficStatus(res);
-      })
-      .catch(() => {});
+    Promise.allSettled([fetchRailStatus(), fetchTrafficIncidents()]).then(
+      ([railRes, trafficRes]) => {
+        if (cancelled) return;
+        if (railRes.status === 'fulfilled') setRailStatus(railRes.value);
+        if (trafficRes.status === 'fulfilled') setTrafficStatus(trafficRes.value);
+      }
+    );
     return () => {
       cancelled = true;
     };

@@ -233,39 +233,65 @@ export default function CitizenWorkspace() {
     try {
       setBackendError(null);
       const q = { offlineMode, includeSimulated: liveDemoSync };
-      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes, crossingsRes, sensRes] = await Promise.all([
-        fetchRiskGrid(q),
-        fetchHotspots(q),
-        fetchReports(),
-        fetchPublicIncidents().catch(() => [] as PublicIncidentSummary[]),
-        fetchMedicalIsolation(q).catch(() => null),
-        fetchSystemHealth().catch(() => null),
-        fetchCrossings(q).catch(() => null),
-        liveDemoSync && !offlineMode
-          ? fetchSimulatedSensors().catch(() => ({
-              sensors: [] as SimulatedSensorReading[],
-              simulatedCorrelations: [],
-            }))
-          : Promise.resolve({
-              sensors: [] as SimulatedSensorReading[],
-              simulatedCorrelations: [],
-            }),
-      ]);
+      const [gridRes, spotsRes, repsRes, pubIncRes, isoRes, healthRes, crossingsRes, sensRes] =
+        await Promise.allSettled([
+          fetchRiskGrid(q),
+          fetchHotspots(q),
+          fetchReports(),
+          fetchPublicIncidents(),
+          fetchMedicalIsolation(q),
+          fetchSystemHealth(),
+          fetchCrossings(q),
+          liveDemoSync && !offlineMode
+            ? fetchSimulatedSensors()
+            : Promise.resolve({
+                sensors: [] as SimulatedSensorReading[],
+                simulatedCorrelations: [],
+              }),
+        ]);
       if (refreshSeqRef.current !== seq) return;
-      setRiskGrid(gridRes);
-      setTelemetry(gridRes.telemetry);
-      setHotspots(spotsRes.hotspots);
-      setSimulatedSensors(liveDemoSync && !offlineMode ? sensRes.sensors : []);
-      if (crossingsRes?.crossings) setCrossings(crossingsRes.crossings);
+
+      if (gridRes.status === 'fulfilled') {
+        setRiskGrid(gridRes.value);
+        setTelemetry(gridRes.value.telemetry);
+      }
+      if (spotsRes.status === 'fulfilled') {
+        setHotspots(spotsRes.value.hotspots);
+      }
+      if (sensRes.status === 'fulfilled') {
+        setSimulatedSensors(liveDemoSync && !offlineMode ? sensRes.value.sensors : []);
+      }
+      if (crossingsRes.status === 'fulfilled' && crossingsRes.value?.crossings) {
+        setCrossings(crossingsRes.value.crossings);
+      }
       if (!offlineMode) {
         fetchCitizenInbox({ unreadOnly: true, limit: 20 })
           .then((inbox) => setUnreadAlertsCount(inbox.unreadCount || 0))
           .catch(() => {});
       }
-      setReports(repsRes);
-      setPublicIncidents(pubIncRes);
-      setIsolation(isoRes);
-      if (healthRes) setSystemHealth(healthRes);
+      if (repsRes.status === 'fulfilled') {
+        setReports(repsRes.value);
+      }
+      if (pubIncRes.status === 'fulfilled') {
+        setPublicIncidents(pubIncRes.value);
+      }
+      if (isoRes.status === 'fulfilled') {
+        setIsolation(isoRes.value);
+      }
+      if (healthRes.status === 'fulfilled' && healthRes.value) {
+        setSystemHealth(healthRes.value);
+      }
+
+      if (
+        gridRes.status === 'rejected' &&
+        spotsRes.status === 'rejected' &&
+        crossingsRes.status === 'rejected'
+      ) {
+        const firstErr = gridRes.reason || spotsRes.reason || crossingsRes.reason;
+        setBackendError(
+          firstErr instanceof Error ? firstErr.message : 'Unable to reach FloodGuard intelligence API'
+        );
+      }
 
       // Reconcile server tracking statuses for locally submitted reports using signed tracking tokens
       const localHist = loadSubmittedReports();

@@ -121,7 +121,15 @@ async def get_traffic_incidents_snapshot() -> dict[str, Any]:
             return _stale_or_fallback(f"TomTom upstream returned HTTP {resp.status_code}.")
 
         data = resp.json()
-        incidents = _normalize_tomtom_incidents(data)
+        all_incidents = _normalize_tomtom_incidents(data)
+        sorted_incidents = sorted(
+            all_incidents,
+            key=lambda item: (
+                int(item.get("magnitudeOfDelay") or 0),
+                int(item.get("delaySeconds") or 0),
+            ),
+            reverse=True,
+        )
         payload = {
             "status": "LIVE",
             "live": True,
@@ -129,8 +137,8 @@ async def get_traffic_incidents_snapshot() -> dict[str, Any]:
             "provider": "TomTom Traffic Incidents v5",
             "bbox": MUMBAI_BBOX,
             "updatedAt": _iso_now(),
-            "incidentCount": len(incidents),
-            "incidents": incidents,
+            "incidentCount": len(all_incidents),
+            "incidents": sorted_incidents[:40],
         }
         _cache_payload = payload
         _cache_fetched_at = now

@@ -16,10 +16,13 @@ router = APIRouter(prefix="/api/rail", tags=["rail"])
 
 RAILCORE_STATUS_URL = "https://api.railcore.in/v1/mumbai/suburban/status"
 _CACHE_TTL_SECONDS = 900.0
-_REQUEST_TIMEOUT_SECONDS = 6.0
+_NEGATIVE_CACHE_TTL_SECONDS = 300.0
+_REQUEST_TIMEOUT_SECONDS = 2.5
 
 _cache_payload: dict[str, Any] | None = None
 _cache_fetched_at: float = 0.0
+_negative_cache_payload: dict[str, Any] | None = None
+_negative_cache_at: float = 0.0
 
 BASELINE_CORRIDORS: list[dict[str, Any]] = [
     {
@@ -105,16 +108,22 @@ def _normalize_corridors(raw: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def get_rail_status_snapshot() -> dict[str, Any]:
-    """Return Mumbai suburban rail corridor status with 15-minute TTL cache and safe fallback."""
-    global _cache_payload, _cache_fetched_at
+    """Return Mumbai suburban rail corridor status with 15-minute TTL cache and 5-minute negative cache."""
+    global _cache_payload, _cache_fetched_at, _negative_cache_payload, _negative_cache_at
 
     now = time.monotonic()
     if _cache_payload is not None and (now - _cache_fetched_at) < _CACHE_TTL_SECONDS:
         return {**_cache_payload, "cached": True}
 
+    if _negative_cache_payload is not None and (now - _negative_cache_at) < _NEGATIVE_CACHE_TTL_SECONDS:
+        return {**_negative_cache_payload, "cached": True}
+
     api_key = settings.railcore_api_key.strip()
     if not api_key:
-        return _stale_or_fallback("RAILCORE_API_KEY not configured; serving deterministic Mumbai baseline.")
+        snap = _stale_or_fallback("RAILCORE_API_KEY not configured; serving deterministic Mumbai baseline.")
+        _negative_cache_payload = snap
+        _negative_cache_at = now
+        return snap
 
     try:
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT_SECONDS) as client:
@@ -124,7 +133,10 @@ async def get_rail_status_snapshot() -> dict[str, Any]:
             )
         if resp.status_code != 200:
             logger.warning("RailCore upstream returned HTTP %s", resp.status_code)
-            return _stale_or_fallback(f"RailCore upstream returned HTTP {resp.status_code}.")
+            snap = _stale_or_fallback(f"RailCore upstream returned HTTP {resp.status_code}.")
+            _negative_cache_payload = snap
+            _negative_cache_at = now
+            return snap
 
         data = resp.json()
         corridors = _normalize_corridors(data if isinstance(data, dict) else {})
@@ -138,11 +150,15 @@ async def get_rail_status_snapshot() -> dict[str, Any]:
         }
         _cache_payload = payload
         _cache_fetched_at = now
+        _negative_cache_payload = None
         return payload
     except Exception as exc:
         # Never log headers or exception messages that might contain credentials
         logger.warning("RailCore status fetch failed (%s)", type(exc).__name__)
-        return _stale_or_fallback(f"RailCore upstream unavailable ({type(exc).__name__}).")
+        snap = _stale_or_fallback(f"RailCore upstream unavailable ({type(exc).__name__}).")
+        _negative_cache_payload = snap
+        _negative_cache_at = now
+        return snap
 
 
 @router.get("/status")

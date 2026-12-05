@@ -92,6 +92,8 @@ export function formatOperatorAuthError(err: unknown): string {
   return 'Unable to reach FloodGuard backend (network or CORS error). Check server connection.';
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 25000;
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
   const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
@@ -106,22 +108,60 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       // ignore session lookup failure
     }
   }
-  const res = await fetch(url, {
-    ...init,
-    credentials: 'include',
-    cache: 'no-store',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeader,
-      ...(isMutation ? { 'X-CSRF-Protection': '1' } : {}),
-      ...(init?.headers || {}),
-    },
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new ApiError(res.status, `API ${res.status}: ${txt || res.statusText}`);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeoutId =
+      typeof window !== 'undefined'
+        ? window.setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS)
+        : setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS);
+
+    const onExternalAbort = () => controller.abort();
+    if (init?.signal) {
+      if (init.signal.aborted) controller.abort();
+      else init.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeader,
+          ...(isMutation ? { 'X-CSRF-Protection': '1' } : {}),
+          ...(init?.headers || {}),
+        },
+      });
+      if (!res.ok) {
+        if ((res.status === 502 || res.status === 503) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        const txt = await res.text().catch(() => '');
+        throw new ApiError(res.status, `API ${res.status}: ${txt || res.statusText}`);
+      }
+      return res.json() as Promise<T>;
+    } catch (err) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      if (attempt === 0 && !init?.signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      if (init?.signal) {
+        init.signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
   }
-  return res.json() as Promise<T>;
+
+  throw new Error('Request failed after retry');
 }
 
 export async function loginOperator(

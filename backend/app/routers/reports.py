@@ -107,7 +107,7 @@ def _ensure_device_cookie(
     return hashed
 
 
-@router.get("/reports", dependencies=[Depends(require_citizen_or_operator)])
+@router.get("/reports")
 async def list_public_reports(
     request: Request,
     response: Response,

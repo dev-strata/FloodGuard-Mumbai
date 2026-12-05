@@ -19,10 +19,12 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 PROVIDER_LABEL = "Model conditions (Open-Meteo)"
 ATTRIBUTION_TEXT = "Weather data by Open-Meteo.com (CC BY 4.0, non-commercial free tier)"
 
-# 10-minute fresh TTL cache + 6-hour stale-if-error fallback
+# 10-minute fresh TTL cache + 5-minute negative fallback cache + 6-hour stale-if-error fallback
 _FRESH_TTL_S = 600
+_NEGATIVE_TTL_S = 300
 _STALE_MAX_S = 21600
 _fresh_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=256, ttl=_FRESH_TTL_S)
+_negative_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=256, ttl=_NEGATIVE_TTL_S)
 _stale_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _inflight_locks: dict[str, asyncio.Lock] = {}
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
@@ -53,7 +55,7 @@ async def search_india_locations(
         "countryCode": "IN",
     }
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(GEOCODING_URL, params=params)
             if resp.status_code == 429:
                 raise HTTPException(status_code=503, detail="Geocoding provider rate-limited. Please retry shortly.")
@@ -103,11 +105,18 @@ async def get_india_forecast(
     if cached is not None:
         return {**cached, "name": name, "freshness": "cached", "ageMinutes": 0}
 
+    neg_cached = _negative_cache.get(key)
+    if neg_cached is not None:
+        return {**neg_cached, "name": name}
+
     lock = _get_lock(key)
     async with lock:
         cached = _fresh_cache.get(key)
         if cached is not None:
             return {**cached, "name": name, "freshness": "cached", "ageMinutes": 0}
+        neg_cached = _negative_cache.get(key)
+        if neg_cached is not None:
+            return {**neg_cached, "name": name}
 
         params = {
             "latitude": round(lat, 4),
@@ -119,7 +128,7 @@ async def get_india_forecast(
             "timezone": "Asia/Kolkata",
         }
         try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
+            async with httpx.AsyncClient(timeout=3.0) as client:
                 resp = await client.get(FORECAST_URL, params=params)
                 if resp.status_code == 429:
                     raise httpx.HTTPStatusError("Rate limited", request=resp.request, response=resp)
@@ -188,13 +197,15 @@ async def get_india_forecast(
                 stored_at, stale_payload = stale_entry
                 age_s = now_mono - stored_at
                 if age_s <= _STALE_MAX_S:
-                    return {
+                    stale_out = {
                         **stale_payload,
                         "name": name,
                         "freshness": "stale",
                         "ageMinutes": max(1, int(age_s // 60)),
                     }
-            return {
+                    _negative_cache[key] = stale_out
+                    return stale_out
+            fallback_out = {
                 "name": name,
                 "lat": round(lat, 4),
                 "lon": round(lon, 4),
@@ -218,6 +229,8 @@ async def get_india_forecast(
                 "alerts": [],
                 "alertsSource": "none",
             }
+            _negative_cache[key] = fallback_out
+            return fallback_out
 
 
 @router.get("/history/events")
