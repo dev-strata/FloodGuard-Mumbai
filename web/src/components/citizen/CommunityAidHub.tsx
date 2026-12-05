@@ -64,7 +64,7 @@ export default function CommunityAidHub({
   apiConnected: boolean;
   children?: React.ReactNode;
 }) {
-  const [activeView, setActiveView] = useState<'request' | 'volunteer'>('request');
+  const [activeView, setActiveView] = useState<'request' | 'volunteer'>('volunteer');
   const [state, setState] = useState<CommunityAidState>(() => loadCommunityAidState());
   const [ward, setWard] = useState<(typeof COMMUNITY_WARDS)[number]>(COMMUNITY_WARDS[0]);
   const [landmark, setLandmark] = useState('');
@@ -342,10 +342,9 @@ export default function CommunityAidHub({
       )}
 
       {children && (
-        <details className="civic-card rounded-2xl p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-[var(--fg-ink)]">Community waterlogging reports and local observations</summary>
-          <div className="mt-4">{children}</div>
-        </details>
+        <section aria-label="Community Flood Watch" className="space-y-4">
+          {children}
+        </section>
       )}
     </div>
   );

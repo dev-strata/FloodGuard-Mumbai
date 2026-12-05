@@ -845,6 +845,51 @@ test('CitizenWorkspace renders login and guest access immediately without Supaba
   }
 });
 
+test('Community Aid defaults to volunteer registration and keeps Community Flood Watch visible', async () => {
+  const dom = createDomHarness();
+  try {
+    const { default: CommunityAidHub } = loadTsxModule(
+      'src/components/citizen/CommunityAidHub.tsx',
+      {
+        '@/components/VolunteerRegistration': () => null,
+        '@/lib/communityAidStorage': {
+          ASSISTANCE_NEEDS: [],
+          COMMUNITY_WARDS: ['K/West (Andheri W)'],
+          addAidRequest: () => ({}),
+          loadCommunityAidState: () => ({ requests: [], volunteers: [], activity: [] }),
+          markCommunityAidQueueSynced: () => {},
+          subscribeToCommunityAid: () => () => {},
+          updateAidRequest: () => {},
+        },
+      }
+    );
+    const root = createRoot(dom.rootEl);
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          CommunityAidHub,
+          { offlineMode: false, apiConnected: true },
+          React.createElement('section', null, 'Community Flood Watch')
+        )
+      );
+    });
+
+    const tabs = dom.findButtons(dom.rootEl);
+    const volunteerTab = tabs.find((button) => dom.collectText(button).includes('Register as a Volunteer'));
+    assert.ok(volunteerTab);
+    const propsKey = Object.keys(volunteerTab).find((key) => key.startsWith('__reactProps$'));
+    assert.equal(volunteerTab[propsKey]['aria-selected'], true);
+    assert.match(dom.collectText(dom.rootEl), /Community Flood Watch/);
+
+    const containsDetails = (node) =>
+      node.tagName === 'DETAILS' || (node.childNodes || []).some(containsDetails);
+    assert.equal(containsDetails(dom.rootEl), false, 'Flood Watch must render expanded below the hub');
+    await React.act(async () => root.unmount());
+  } finally {
+    dom.restore();
+  }
+});
+
 test('Citizen session persistence and navigation: Back/Forward, refresh, reopen, Sign Out, and 403 preservation', async () => {
   const dom = createDomHarness();
   try {
