@@ -14,41 +14,41 @@
     "hourlyNext6h": [
       {
         "offsetHours": 0,
-        "timeIso": "2026-12-05T04:00",
+        "timeIso": "2026-12-05T11:00",
         "rainMm": 0.0
       },
       {
         "offsetHours": 1,
-        "timeIso": "2026-12-05T05:00",
+        "timeIso": "2026-12-05T12:00",
         "rainMm": 0.0
       },
       {
         "offsetHours": 2,
-        "timeIso": "2026-12-05T06:00",
+        "timeIso": "2026-12-05T13:00",
         "rainMm": 0.0
       },
       {
         "offsetHours": 3,
-        "timeIso": "2026-12-05T07:00",
+        "timeIso": "2026-12-05T14:00",
         "rainMm": 0.0
       },
       {
         "offsetHours": 4,
-        "timeIso": "2026-12-05T08:00",
+        "timeIso": "2026-12-05T15:00",
         "rainMm": 0.0
       },
       {
         "offsetHours": 5,
-        "timeIso": "2026-12-05T09:00",
+        "timeIso": "2026-12-05T16:00",
         "rainMm": 0.0
       }
     ],
-    "windSpeedKmh": 2.8,
-    "humidityPct": 81,
-    "fetchedAt": "2026-12-05T04:50:29.340858+05:30",
-    "dataTimestamp": "2026-12-05T04:45:00+05:30",
-    "validUntil": "2026-12-05T05:05:29.340858+05:30",
-    "ageMinutes": 5,
+    "windSpeedKmh": 4.8,
+    "humidityPct": 47,
+    "fetchedAt": "2026-12-05T11:26:45.313569+05:30",
+    "dataTimestamp": "2026-12-05T11:15:00+05:30",
+    "validUntil": "2026-12-05T11:41:45.313569+05:30",
+    "ageMinutes": 12,
     "timestampValid": true,
     "units": {
       "currentPrecipitationMmHr": "mm/hr (model instantaneous/1h rate)",
@@ -72,50 +72,50 @@
     "sourceType": "numerical_marine_model",
     "measurementType": "gridded_coastal_msl_model_not_tide_gauge",
     "licence": "CC BY 4.0 (Open-Meteo Marine Gridded Model)",
-    "seaLevelMslM": 0.39,
-    "provisionalChartDatumTideM": 2.94,
+    "seaLevelMslM": 0.23,
+    "provisionalChartDatumTideM": 2.78,
     "datumOffsetM": 2.55,
     "datumProvisional": true,
-    "tideTrend": "rising",
+    "tideTrend": "falling",
     "nextHighTideTime": "21:00 IST",
     "nextHighTideM": 4.24,
     "hourlyNext6h": [
       {
         "offsetHours": 0,
-        "timeIso": "2026-12-05T04:00",
-        "tideHeightM": 2.88
+        "timeIso": "2026-12-05T11:00",
+        "tideHeightM": 2.64
       },
       {
         "offsetHours": 1,
-        "timeIso": "2026-12-05T05:00",
-        "tideHeightM": 3.17
+        "timeIso": "2026-12-05T12:00",
+        "tideHeightM": 2.09
       },
       {
         "offsetHours": 2,
-        "timeIso": "2026-12-05T06:00",
-        "tideHeightM": 3.52
+        "timeIso": "2026-12-05T13:00",
+        "tideHeightM": 1.66
       },
       {
         "offsetHours": 3,
-        "timeIso": "2026-12-05T07:00",
-        "tideHeightM": 3.8
+        "timeIso": "2026-12-05T14:00",
+        "tideHeightM": 1.45
       },
       {
         "offsetHours": 4,
-        "timeIso": "2026-12-05T08:00",
-        "tideHeightM": 3.85
+        "timeIso": "2026-12-05T15:00",
+        "tideHeightM": 1.48
       },
       {
         "offsetHours": 5,
-        "timeIso": "2026-12-05T09:00",
-        "tideHeightM": 3.61
+        "timeIso": "2026-12-05T16:00",
+        "tideHeightM": 1.75
       }
     ],
     "waveHeightM": 0.22,
-    "fetchedAt": "2026-12-05T04:50:29.692547+05:30",
-    "dataTimestamp": "2026-12-05T04:45:00+05:30",
-    "validUntil": "2026-12-05T05:05:29.692547+05:30",
-    "ageMinutes": 5,
+    "fetchedAt": "2026-12-05T11:26:45.481358+05:30",
+    "dataTimestamp": "2026-12-05T11:15:00+05:30",
+    "validUntil": "2026-12-05T11:41:45.481358+05:30",
+    "ageMinutes": 12,
     "timestampValid": true,
     "units": {
       "seaLevelMslM": "m MSL (raw Open-Meteo)",
@@ -126,7 +126,7 @@
       "lat": 18.96,
       "lng": 72.79
     },
-    "tideContextNote": "Provisional sea-level proxy (raw Open-Meteo MSL +0.39m + 2.55m context offset); NOT a calibrated Apollo Bunder / Colaba harmonic tide-gauge measurement.",
+    "tideContextNote": "Provisional sea-level proxy (raw Open-Meteo MSL +0.23m + 2.55m context offset); NOT a calibrated Apollo Bunder / Colaba harmonic tide-gauge measurement.",
     "missingInputs": [
       "official_colaba_apollo_bunder_tide_gauge"
     ],

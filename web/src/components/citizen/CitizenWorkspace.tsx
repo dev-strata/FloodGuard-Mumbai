@@ -932,7 +932,7 @@ export default function CitizenWorkspace() {
             )}
 
             {activeTab === 'community' && (
-              <CommunityAidHub offlineMode={offlineMode} apiConnected={apiConnected}>
+              <div className="space-y-5">
                 <CitizenCommunityTab
                   selectedArea={selectedArea}
                   userLocation={userLocation}
@@ -949,7 +949,8 @@ export default function CitizenWorkspace() {
                   onConfirmObservation={handleConfirmObservation}
                   onOpenReportModal={() => setReportModalOpen(true)}
                 />
-              </CommunityAidHub>
+                <CommunityAidHub offlineMode={offlineMode} apiConnected={apiConnected} />
+              </div>
             )}
 
             {activeTab === 'alerts' && (

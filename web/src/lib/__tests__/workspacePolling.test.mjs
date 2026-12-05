@@ -845,7 +845,42 @@ test('CitizenWorkspace renders login and guest access immediately without Supaba
   }
 });
 
-test('Community Aid defaults to volunteer registration and keeps Community Flood Watch visible', async () => {
+test('Citizen Community view renders Flood Watch before the aid hub', async () => {
+  const dom = createDomHarness();
+  try {
+    const pollingMod = loadTsxModule('src/lib/useWorkspacePolling.ts', {});
+    const { api } = makeFreshApiStubs();
+    const stubs = buildWorkspaceStubs(pollingMod, api);
+    stubs['@/lib/useTabHistory'] = {
+      useTabHistory: (defaultTab) => React.useState(defaultTab === 'home' ? 'community' : defaultTab),
+    };
+    stubs['@/components/citizen/CitizenCommunityTab'] = () =>
+      React.createElement('section', null, 'Community Flood Watch');
+    stubs['@/components/citizen/CommunityAidHub'] = () =>
+      React.createElement('section', null, 'Community Aid & Volunteer Hub');
+
+    const { default: CitizenWorkspace } = loadTsxModule(
+      'src/components/citizen/CitizenWorkspace.tsx',
+      stubs
+    );
+    const root = createRoot(dom.rootEl);
+    await React.act(async () => {
+      root.render(React.createElement(CitizenWorkspace));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    const content = dom.collectText(dom.rootEl);
+    const floodWatchIndex = content.indexOf('Community Flood Watch');
+    const aidHubIndex = content.indexOf('Community Aid & Volunteer Hub');
+    assert.ok(floodWatchIndex >= 0);
+    assert.ok(aidHubIndex > floodWatchIndex);
+    await React.act(async () => root.unmount());
+  } finally {
+    dom.restore();
+  }
+});
+
+test('Community Aid selects volunteer registration by default', async () => {
   const dom = createDomHarness();
   try {
     const { default: CommunityAidHub } = loadTsxModule(
@@ -866,11 +901,7 @@ test('Community Aid defaults to volunteer registration and keeps Community Flood
     const root = createRoot(dom.rootEl);
     await React.act(async () => {
       root.render(
-        React.createElement(
-          CommunityAidHub,
-          { offlineMode: false, apiConnected: true },
-          React.createElement('section', null, 'Community Flood Watch')
-        )
+        React.createElement(CommunityAidHub, { offlineMode: false, apiConnected: true })
       );
     });
 
@@ -879,11 +910,6 @@ test('Community Aid defaults to volunteer registration and keeps Community Flood
     assert.ok(volunteerTab);
     const propsKey = Object.keys(volunteerTab).find((key) => key.startsWith('__reactProps$'));
     assert.equal(volunteerTab[propsKey]['aria-selected'], true);
-    assert.match(dom.collectText(dom.rootEl), /Community Flood Watch/);
-
-    const containsDetails = (node) =>
-      node.tagName === 'DETAILS' || (node.childNodes || []).some(containsDetails);
-    assert.equal(containsDetails(dom.rootEl), false, 'Flood Watch must render expanded below the hub');
     await React.act(async () => root.unmount());
   } finally {
     dom.restore();

@@ -58,11 +58,9 @@ function statusStyle(status: AidRequest['status']): string {
 export default function CommunityAidHub({
   offlineMode,
   apiConnected,
-  children,
 }: {
   offlineMode: boolean;
   apiConnected: boolean;
-  children?: React.ReactNode;
 }) {
   const [activeView, setActiveView] = useState<'request' | 'volunteer'>('volunteer');
   const [state, setState] = useState<CommunityAidState>(() => loadCommunityAidState());
@@ -341,11 +339,6 @@ export default function CommunityAidHub({
         <VolunteerRegistration mode="citizen" theme="light" offlineMode={isOffline} />
       )}
 
-      {children && (
-        <section aria-label="Community Flood Watch" className="space-y-4">
-          {children}
-        </section>
-      )}
     </div>
   );
 }
