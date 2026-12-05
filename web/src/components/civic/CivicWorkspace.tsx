@@ -61,9 +61,13 @@ import {
   loginOperator,
   logoutOperator,
   recordPlaybookAssessment,
+  simulatePumpAllocation,
   transitionCitizenReport,
   transitionIncident,
+  type PumpAllocationResult,
 } from '@/lib/api';
+import { humanizeInternalKey } from '@/lib/formatters';
+import { MotionButton } from '@/components/ui/Button';
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { subscribeToLiveReports } from '@/lib/supabase';
 import { useWorkspacePolling } from '@/lib/useWorkspacePolling';
@@ -138,6 +142,10 @@ export default function CivicWorkspace() {
   const [archiveEvents, setArchiveEvents] = useState<FloodArchiveEvent[]>([]);
   const [evaluation, setEvaluation] = useState<EvaluationMetricsResponse | null>(null);
   const [auditData, setAuditData] = useState<AuditLogResponse | null>(null);
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('all');
+  const [pumpCount, setPumpCount] = useState<number>(3);
+  const [pumpResult, setPumpResult] = useState<PumpAllocationResult | null>(null);
+  const [pumpLoading, setPumpLoading] = useState<boolean>(false);
   const [notifyAudit, setNotifyAudit] = useState<NotificationDeliveryAuditResponse | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
 
@@ -1253,6 +1261,117 @@ export default function CivicWorkspace() {
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-5 space-y-4">
+                  {/* Prescriptive Dewatering Pump Allocator */}
+                  <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-[#102A43]">
+                        Prescriptive Dewatering Pump Allocator
+                      </h3>
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                        RECOMMENDED · SIMULATED OPTIMISATION
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#475569]">
+                        Simulated Mobile Pumps:
+                      </span>
+                      <div className="flex gap-1">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setPumpCount(n)}
+                            className={`min-h-[36px] min-w-[36px] rounded-lg text-xs font-mono font-bold border ${
+                              pumpCount === n
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-[#F8FAFB] text-[#334155] border-[#DCE4E9]'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <MotionButton
+                      type="button"
+                      variant="primary"
+                      loading={pumpLoading}
+                      trailingArrow
+                      onClick={async () => {
+                        setPumpLoading(true);
+                        try {
+                          const res = await simulatePumpAllocation({
+                            pumpCount,
+                            rainfallIntensityMmHr: sim.rainfallMmHr,
+                            durationHours: sim.rainfallDurationHours,
+                            tideMeters: sim.tideHeightM,
+                            drainageEfficiencyPct: sim.drainageEfficiencyPct,
+                          });
+                          setPumpResult(res);
+                        } catch (err) {
+                          setToast({
+                            msg: err instanceof Error ? err.message : 'Pump optimizer failed',
+                            tone: 'error',
+                          });
+                        } finally {
+                          setPumpLoading(false);
+                        }
+                      }}
+                      className="w-full"
+                    >
+                      Run Pump Optimizer
+                    </MotionButton>
+
+                    {pumpResult && (
+                      <div className="space-y-3 pt-2 border-t border-[#DCE4E9]">
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded-xl bg-indigo-50/70 p-2">
+                            <div className="font-mono text-base font-bold text-indigo-900">
+                              {pumpResult.segmentsRelieved}
+                            </div>
+                            <div className="text-[10px] text-indigo-700">Segments Relieved</div>
+                          </div>
+                          <div className="rounded-xl bg-indigo-50/70 p-2">
+                            <div className="font-mono text-base font-bold text-indigo-900">
+                              -{pumpResult.meanRiskDropPts}
+                            </div>
+                            <div className="text-[10px] text-indigo-700">Mean Risk Drop</div>
+                          </div>
+                          <div className="rounded-xl bg-indigo-50/70 p-2">
+                            <div className="font-mono text-base font-bold text-indigo-900">
+                              {pumpResult.hospitalApproachesImproved}
+                            </div>
+                            <div className="text-[10px] text-indigo-700">Hospitals Helped</div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {pumpResult.recommendedJunctions.map((j) => (
+                            <div
+                              key={`${j.name}-${j.ward}`}
+                              className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#102A43] truncate">{j.name}</div>
+                                <div className="text-[11px] text-[#627586]">
+                                  Ward {j.ward} · {j.nearbyHospitalsCount} nearby hospital(s)
+                                </div>
+                              </div>
+                              <div className="text-right font-mono shrink-0">
+                                <div className="font-bold text-[#059669]">-{j.riskDropPts} pts</div>
+                                <div className="text-[10px] text-[#627586]">
+                                  {j.currentRisk} → {j.projectedRisk}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3.5">
                     <div className="flex justify-between items-center">
                       <h3 className="text-base font-semibold text-[#102A43]">
@@ -1272,6 +1391,31 @@ export default function CivicWorkspace() {
                       >
                         Reset to Live/Baseline
                       </button>
+                    </div>
+
+                    {/* 3 One-Click Storm Presets */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Moderate (35 mm/h)', rain: 35, tide: 3.2 },
+                        { label: 'Heavy Monsoon (65 mm/h)', rain: 65, tide: 3.6 },
+                        { label: 'Extreme Cloudburst (125 mm/h · 4.4m Tide)', rain: 125, tide: 4.4 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            setSim((s) => ({
+                              ...s,
+                              enabled: true,
+                              rainfallMmHr: preset.rain,
+                              tideHeightM: preset.tide,
+                            }))
+                          }
+                          className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
                     </div>
 
                     <div className="space-y-3 text-xs">
