@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   Camera,
@@ -44,9 +45,9 @@ const HAZARD_OPTIONS: Array<{ value: HazardType; label: string; hint: string }> 
 ];
 
 const DEPTH_CHOICES: Array<{ label: string; cm: number | null; hint: string }> = [
-  { label: 'Ankle (~15 cm)', cm: 15, hint: 'Shallow kerb water' },
-  { label: 'Knee / Bumper (~30 cm)', cm: 30, hint: 'Exhaust / sedan risk' },
-  { label: 'Waist (~50 cm)', cm: 50, hint: 'Deep flooding' },
+  { label: 'Footpath Curb / Ankle (~15 cm)', cm: 15, hint: 'Shallow kerb water' },
+  { label: 'Auto-Rickshaw Tyre / Bumper (~30 cm)', cm: 30, hint: 'Exhaust / sedan risk' },
+  { label: 'BEST Bus Step / Waist (~50 cm+)', cm: 50, hint: 'Deep flooding' },
   { label: "I'm not sure — skip", cm: null, hint: 'Sets depth_unknown' },
 ];
 
@@ -72,6 +73,7 @@ export default function ReportFloodModal({
   const [submitState, setSubmitState] = useState<'idle' | 'syncing' | 'submitted' | 'queued' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const clientReportIdRef = useRef<string>('');
+  const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (open) {
@@ -308,7 +310,38 @@ export default function ReportFloodModal({
                 <label className="block text-xs font-bold text-[var(--fg-ink)]">
                   2. Condition Observed
                 </label>
-                <div className="grid grid-cols-2 gap-2.5">
+                {/* Animated Mumbai Water-Level Gauge */}
+              <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/40 p-3 flex items-center gap-4">
+                <div className="relative w-12 h-16 rounded-lg border border-sky-300/60 bg-sky-950/10 overflow-hidden shrink-0">
+                  <motion.div
+                    initial={false}
+                    animate={{
+                      height:
+                        depthCm === 50
+                          ? '85%'
+                          : depthCm === 30
+                          ? '55%'
+                          : depthCm === 15
+                          ? '28%'
+                          : '0%',
+                    }}
+                    transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 260, damping: 24 }}
+                    className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-teal-600 to-cyan-400/80"
+                  />
+                </div>
+                <div className="text-xs">
+                  <div className="font-bold text-[var(--fg-ink)]">
+                    {depthCm === null ? 'Depth Unknown (Default)' : `Selected: ~${depthCm} cm`}
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-muted)]">
+                    {depthCm === null
+                      ? 'Preserves depth_unknown=true without guessing.'
+                      : 'Visual Mumbai landmark reference.'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
                   {HAZARD_OPTIONS.map((opt) => {
                     const active = hazardType === opt.value;
                     return (
