@@ -10,6 +10,7 @@ import {
   telemetryToBadgeTone,
 } from '@/components/ui/Primitives';
 import { getLabelEntry } from '@/lib/labels';
+import { humanizeInternalKey } from '@/lib/formatters';
 
 interface ExplainPopupProps {
   data: ExplainResponse;
@@ -155,7 +156,7 @@ export default function ExplainPopup({ data, onClose }: ExplainPopupProps) {
                 key={m}
                 className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] px-2 py-0.5 text-[11px] text-[var(--fg-ink)]"
               >
-                {getLabelEntry(m).label}
+                {getLabelEntry(m).label === m ? humanizeInternalKey(m) : getLabelEntry(m).label}
               </span>
             ))}
           </div>
