@@ -473,12 +473,12 @@ export default function CitizenWeatherTab({
           <svg viewBox="0 0 600 100" className="w-full h-28 overflow-visible">
             <defs>
               <linearGradient id="fgWeatherArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0D9488" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#0D9488" stopOpacity="0.02" />
+                <stop offset="0%" stopColor="#2563EB" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#4F46E5" stopOpacity="0.02" />
               </linearGradient>
             </defs>
             <path d={areaPath} fill="url(#fgWeatherArea)" />
-            <path d={bezierPath} fill="none" stroke="#0D9488" strokeWidth="2.5" strokeLinecap="round" />
+            <path d={bezierPath} fill="none" stroke="#2563EB" strokeWidth="2.5" strokeLinecap="round" />
             {chartSeries.map((pt, i) => (
               <g
                 key={pt.label}
@@ -491,7 +491,7 @@ export default function CitizenWeatherTab({
                   cy={pt.y}
                   r={hoverIdx === i ? 6 : 4}
                   fill="#FFFFFF"
-                  stroke="#0D9488"
+                  stroke="#2563EB"
                   strokeWidth="2.5"
                 />
                 <text
@@ -536,7 +536,7 @@ export default function CitizenWeatherTab({
           </div>
           <div className="h-2 w-full rounded-full bg-[var(--fg-subtle)] overflow-hidden">
             <div
-              className="h-full bg-[#0D9488] transition-all"
+              className="h-full bg-[#2563EB] transition-all"
               style={{ width: `${Math.min(100, (effectiveRain / 120) * 100)}%` }}
             />
           </div>
@@ -566,7 +566,7 @@ export default function CitizenWeatherTab({
               <path
                 d={`M 0 26 Q 45 ${32 - tideRatio * 0.2}, 90 20 T 180 ${26 - tideRatio * 0.12}`}
                 fill="none"
-                stroke="#0D9488"
+                stroke="#4F46E5"
                 strokeOpacity="0.4"
                 strokeWidth="2"
                 style={{ animation: 'fg-wave-slide 8s ease-in-out infinite reverse' }}
@@ -574,7 +574,7 @@ export default function CitizenWeatherTab({
               <path
                 d={`M 0 24 Q 45 ${30 - tideRatio * 0.25}, 90 18 T 180 ${24 - tideRatio * 0.15}`}
                 fill="none"
-                stroke="#0D9488"
+                stroke="#2563EB"
                 strokeWidth="2.5"
                 style={{ animation: 'fg-wave-slide 6s ease-in-out infinite' }}
               />

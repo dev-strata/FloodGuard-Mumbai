@@ -36,7 +36,6 @@ import type {
   TelemetryCondition,
 } from '@shared/types';
 import MapCanvas from '@/components/MapCanvas';
-import ExplainPopup from '@/components/ExplainPopup';
 import { AnimatedButton } from '@/components/ui/Button';
 import { SegmentedTabs } from '@/components/ui/MotionPrimitives';
 import {
@@ -732,15 +731,15 @@ export default function CitizenTravelTab({
       )}
 
       {/* Map */}
-      <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-3">
+      <section className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-3 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="font-heading text-sm font-bold text-[var(--fg-ink)]">Route Screening Map</h2>
+          <h2 className="font-heading text-sm font-bold text-[var(--fg-ink)]">Google Maps-Style Route Screening</h2>
           <AnimatedButton size="sm" variant="ghost" onClick={() => setMapExpanded((v) => !v)}>
-            {mapExpanded ? 'Collapse Map' : 'Expand Map'}
+            {mapExpanded ? 'Collapse' : 'Expand Fullscreen'}
           </AnimatedButton>
         </div>
         {mapExpanded && (
-          <div className="h-[380px] sm:h-[440px] rounded-md overflow-hidden border border-[var(--fg-border)]">
+          <div className="h-[460px] sm:h-[560px] rounded-xl overflow-hidden border border-[var(--fg-border)]">
             <MapCanvas
               role="citizen"
               riskGrid={riskGrid}
@@ -758,7 +757,69 @@ export default function CitizenTravelTab({
             />
           </div>
         )}
-        {explainData && <ExplainPopup data={explainData} onClose={onCloseExplain} />}
+        {explainData && (
+          <div className="rounded-xl border border-[#2563EB]/30 bg-[var(--fg-subtle)] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs animate-fade-up">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-[var(--fg-ink)] truncate">
+                  {explainData.targetName || 'Selected Corridor'}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    explainData.riskCategory === 'high'
+                      ? 'bg-[#E11D48]/15 text-[#E11D48]'
+                      : explainData.riskCategory === 'moderate'
+                      ? 'bg-amber-500/15 text-amber-700'
+                      : 'bg-[#059669]/15 text-[#059669]'
+                  }`}
+                >
+                  {explainData.riskCategory}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--fg-secondary)] font-mono">
+                Est. Depth: {Math.round((explainData.riskScore / 100) * 52)} cm · Score {Math.round(explainData.riskScore)}/100
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectOrigin({
+                    name: explainData.targetName || 'Selected Start',
+                    lat: explainData.lat,
+                    lng: explainData.lng,
+                  });
+                  onCloseExplain();
+                }}
+                className="min-h-[34px] rounded-lg bg-[#2563EB] px-3 text-[11px] font-bold text-white"
+              >
+                Set as Start (A)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectDest({
+                    name: explainData.targetName || 'Selected Destination',
+                    lat: explainData.lat,
+                    lng: explainData.lng,
+                  });
+                  onCloseExplain();
+                }}
+                className="min-h-[34px] rounded-lg bg-[#0F172A] px-3 text-[11px] font-bold text-white"
+              >
+                Set as End (B)
+              </button>
+              <button
+                type="button"
+                aria-label="Close selected corridor"
+                onClick={onCloseExplain}
+                className="min-h-[34px] px-2 text-sm font-bold text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
         <MapLegendPanel />
       </section>
     </div>

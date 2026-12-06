@@ -106,6 +106,7 @@ import { MapLegendPanel } from '@/components/ui/Primitives';
 import { EastWestCrossingMonitor } from '@/components/citizen/EastWestCrossingMonitor';
 import ReportFloodModal from '@/components/ReportFloodModal';
 import CitizenHomeTab, { type CitizenSection } from '@/components/citizen/CitizenHomeTab';
+import CitizenTransitTab from '@/components/citizen/CitizenTransitTab';
 import CitizenTravelTab from '@/components/citizen/CitizenTravelTab';
 import CitizenCommunityTab from '@/components/citizen/CitizenCommunityTab';
 import CitizenSafetyTab from '@/components/citizen/CitizenSafetyTab';
@@ -115,10 +116,10 @@ import { WeatherLocationProvider } from '@/lib/weatherLocationContext';
 
 const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
-  { id: 'map', label: 'Map', icon: <MapIcon className="w-4 h-4" /> },
+  { id: 'map', label: 'Transit', icon: <MapIcon className="w-4 h-4" /> },
   { id: 'travel', label: 'Travel', icon: <Navigation className="w-4 h-4" /> },
   { id: 'weather', label: 'Weather', icon: <CloudRain className="w-4 h-4" /> },
-  { id: 'alerts', label: 'Safety', icon: <LifeBuoy className="w-4 h-4" /> },
+  { id: 'alerts', label: 'Rescue', icon: <LifeBuoy className="w-4 h-4" /> },
 ];
 
 const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'map', 'travel', 'community', 'weather', 'alerts', 'help'];
@@ -961,179 +962,33 @@ export default function CitizenWorkspace() {
             )}
 
             {activeTab === 'map' && (
-              <div className="space-y-4">
-                {/* Top Segmented Switcher: Flood Map | Crossings | Community */}
-                <div className="flex justify-center">
-                  <div className="inline-grid grid-cols-3 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md p-1 shadow-sm text-xs font-semibold">
-                    {(
-                      [
-                        { id: 'flood', label: 'Flood Map' },
-                        { id: 'crossings', label: 'Crossings' },
-                        { id: 'community', label: 'Community' },
-                      ] as const
-                    ).map((sub) => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        onClick={() => setMapSubTab(sub.id)}
-                        className={`min-h-[34px] px-4 rounded-full transition-colors whitespace-nowrap ${
-                          mapSubTab === sub.id
-                            ? 'bg-[#0D9488] text-white shadow-sm'
-                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {mapSubTab === 'flood' && (
-                  <div className="relative h-[calc(100dvh-180px)] min-h-[460px] md:min-h-[600px] rounded-2xl overflow-hidden border border-[var(--fg-border)] shadow-md">
-                    <MapCanvas
-                      key={mapResetKey}
-                      role="citizen"
-                      riskGrid={riskGrid}
-                      hotspots={hotspots}
-                      reports={reports}
-                      publicIncidents={publicIncidents}
-                      sensors={liveDemoSync ? simulatedSensors : []}
-                      routeResult={null}
-                      isolation={null}
-                      pickMode={pickMode}
-                      originCoord={null}
-                      destCoord={null}
-                      userLocation={userLocation}
-                      selectedEdgeId={selectedInspectTarget?.edgeId || null}
-                      visibleLayers={{
-                        ...mapLayers,
-                        simulated: mapLayers.simulated || (liveDemoSync && simulatedSensors.length > 0),
-                      }}
-                      onMapClick={handleMapClick}
-                    />
-
-                    {/* Floating Layer Filter Chips */}
-                    <div className="absolute top-3 left-3 right-3 z-10 flex flex-nowrap gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto">
-                      {(
-                        [
-                          ['modelledRisk', 'Modelled Risk'],
-                          ['reports', 'Citizen Reports'],
-                          ['verifiedIncidents', 'Verified Incidents'],
-                          ['unknownCoverage', 'Unknown Drainage'],
-                        ] as Array<[keyof MapLayerVisibility, string]>
-                      ).map(([key, label]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setMapLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
-                          className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-md shadow-sm transition-colors ${
-                            mapLayers[key]
-                              ? 'border-[#0D9488] bg-[#0D9488] text-white'
-                              : 'border-[var(--fg-border)] bg-[var(--fg-surface)]/85 text-[var(--fg-ink)]'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Floating Right FABs: Reset Mumbai & + Report */}
-                    <div className="absolute bottom-4 right-3 z-10 flex flex-col gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setMapResetKey((k) => k + 1)}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md px-3 py-2 text-xs font-semibold text-[var(--fg-ink)] shadow-md hover:border-[#0D9488]"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset Mumbai</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReportModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0D9488] px-3.5 py-2 text-xs font-bold text-white shadow-md hover:opacity-95"
-                      >
-                        <PlusCircle className="w-4 h-4" />
-                        <span>+ Report</span>
-                      </button>
-                    </div>
-
-                    {/* Collapsible Legend Pill */}
-                    <div className="absolute bottom-4 left-3 z-10 max-w-[260px]">
-                      {mapLegendOpen ? (
-                        <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/95 backdrop-blur-md p-3 shadow-lg space-y-2">
-                          <div className="flex items-center justify-between text-xs font-bold text-[var(--fg-ink)]">
-                            <span>Map Legend</span>
-                            <button
-                              type="button"
-                              onClick={() => setMapLegendOpen(false)}
-                              className="text-[11px] text-[#0D9488] hover:underline"
-                            >
-                              Hide
-                            </button>
-                          </div>
-                          <MapLegendPanel />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setMapLegendOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-[var(--fg-ink)] shadow-md"
-                        >
-                          <Layers className="w-3.5 h-3.5 text-[#0D9488]" />
-                          <span>Legend</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {explainData && (
-                      <div className="absolute top-14 left-3 right-3 z-20 max-w-md">
-                        <ExplainPopup
-                          data={explainData}
-                          onClose={() => {
-                            setSelectedInspectTarget(null);
-                            setExplainData(null);
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {mapSubTab === 'crossings' && (
-                  <EastWestCrossingMonitor
-                    crossings={crossings}
-                    offlineMode={offlineMode}
-                    onInspectOnMap={(lat, lng, edgeId) => {
-                      setMapSubTab('flood');
-                      handleMapClick(lat, lng, edgeId);
-                    }}
-                    onRouteViaAlternate={(nextOrigin, nextDest) => {
-                      setOrigin(nextOrigin);
-                      setDest(nextDest);
-                      setActiveTab('travel');
-                    }}
-                  />
-                )}
-
-                {mapSubTab === 'community' && (
-                  <CitizenCommunityTab
-                    selectedArea={selectedArea}
-                    userLocation={userLocation}
-                    telemetry={telemetry}
-                    offlineMode={offlineMode}
-                    riskGrid={riskGrid}
-                    hotspots={hotspots}
-                    reports={reports}
-                    publicIncidents={publicIncidents}
-                    confirmedReportIds={confirmedIds}
-                    submittedHistory={submittedHistory}
-                    selectedReport={selectedCommunityReport}
-                    onSelectReport={setSelectedCommunityReport}
-                    onConfirmObservation={handleConfirmObservation}
-                    onOpenReportModal={() => setReportModalOpen(true)}
-                  />
-                )}
-              </div>
+              <CitizenTransitTab
+                selectedArea={selectedArea}
+                userLocation={userLocation}
+                telemetry={telemetry}
+                offlineMode={offlineMode}
+                riskGrid={riskGrid}
+                hotspots={hotspots}
+                crossings={crossings}
+                reports={reports}
+                publicIncidents={publicIncidents}
+                confirmedReportIds={confirmedIds}
+                submittedHistory={submittedHistory}
+                selectedReport={selectedCommunityReport}
+                onSelectReport={setSelectedCommunityReport}
+                onConfirmObservation={handleConfirmObservation}
+                onOpenReportModal={() => setReportModalOpen(true)}
+                onInspectCrossingOnHome={(lat, lng, edgeId) => {
+                  setActiveTab('home');
+                  handleMapClick(lat, lng, edgeId);
+                }}
+                onRouteViaAlternate={(nextOrigin, nextDest) => {
+                  setOrigin(nextOrigin);
+                  setDest(nextDest);
+                  setActiveTab('travel');
+                }}
+                onNavigateToTravel={() => setActiveTab('travel')}
+              />
             )}
 
             {activeTab === 'travel' && (
@@ -1196,6 +1051,15 @@ export default function CitizenWorkspace() {
                 isolation={isolation}
                 prefs={prefs}
                 onUpdatePrefs={handleUpdatePrefs}
+                rescueState={rescueState}
+                mySosId={mySosId}
+                onSosCreated={setMySosId}
+                onRefreshRescue={async () => {
+                  const next = await fetchRescueState();
+                  setRescueState(next);
+                }}
+                selectedArea={selectedArea}
+                userLocation={userLocation}
                 onSelectReport={(reportId) => {
                   const found = reports.find((r) => r.id === reportId) || null;
                   if (found) setSelectedCommunityReport(found);
@@ -1242,17 +1106,21 @@ export default function CitizenWorkspace() {
                 }
                 className={`relative z-10 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[10px] font-semibold min-h-[46px] rounded-full transition-all active:scale-95 ${
                   active
-                    ? 'text-[var(--fg-teal)]'
+                    ? 'text-[#2563EB] dark:text-[#60A5FA]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
                 }`}
               >
                 {active && (
                   <SlidingTabPill
                     layoutId="citizen-bottom-pill"
-                    className="!bg-[var(--fg-teal-soft)] !border-[var(--fg-teal)]/25 !rounded-full"
+                    className="!bg-[#2563EB]/12 !border-[#2563EB]/30 !rounded-full"
                   />
                 )}
-                <span className={`relative z-10 transition-transform ${active ? 'scale-110' : ''}`}>
+                <span
+                  className={`relative z-10 transition-transform ${
+                    active ? 'animate-[fg-tab-pop_280ms_ease-out_forwards]' : ''
+                  }`}
+                >
                   {item.icon}
                 </span>
                 <span className="relative z-10 truncate max-w-full">{item.label}</span>

@@ -3,52 +3,52 @@
 @tailwind utilities;
 
 :root {
-  /* FloodGuard Mumbai — Civic-Safety Light Mode (Single Source of Truth) */
-  --fg-canvas: #F3F6F8;
+  /* FloodGuard Mumbai — Electric Cobalt & Deep Monsoon Navy Palette */
+  --fg-canvas: #F4F7FB;
   --fg-surface: #FFFFFF;
-  --fg-subtle: #EAF0F4;
-  --fg-border: #DCE4EA;
-  --fg-shadow: 0 1px 2px rgba(16, 31, 51, 0.05), 0 6px 18px -10px rgba(16, 31, 51, 0.08);
+  --fg-subtle: #EBF0F8;
+  --fg-border: #D7E1EE;
+  --fg-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 22px -12px rgba(30, 58, 138, 0.14);
 
-  --fg-navy: #101F33;
-  --fg-navy-2: #173B52;
-  --fg-navy-3: #203D55;
-  --fg-teal: #087F8C;
-  --fg-teal-hover: #0B9298;
-  --fg-teal-highlight: #24A99B;
-  --fg-teal-soft: #DDF3EF;
+  --fg-navy: #0F172A;
+  --fg-navy-2: #1E3A8A;
+  --fg-navy-3: #1E40AF;
+  --fg-teal: #2563EB;
+  --fg-teal-hover: #4F46E5;
+  --fg-teal-highlight: #3B82F6;
+  --fg-teal-soft: #E0E7FF;
 
-  --fg-ink: #172B3A;
-  --fg-secondary: #55687A;
-  --fg-muted: #55687A;
-  --fg-muted-nonessential: #8998A5;
+  --fg-ink: #0F172A;
+  --fg-secondary: #475569;
+  --fg-muted: #475569;
+  --fg-muted-nonessential: #64748B;
 
-  --fg-safe: #16845B;
-  --fg-safe-tint: #E6F5EE;
-  --fg-safe-ink: #0F5C3F;
+  --fg-safe: #059669;
+  --fg-safe-tint: #ECFDF5;
+  --fg-safe-ink: #065F46;
 
-  --fg-amber: #B66A13;
-  --fg-amber-tint: #FDF3E3;
-  --fg-amber-ink: #8A4E0A;
+  --fg-amber: #D97706;
+  --fg-amber-tint: #FFFBEB;
+  --fg-amber-ink: #92400E;
 
-  --fg-crimson: #C44747;
-  --fg-crimson-tint: #FBECEC;
-  --fg-crimson-ink: #992F2F;
+  --fg-crimson: #E11D48;
+  --fg-crimson-tint: #FFF1F2;
+  --fg-crimson-ink: #9F1239;
 
-  --fg-info: #276C9B;
-  --fg-info-tint: #E8F2F9;
-  --fg-info-ink: #1B4F73;
+  --fg-info: #4F46E5;
+  --fg-info-tint: #EEF2FF;
+  --fg-info-ink: #3730A3;
 
-  --fg-sim: #276C9B;
-  --fg-unknown: #647789;
-  --fg-track: #E9EDF3;
+  --fg-sim: #4F46E5;
+  --fg-unknown: #64748B;
+  --fg-track: #E2E8F0;
 
-  --fg-portal-citizen: #D92626;
-  --fg-portal-citizen-tint: #FEEBEB;
-  --fg-portal-dispatch: #1142D4;
-  --fg-portal-dispatch-tint: #EAF0FF;
-  --fg-portal-admin: #0F766E;
-  --fg-portal-admin-tint: #E6F7F1;
+  --fg-portal-citizen: #2563EB;
+  --fg-portal-citizen-tint: #EFF6FF;
+  --fg-portal-dispatch: #1E3A8A;
+  --fg-portal-dispatch-tint: #EEF2FF;
+  --fg-portal-admin: #4F46E5;
+  --fg-portal-admin-tint: #EEF2FF;
 
   /* Legacy aliases */
   --fg-mist: var(--fg-canvas);
@@ -57,18 +57,18 @@
 }
 
 .dark {
-  --fg-canvas: #101F33;
-  --fg-surface: #173B52;
-  --fg-subtle: #203D55;
-  --fg-border: #2C4E68;
-  --fg-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -12px rgba(0, 0, 0, 0.55);
+  --fg-canvas: #0B1120;
+  --fg-surface: #111827;
+  --fg-subtle: #1E293B;
+  --fg-border: #283548;
+  --fg-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -12px rgba(0, 0, 0, 0.65);
 
-  --fg-navy: #F3F6F8;
-  --fg-ink: #F3F6F8;
-  --fg-secondary: #B6C7D6;
-  --fg-muted: #B6C7D6;
-  --fg-muted-nonessential: #8998A5;
-  --fg-teal-soft: #134E56;
+  --fg-navy: #F8FAFC;
+  --fg-ink: #F8FAFC;
+  --fg-secondary: #94A3B8;
+  --fg-muted: #94A3B8;
+  --fg-muted-nonessential: #64748B;
+  --fg-teal-soft: #1E3A8A;
 
   --fg-safe-tint: #133B34;
   --fg-safe-ink: #6EE7B7;
@@ -261,5 +261,63 @@ input[type='range'].urban-slider::-webkit-slider-thumb {
   }
   96% {
     opacity: 0.28;
+  }
+}
+
+@keyframes fg-splash-logo {
+  0% {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fg-splash-ring {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes fg-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fg-tab-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes fg-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
   }
 }

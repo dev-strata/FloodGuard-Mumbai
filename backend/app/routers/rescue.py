@@ -121,6 +121,10 @@ class CreateSosBody(BaseModel):
     waterDepthCm: float = Field(default=45.0, ge=0.0, le=300.0)
     needsMedical: bool = False
     note: str = Field(default="", max_length=400)
+    landmark: str = Field(default="", max_length=140)
+    hazardSeverity: str = Field(default="Knee-Deep", max_length=60)
+    immediateNeeds: list[str] = Field(default_factory=list)
+    callbackNote: str = Field(default="", max_length=160)
 
 
 class CreateZoneBody(BaseModel):
@@ -139,6 +143,10 @@ class DispatchVolunteersBody(BaseModel):
 
 class UpdateSosStatusBody(BaseModel):
     status: SosStatus
+
+
+class AssignVolunteerBody(BaseModel):
+    volunteerId: str
 
 
 class RegisterVolunteerBody(BaseModel):
@@ -198,9 +206,16 @@ async def submit_citizen_sos(body: CreateSosBody) -> dict[str, Any]:
             "waterDepthCm": body.waterDepthCm,
             "needsMedical": body.needsMedical,
             "note": body.note.strip(),
+            "landmark": body.landmark.strip(),
+            "hazardSeverity": body.hazardSeverity.strip(),
+            "immediateNeeds": [str(n).strip() for n in body.immediateNeeds if str(n).strip()],
+            "callbackNote": body.callbackNote.strip(),
             "status": "STRANDED",
             "zoneId": matched_zone_id,
+            "assignedVolunteerId": None,
             "assignedVolunteerName": None,
+            "assignedVolunteerSpecialty": None,
+            "assignedVolunteerStatus": None,
             "createdAt": _iso_now(),
         }
         _STATE["sosRequests"].insert(0, sos)
@@ -251,7 +266,7 @@ async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody
         if not zone:
             raise HTTPException(status_code=404, detail="Emergency zone not found")
 
-        assigned_names: list[str] = []
+        assigned_vols: list[dict[str, Any]] = []
         for vid in body.volunteerIds:
             vol = next((v for v in _STATE["volunteers"] if v["id"] == vid), None)
             if vol:
@@ -259,18 +274,44 @@ async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody
                 vol["assignedZoneId"] = zone_id
                 if vid not in zone["assignedVolunteerIds"]:
                     zone["assignedVolunteerIds"].append(vid)
-                assigned_names.append(vol["name"])
+                assigned_vols.append(vol)
 
-        lead_name = assigned_names[0] if assigned_names else None
+        lead = assigned_vols[0] if assigned_vols else None
         for s in _STATE["sosRequests"]:
             if s.get("zoneId") == zone_id and s.get("status") == "STRANDED":
                 s["status"] = "VOLUNTEER_DISPATCHED"
-                if lead_name:
-                    s["assignedVolunteerName"] = lead_name
+                if lead:
+                    s["assignedVolunteerId"] = lead["id"]
+                    s["assignedVolunteerName"] = lead["name"]
+                    s["assignedVolunteerSpecialty"] = lead["specialty"]
+                    s["assignedVolunteerStatus"] = "ASSIGNED"
 
         _recalculate_zone_counts(zone)
         _persist_state()
         return {"zone": zone}
+
+
+@router.post("/sos/{sos_id}/assign")
+async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dict[str, Any]:
+    with _LOCK:
+        sos = next((s for s in _STATE["sosRequests"] if s["id"] == sos_id), None)
+        if not sos:
+            raise HTTPException(status_code=404, detail="SOS request not found")
+        vol = next((v for v in _STATE["volunteers"] if v["id"] == body.volunteerId), None)
+        if not vol:
+            raise HTTPException(status_code=404, detail="Volunteer not found")
+
+        vol["status"] = "ASSIGNED"
+        if sos.get("zoneId"):
+            vol["assignedZoneId"] = sos["zoneId"]
+        if sos.get("status") == "STRANDED":
+            sos["status"] = "VOLUNTEER_DISPATCHED"
+        sos["assignedVolunteerId"] = vol["id"]
+        sos["assignedVolunteerName"] = vol["name"]
+        sos["assignedVolunteerSpecialty"] = vol["specialty"]
+        sos["assignedVolunteerStatus"] = "ASSIGNED"
+        _persist_state()
+        return {"sos": sos, "volunteer": vol}
 
 
 @router.patch("/sos/{sos_id}/status")
@@ -281,6 +322,10 @@ async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> di
             raise HTTPException(status_code=404, detail="SOS request not found")
 
         sos["status"] = body.status
+        if body.status == "EN_ROUTE":
+            sos["assignedVolunteerStatus"] = "EN_ROUTE"
+        elif body.status == "RESCUED_SAFE":
+            sos["assignedVolunteerStatus"] = "RESCUED_SAFE"
         zid = sos.get("zoneId")
         if zid:
             zone = next((z for z in _STATE["emergencyZones"] if z["id"] == zid), None)

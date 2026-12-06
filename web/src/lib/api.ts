@@ -893,9 +893,16 @@ export interface RescueSosItem {
   waterDepthCm: number;
   needsMedical: boolean;
   note: string;
+  landmark?: string;
+  hazardSeverity?: string;
+  immediateNeeds?: string[];
+  callbackNote?: string;
   status: RescueSosStatus;
   zoneId: string | null;
+  assignedVolunteerId?: string | null;
   assignedVolunteerName: string | null;
+  assignedVolunteerSpecialty?: string | null;
+  assignedVolunteerStatus?: string | null;
   createdAt: string;
 }
 
@@ -956,10 +963,24 @@ export async function submitCitizenSos(payload: {
   waterDepthCm: number;
   needsMedical: boolean;
   note: string;
+  landmark?: string;
+  hazardSeverity?: string;
+  immediateNeeds?: string[];
+  callbackNote?: string;
 }): Promise<{ sos: RescueSosItem }> {
   return fetchJson(`${API_BASE_URL}/api/rescue/sos`, {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function assignVolunteerToSos(
+  sosId: string,
+  volunteerId: string
+): Promise<{ sos: RescueSosItem; volunteer: RescueVolunteerItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/sos/${sosId}/assign`, {
+    method: 'POST',
+    body: JSON.stringify({ volunteerId }),
   });
 }
 

@@ -1598,9 +1598,23 @@ export default function EmergencyWorkspace() {
                           </div>
                         </div>
                         <div className="text-[#475569]">
-                          {sos.peopleCount} person(s) · {sos.lat.toFixed(4)}, {sos.lng.toFixed(4)}
+                          {sos.peopleCount} person(s) · {sos.hazardSeverity || `${sos.waterDepthCm} cm`}
+                          {sos.landmark ? ` · ${sos.landmark}` : ''} · {sos.lat.toFixed(4)}, {sos.lng.toFixed(4)}
                           {sos.assignedVolunteerName ? ` · Assigned: ${sos.assignedVolunteerName}` : ''}
                         </div>
+                        {sos.immediateNeeds && sos.immediateNeeds.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {sos.immediateNeeds.map((need) => (
+                              <span
+                                key={need}
+                                className="rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold"
+                              >
+                                {need}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {sos.note && <div className="text-[#64748B]">{sos.note}</div>}
                         <div className="flex flex-wrap gap-2">
                           {sos.status !== 'EN_ROUTE' && sos.status !== 'RESCUED_SAFE' && (
                             <button

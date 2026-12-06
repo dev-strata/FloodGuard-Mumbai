@@ -1,15 +1,17 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
-  CloudRain,
   Compass,
+  Layers,
   LifeBuoy,
   Map as MapIcon,
   MessageSquareWarning,
   Navigation,
+  PlusCircle,
   Radio,
+  ShieldCheck,
   Train,
 } from 'lucide-react';
 import { MUMBAI_NEIGHBOURHOODS } from '@shared/constants';
@@ -24,9 +26,14 @@ import type {
   TelemetryCondition,
 } from '@shared/types';
 import type { RescueStateResponse } from '@/lib/api';
+import MapCanvas, {
+  DEFAULT_LAYER_VISIBILITY,
+  type MapLayerVisibility,
+} from '@/components/MapCanvas';
+import ExplainPopup from '@/components/ExplainPopup';
 import { AnimatedButton } from '@/components/ui/Button';
 import { resolveRiskBand } from '@/components/ui/RiskGauge';
-import { ProvenanceBadge } from '@/components/ui/Primitives';
+import { MapLegendPanel, ProvenanceBadge } from '@/components/ui/Primitives';
 import { haversineDistanceKm, type QueuedWebReport, type SubmittedReportRecord } from '@/lib/citizenStorage';
 
 export type CitizenSection = 'home' | 'map' | 'travel' | 'community' | 'alerts' | 'weather' | 'help';
@@ -68,17 +75,26 @@ export default function CitizenHomeTab({
   userLocation,
   telemetry,
   offlineMode,
+  riskGrid,
   hotspots,
   simulatedSensors = [],
   rescueState,
   mySosId,
+  reports,
+  publicIncidents,
+  explainData,
+  selectedEdgeId,
   onSelectNeighbourhood,
   onLocateMe,
   onNavigateTab,
   onOpenReportModal,
-  onOpenSosModal,
+  onMapInspect,
+  onCloseExplain,
 }: CitizenHomeTabProps) {
   const prefersReducedMotion = useReducedMotion();
+  const [layerVisibility, setLayerVisibility] = useState<MapLayerVisibility>(DEFAULT_LAYER_VISIBILITY);
+  const [legendOpen, setLegendOpen] = useState(false);
+
   const refPoint = userLocation || { lat: selectedArea.lat, lng: selectedArea.lng };
 
   const nearestHotspot = hotspots.reduce<{ spot: HotspotStatus; distKm: number } | null>((best, spot) => {
@@ -96,6 +112,10 @@ export default function CitizenHomeTab({
     null;
   const activeBroadcast = rescueState?.allSafeBroadcasts?.[0] ?? null;
 
+  const toggleLayer = (key: keyof MapLayerVisibility) => {
+    setLayerVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   return (
     <motion.div
       initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
@@ -111,7 +131,7 @@ export default function CitizenHomeTab({
             role="status"
             className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
               critical
-                ? 'border-red-500/40 bg-red-500/10 text-red-900 dark:text-red-200'
+                ? 'border-[#E11D48]/40 bg-[#E11D48]/10 text-[#9F1239] dark:text-rose-200'
                 : 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
             }`}
           >
@@ -129,13 +149,13 @@ export default function CitizenHomeTab({
               onClick={() => onNavigateTab('map')}
               className="font-semibold underline underline-offset-2 shrink-0"
             >
-              Open Map →
+              View Transit →
             </button>
           </div>
         );
       })()}
 
-      {/* 1. COMPACT WARD BRIEFING HERO CARD */}
+      {/* 1. COMPACT WARD BRIEFING HEADER CARD */}
       <section className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3.5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -147,10 +167,10 @@ export default function CitizenHomeTab({
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-mono font-bold ${
               (riskBand.clamped ?? 0) >= 70
-                ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                ? 'bg-[#E11D48]/15 text-[#E11D48]'
                 : (riskBand.clamped ?? 0) >= 40
                 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-[#059669]/15 text-[#059669]'
             }`}
           >
             {riskBand.clamped !== null ? `Risk ${riskBand.clamped}/100 · ${riskBand.text}` : 'Risk Baseline'}
@@ -165,7 +185,7 @@ export default function CitizenHomeTab({
             {nearestHotspot?.spot.estimatedDepthCm !== undefined && (
               <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[var(--fg-subtle)] border border-[var(--fg-border)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--fg-ink)]">
                 <span>Est. Depth: {nearestHotspot.spot.estimatedDepthCm} cm</span>
-                <span className="text-[var(--fg-teal)]">
+                <span className="text-[#2563EB] dark:text-[#60A5FA]">
                   ·{' '}
                   {nearestHotspot.spot.depthSource === 'LIVE_IOT_SENSOR'
                     ? 'Live Sensor'
@@ -203,8 +223,8 @@ export default function CitizenHomeTab({
         </div>
 
         <details className="text-[11px] text-[var(--fg-secondary)]">
-          <summary className="cursor-pointer font-semibold text-[var(--fg-teal)] hover:underline">
-            Data Sources &amp; How Routes Are Calculated
+          <summary className="cursor-pointer font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline">
+            Data Sources &amp; Formula
           </summary>
           <div className="mt-1.5 rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/60 p-2.5 space-y-1">
             <div>
@@ -217,39 +237,39 @@ export default function CitizenHomeTab({
         </details>
       </section>
 
-      {/* 2. AIRTEL-STYLE 4-TILE QUICK ACTIONS GRID */}
+      {/* 2. 4 CRISP QUICK ACTION TILES */}
       <section className="grid grid-cols-4 gap-2 sm:gap-3">
         {[
           {
+            label: 'Request Rescue',
+            icon: <LifeBuoy className="w-5 h-5 text-white" />,
+            bg: 'bg-[#E11D48]',
+            onClick: () => onNavigateTab('alerts'),
+          },
+          {
             label: 'Report Flood',
             icon: <MessageSquareWarning className="w-5 h-5 text-white" />,
-            bg: 'bg-[#0D9488]',
+            bg: 'bg-[#2563EB]',
             onClick: onOpenReportModal,
           },
           {
-            label: 'Live Map',
-            icon: <MapIcon className="w-5 h-5 text-white" />,
-            bg: 'bg-[#0C2D48]',
+            label: 'Local Rail',
+            icon: <Train className="w-5 h-5 text-white" />,
+            bg: 'bg-[#4F46E5]',
             onClick: () => onNavigateTab('map'),
           },
           {
-            label: 'Routes & Rail',
+            label: 'Plan Route',
             icon: <Navigation className="w-5 h-5 text-white" />,
-            bg: 'bg-indigo-600',
+            bg: 'bg-[#0F172A]',
             onClick: () => onNavigateTab('travel'),
-          },
-          {
-            label: 'Rescue SOS',
-            icon: <LifeBuoy className="w-5 h-5 text-white" />,
-            bg: 'bg-red-600',
-            onClick: () => (onOpenSosModal ? onOpenSosModal() : onNavigateTab('alerts')),
           },
         ].map((tile) => (
           <button
             key={tile.label}
             type="button"
             onClick={tile.onClick}
-            className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-3 flex flex-col items-center justify-center gap-2 text-center shadow-sm hover:border-[var(--fg-teal)] active:scale-95 transition-all"
+            className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-3 flex flex-col items-center justify-center gap-2 text-center shadow-sm hover:border-[#2563EB] active:scale-95 transition-all"
           >
             <span className={`h-11 w-11 rounded-2xl ${tile.bg} flex items-center justify-center shadow-sm`}>
               {tile.icon}
@@ -261,11 +281,11 @@ export default function CitizenHomeTab({
         ))}
       </section>
 
-      {/* 3. ACTIVE RESCUE / ALL-SAFE BROADCAST CARD (ONLY WHEN ACTIVE) */}
+      {/* 3. LIVE RESCUE / VOLUNTEER CONFIRMED BANNER */}
       {(mySos || activeBroadcast) && (
         <section className="space-y-2.5">
           {activeBroadcast && (
-            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-[#059669]/40 bg-[#059669]/10 px-4 py-3 text-xs text-[#065F46] dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <strong className="font-bold">Emergency Zone Cleared — Citizens Safe:</strong>{' '}
                 {activeBroadcast.message}
@@ -276,74 +296,123 @@ export default function CitizenHomeTab({
             </div>
           )}
           {mySos && (
-            <div className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 text-xs space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-[var(--fg-ink)]">
-                  Active Rescue Tracker · {mySos.citizenName} ({mySos.ward})
+            <div className="rounded-2xl border border-[#2563EB]/30 bg-[var(--fg-surface)] p-4 text-xs space-y-2 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-[var(--fg-ink)] inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
+                  Active Rescue · {mySos.citizenName} ({mySos.ward})
                 </span>
-                <span className="rounded-full bg-[var(--fg-teal-soft)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--fg-teal)]">
+                <span className="rounded-full bg-[#EFF6FF] dark:bg-[#1E3A8A]/60 px-2.5 py-0.5 text-[10px] font-bold text-[#2563EB] dark:text-[#93C5FD]">
                   {mySos.status.replaceAll('_', ' ')}
                 </span>
               </div>
-              <div className="text-[11px] text-[var(--fg-secondary)]">
-                {mySos.assignedVolunteerName
-                  ? `Assigned responder: ${mySos.assignedVolunteerName}`
-                  : 'Waiting for Civic Zone / Volunteer assignment'}
-              </div>
+              {mySos.assignedVolunteerName ? (
+                <div className="text-[11px] font-semibold text-[#059669]">
+                  Volunteer Confirmed: {mySos.assignedVolunteerName}
+                  {mySos.assignedVolunteerSpecialty ? ` (${mySos.assignedVolunteerSpecialty})` : ''}
+                </div>
+              ) : (
+                <div className="text-[11px] text-[var(--fg-secondary)]">
+                  Awaiting Civic volunteer assignment ·{' '}
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('alerts')}
+                    className="font-semibold text-[#2563EB] underline"
+                  >
+                    Open Rescue Hub →
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
       )}
 
-      {/* 4. COMPACT AT-A-GLANCE 2-CARD SUMMARY STRIP */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => onNavigateTab('map')}
-          className="text-left rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-1.5 hover:border-[var(--fg-teal)] transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs font-bold text-[var(--fg-ink)]">
-            <span className="inline-flex items-center gap-1.5">
-              <MapIcon className="w-4 h-4 text-[#0D9488]" />
-              Nearest Monitored Corridor
-            </span>
-            <span className="text-[var(--fg-teal)]">Open Map →</span>
+      {/* 4. LARGE INTERACTIVE MUMBAI FLOOD MAP (ZERO OVERLAP) */}
+      <section className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MapIcon className="w-4 h-4 text-[#2563EB]" />
+            <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
+              Mumbai Interactive Flood Map
+            </h2>
           </div>
-          <div className="text-sm font-semibold text-[var(--fg-ink)] truncate">
-            {nearestHotspot ? nearestHotspot.spot.name : 'Greater Mumbai Network'}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLegendOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 py-1 text-xs font-semibold text-[var(--fg-ink)]"
+            >
+              <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>{legendOpen ? 'Hide Legend' : 'Legend'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenReportModal}
+              className="inline-flex items-center gap-1 rounded-full bg-[#2563EB] px-3 py-1 text-xs font-bold text-white hover:bg-[#4F46E5] transition-colors"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>+ Report</span>
+            </button>
           </div>
-          <div className="text-[11px] text-[var(--fg-secondary)]">
-            {nearestHotspot
-              ? `${nearestHotspot.distKm.toFixed(1)} km away · Score ${Math.round(nearestHotspot.spot.riskScore)}/100`
-              : 'Tap to inspect live flood layers & crossings'}
-          </div>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigateTab('weather')}
-          className="text-left rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-1.5 hover:border-[var(--fg-teal)] transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs font-bold text-[var(--fg-ink)]">
-            <span className="inline-flex items-center gap-1.5">
-              <CloudRain className="w-4 h-4 text-[#0D9488]" />
-              Rain &amp; Transit Context
-            </span>
-            <span className="text-[var(--fg-teal)] inline-flex items-center gap-1">
-              <Train className="w-3.5 h-3.5" /> Weather / Travel →
-            </span>
+        {/* Clean Horizontal Scrollable Layer Chips (No Overlap) */}
+        <div className="flex flex-nowrap gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          {(
+            [
+              ['modelledRisk', 'Modelled Risk'],
+              ['reports', 'Citizen Reports'],
+              ['verifiedIncidents', 'Verified Incidents'],
+              ['unknownCoverage', 'Unknown Drainage'],
+            ] as Array<[keyof MapLayerVisibility, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => toggleLayer(key)}
+              className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                layerVisibility[key]
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                  : 'border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-secondary)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="h-[420px] sm:h-[500px] rounded-2xl overflow-hidden border border-[var(--fg-border)]">
+          <MapCanvas
+            role="citizen"
+            riskGrid={riskGrid}
+            hotspots={hotspots}
+            reports={reports}
+            publicIncidents={publicIncidents}
+            sensors={simulatedSensors}
+            routeResult={null}
+            isolation={null}
+            pickMode={null}
+            originCoord={null}
+            destCoord={null}
+            userLocation={userLocation}
+            selectedEdgeId={selectedEdgeId}
+            visibleLayers={{
+              ...layerVisibility,
+              simulated: layerVisibility.simulated || simulatedSensors.length > 0,
+            }}
+            onMapClick={onMapInspect}
+          />
+        </div>
+
+        {legendOpen && <MapLegendPanel />}
+
+        {/* Selected Corridor Card Rendered Cleanly BELOW the Map (Zero Map Obstruction) */}
+        {explainData && (
+          <div className="animate-fade-up">
+            <ExplainPopup data={explainData} onClose={onCloseExplain} />
           </div>
-          <div className="text-sm font-mono font-bold text-[var(--fg-ink)]">
-            {telemetry?.rainfallAvailable && telemetry.rainfallMmHr !== null
-              ? `${telemetry.rainfallMmHr.toFixed(1)} mm/hr rain`
-              : 'Monitoring Open-Meteo'}
-          </div>
-          <div className="text-[11px] text-[var(--fg-secondary)]">
-            {telemetry?.tideHeightM !== null && telemetry?.tideHeightM !== undefined
-              ? `Coastal tide ${telemetry.tideHeightM.toFixed(2)} m · Check Rail & Road`
-              : 'Tap for 6-hour sky forecast & tide window'}
-          </div>
-        </button>
+        )}
       </section>
     </motion.div>
   );

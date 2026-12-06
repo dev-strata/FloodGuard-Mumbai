@@ -40,6 +40,7 @@ import type {
 } from '@shared/types';
 import {
   ApiError,
+  assignVolunteerToSos,
   clearSimulatedSensors,
   clearZoneAndBroadcastSafe,
   compareWhatIfScenario,
@@ -167,6 +168,7 @@ export default function CivicWorkspace() {
     instructions: 'Move to upper floors; rescue boats dispatched.',
   });
   const [selectedVolByZone, setSelectedVolByZone] = useState<Record<string, string>>({});
+  const [selectedVolBySos, setSelectedVolBySos] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -1846,24 +1848,75 @@ export default function CivicWorkspace() {
                             </div>
                           </div>
                           <div className="text-[#475569]">
-                            Ward {sos.ward} · {sos.peopleCount} person(s) · {sos.waterDepthCm} cm
+                            Ward {sos.ward} · {sos.peopleCount} person(s) · {sos.hazardSeverity || `${sos.waterDepthCm} cm`}
+                            {sos.landmark ? ` · ${sos.landmark}` : ''}
                           </div>
+                          {sos.immediateNeeds && sos.immediateNeeds.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {sos.immediateNeeds.map((need) => (
+                                <span
+                                  key={need}
+                                  className="rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold"
+                                >
+                                  {need}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {sos.note && <div className="text-[#64748B]">{sos.note}</div>}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setZoneForm((f) => ({
-                                ...f,
-                                name: `${sos.ward} Rescue Zone`,
-                                ward: sos.ward,
-                                centerLat: sos.lat,
-                                centerLng: sos.lng,
-                              }))
-                            }
-                            className="text-[11px] font-semibold text-[#0D9488] hover:underline"
-                          >
-                            Use location for Rescue Zone →
-                          </button>
+                          {sos.assignedVolunteerName && (
+                            <div className="text-[11px] font-semibold text-emerald-700">
+                              Assigned: {sos.assignedVolunteerName} ({sos.assignedVolunteerStatus || sos.status})
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <select
+                              value={selectedVolBySos[sos.id] || ''}
+                              onChange={(e) =>
+                                setSelectedVolBySos((prev) => ({ ...prev, [sos.id]: e.target.value }))
+                              }
+                              className="rounded-lg border border-[#DCE4E9] bg-white px-2 py-1 text-[11px]"
+                            >
+                              <option value="">Assign Volunteer...</option>
+                              {(rescueState?.volunteers ?? [])
+                                .filter((v) => v.status === 'AVAILABLE')
+                                .map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name} ({v.ward})
+                                  </option>
+                                ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!selectedVolBySos[sos.id]}
+                              onClick={async () => {
+                                const vid = selectedVolBySos[sos.id];
+                                if (!vid) return;
+                                await assignVolunteerToSos(sos.id, vid);
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                                setToast({ msg: 'Volunteer assigned directly to citizen SOS.', tone: 'success' });
+                              }}
+                              className="rounded-lg bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                            >
+                              Assign
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setZoneForm((f) => ({
+                                  ...f,
+                                  name: `${sos.ward} Rescue Zone`,
+                                  ward: sos.ward,
+                                  centerLat: sos.lat,
+                                  centerLng: sos.lng,
+                                }))
+                              }
+                              className="text-[11px] font-semibold text-[#0D9488] hover:underline ml-auto"
+                            >
+                              Pre-fill Zone →
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
