@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.services.automation import outbox_store
+from app.services.security import require_operator
 
 
 def _safe_enqueue_rescue_event(event_type: str, entity_type: str, entity_id: str, payload: dict[str, Any]) -> None:
@@ -252,7 +253,7 @@ async def submit_citizen_sos(body: CreateSosBody) -> dict[str, Any]:
         return {"sos": sos}
 
 
-@router.post("/zones")
+@router.post("/zones", dependencies=[Depends(require_operator)])
 async def create_emergency_zone(body: CreateZoneBody) -> dict[str, Any]:
     with _LOCK:
         zone = {
@@ -283,7 +284,7 @@ async def create_emergency_zone(body: CreateZoneBody) -> dict[str, Any]:
         return {"zone": zone}
 
 
-@router.post("/zones/{zone_id}/dispatch")
+@router.post("/zones/{zone_id}/dispatch", dependencies=[Depends(require_operator)])
 async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody) -> dict[str, Any]:
     with _LOCK:
         zone = next((z for z in _STATE["emergencyZones"] if z["id"] == zone_id), None)
@@ -326,7 +327,7 @@ async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody
         return {"zone": zone}
 
 
-@router.post("/sos/{sos_id}/assign")
+@router.post("/sos/{sos_id}/assign", dependencies=[Depends(require_operator)])
 async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dict[str, Any]:
     with _LOCK:
         sos = next((s for s in _STATE["sosRequests"] if s["id"] == sos_id), None)
@@ -359,7 +360,7 @@ async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dic
         return {"sos": sos, "volunteer": vol}
 
 
-@router.patch("/sos/{sos_id}/status")
+@router.patch("/sos/{sos_id}/status", dependencies=[Depends(require_operator)])
 async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> dict[str, Any]:
     with _LOCK:
         sos = next((s for s in _STATE["sosRequests"] if s["id"] == sos_id), None)
@@ -391,7 +392,7 @@ async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> di
         return {"sos": sos}
 
 
-@router.post("/zones/{zone_id}/clear-and-broadcast")
+@router.post("/zones/{zone_id}/clear-and-broadcast", dependencies=[Depends(require_operator)])
 async def clear_zone_and_broadcast_safe(zone_id: str) -> dict[str, Any]:
     with _LOCK:
         zone = next((z for z in _STATE["emergencyZones"] if z["id"] == zone_id), None)

@@ -214,19 +214,23 @@ export default function EmergencyWorkspace() {
     setLoading(true);
     setBackendError(null);
     try {
-      const [sess, healthRes] = await Promise.all([
-        fetchOperatorSession('emergency').catch(
-          (): { authenticated: boolean; role?: string; configured?: boolean; expiresAt?: string } => ({
-            authenticated: false,
-            configured: true,
-          })
-        ),
+      const [sessResult, healthRes] = await Promise.allSettled([
+        fetchOperatorSession('emergency'),
         fetchSystemHealth().catch(() => null),
       ]);
-      if (healthRes) {
-        setSystemHealth(healthRes);
+      if (healthRes.status === 'fulfilled' && healthRes.value) {
+        setSystemHealth(healthRes.value);
         setApiReachable(true);
       }
+      if (sessResult.status === 'rejected') {
+        setBackendError(
+          sessResult.reason instanceof Error
+            ? sessResult.reason.message
+            : 'Unable to reach Emergency Dispatch API'
+        );
+        return;
+      }
+      const sess = sessResult.value;
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
       if (!sess.authenticated || sess.role !== 'emergency_operator') {
