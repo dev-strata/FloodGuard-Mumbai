@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   sendAssistantChat,
   type AssistantChatMessage,
@@ -45,6 +45,34 @@ export default function CitizenAiAssistant({
     'n8n_agent' | 'fastapi_gemini_grounded' | 'fastapi_live_grounded'
   >('fastapi_live_grounded');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const handleManualClose = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.state?.floodguardAiOpen) {
+      window.history.back();
+    }
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    if (!window.history.state?.floodguardAiOpen) {
+      window.history.pushState({ floodguardAiOpen: true }, '');
+    }
+
+    const onPopState = () => {
+      onClose();
+    };
+    window.addEventListener('popstate', onPopState);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [open, onClose]);
 
   useEffect(() => {
     if (open && scrollRef.current) {
@@ -102,19 +130,24 @@ export default function CitizenAiAssistant({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center md:justify-end bg-slate-950/45 backdrop-blur-sm"
+      onClick={handleManualClose}
+      className="fixed inset-0 z-[100] flex items-end md:items-center md:justify-end bg-slate-900/50 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="FloodGuard AI Assistant"
     >
       <div
-        className="w-full md:w-[420px] md:mr-4 md:h-[min(82dvh,680px)] max-h-[82dvh] flex flex-col rounded-t-3xl md:rounded-3xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/95 backdrop-blur-2xl shadow-2xl overflow-hidden"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full md:w-[420px] md:mr-4 md:h-[min(82dvh,680px)] max-h-[85dvh] flex flex-col rounded-t-3xl md:rounded-3xl border-t border-slate-200 md:border bg-white text-slate-900 shadow-2xl overflow-hidden pb-4"
+        style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 1rem))' }}
       >
+        {/* Mobile Drag Handle */}
+        <div className="w-10 h-1.5 rounded-full bg-slate-300 mx-auto mt-2.5 mb-0.5 md:hidden shrink-0" />
+
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-[var(--fg-border)]">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="relative w-8 h-8 rounded-full p-[2px] bg-white shadow-sm shrink-0 overflow-hidden">
+            <div className="relative w-8 h-8 rounded-full p-[2px] bg-white shadow-sm border border-slate-200 shrink-0 overflow-hidden">
               <div
                 className="w-full h-full rounded-full"
                 style={{
@@ -129,15 +162,15 @@ export default function CitizenAiAssistant({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-[var(--fg-text)] truncate">
+                <h2 className="text-sm font-bold text-slate-900 truncate">
                   FloodGuard AI
                 </h2>
-                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-300 border border-blue-500/20">
+                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                   {engine === 'n8n_agent' ? 'n8n AI Agent' : 'Live Mumbai Data'}
                 </span>
               </div>
               {activeWard && (
-                <p className="text-[11px] text-[var(--fg-muted)] truncate">
+                <p className="text-[11px] text-slate-500 truncate">
                   Context: Ward {activeWard}
                 </p>
               )}
@@ -145,18 +178,18 @@ export default function CitizenAiAssistant({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close FloodGuard AI Assistant"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg-text)] hover:bg-slate-500/10 transition text-lg leading-none"
+            onClick={handleManualClose}
+            aria-label="Close AI assistant"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition text-base font-semibold leading-none shrink-0"
           >
-            ×
+            ✕
           </button>
         </div>
 
         {/* Chat Stream */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+          className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-white"
         >
           {messages.map((msg, idx) => (
             <div
@@ -168,8 +201,8 @@ export default function CitizenAiAssistant({
               <div
                 className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                   msg.role === 'user'
-                    ? 'bg-[#2563EB] text-white rounded-br-sm shadow-sm'
-                    : 'bg-[var(--fg-surface-elevated,rgba(15,23,42,0.05))] border border-[var(--fg-border)] text-[var(--fg-text)] rounded-bl-sm'
+                    ? 'bg-blue-600 text-white rounded-br-sm shadow-sm'
+                    : 'bg-slate-100 text-slate-900 border border-slate-200 rounded-bl-sm'
                 }`}
               >
                 <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -181,7 +214,7 @@ export default function CitizenAiAssistant({
                       {msg.sources.map((src, sIdx) => (
                         <span
                           key={sIdx}
-                          className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-slate-500/10 text-[var(--fg-muted)]"
+                          className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-white text-slate-600 border border-slate-200"
                         >
                           {src}
                         </span>
@@ -199,9 +232,9 @@ export default function CitizenAiAssistant({
                           type="button"
                           onClick={() => {
                             onNavigateTab(qa.tab);
-                            onClose();
+                            handleManualClose();
                           }}
-                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-[#2563EB]/10 text-[#2563EB] dark:text-blue-300 hover:bg-[#2563EB]/20 transition"
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-white text-blue-700 border border-blue-200 hover:bg-blue-50 transition"
                         >
                           {qa.label} →
                         </button>
@@ -214,7 +247,7 @@ export default function CitizenAiAssistant({
 
           {loading && (
             <div className="flex items-start">
-              <div className="rounded-2xl rounded-bl-sm px-3.5 py-2.5 border border-[var(--fg-border)] bg-slate-500/5 text-xs text-[var(--fg-muted)] animate-pulse">
+              <div className="rounded-2xl rounded-bl-sm px-3.5 py-2.5 border border-slate-200 bg-slate-100 text-xs text-slate-600 animate-pulse">
                 Checking live Mumbai telemetry...
               </div>
             </div>
@@ -222,14 +255,14 @@ export default function CitizenAiAssistant({
         </div>
 
         {/* 1-Tap Quick Prompt Chips */}
-        <div className="px-4 pt-2 pb-1.5 border-t border-[var(--fg-border)] flex gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="px-4 pt-2 pb-1.5 border-t border-slate-200 bg-white flex gap-1.5 overflow-x-auto no-scrollbar shrink-0">
           {QUICK_PROMPTS.map((prompt) => (
             <button
               key={prompt}
               type="button"
               disabled={loading}
               onClick={() => handleSend(prompt)}
-              className="shrink-0 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-text)] hover:border-[#2563EB]/50 hover:text-[#2563EB] transition disabled:opacity-50"
+              className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 hover:bg-blue-50 transition disabled:opacity-50"
             >
               {prompt}
             </button>
@@ -242,27 +275,27 @@ export default function CitizenAiAssistant({
             e.preventDefault();
             handleSend(input);
           }}
-          className="px-4 py-2 flex items-center gap-2"
+          className="px-4 py-2 flex items-center gap-2 bg-white shrink-0"
         >
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about rain, trains, routes, or SOS..."
-            className="flex-1 min-w-0 rounded-full border border-[var(--fg-border)] bg-transparent px-3.5 py-2 text-xs text-[var(--fg-text)] placeholder:text-[var(--fg-muted)] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40"
+            className="flex-1 min-w-0 rounded-full border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white"
           />
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="shrink-0 rounded-full bg-[#2563EB] text-white px-4 py-2 text-xs font-semibold hover:bg-blue-700 active:scale-95 transition disabled:opacity-40"
+            className="shrink-0 rounded-full bg-blue-600 text-white px-4 py-2 text-xs font-semibold hover:bg-blue-700 active:scale-95 transition disabled:opacity-40"
           >
             Send
           </button>
         </form>
 
         {/* Footer Safety Line */}
-        <div className="px-4 pb-2.5 text-center">
-          <p className="text-[10px] text-[var(--fg-muted)]">
+        <div className="px-4 pt-0.5 text-center bg-white shrink-0">
+          <p className="text-[10px] text-slate-500">
             Live decision support only — verify official alerts via BMC 1916 / 112.
           </p>
         </div>
