@@ -31,6 +31,16 @@ _GRAPH_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(maxsize=64, ttl=300)
 _CROSSING_ALT_CACHE: dict[int, dict[str, tuple[str, str, float, float, dict, float] | None]] = {}
 
 
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    import math
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+
+
 def _get_memoized_crossing_alts(
     g: nx.DiGraph | nx.MultiDiGraph,
     hotspot_by_id: dict[str, dict],
@@ -62,7 +72,7 @@ def _get_memoized_crossing_alts(
         best: tuple[str, str, float, float, dict, float] | None = None
         best_dist = 1201.0
         for edge_id, ename, elat, elng, edata in elevated_edges:
-            d_m = haversine_m(slat, slng, elat, elng)
+            d_m = _haversine_m(slat, slng, elat, elng)
             if d_m < best_dist:
                 best_dist = d_m
                 best = (edge_id, ename, elat, elng, edata, d_m)
@@ -376,6 +386,7 @@ async def get_hotspots(
                 "lng": s_lng,
                 "estimatedDepthCm": est_depth_cm,
                 "depthSource": depth_source,
+                "formulaSummary": "Depth = IoT Sensor (if active) > Corroborated Citizen Report > Hydrological Ponding (Rainfall mm/hr + Tide m + Elevation/HAND + Drainage) > BMC Historical Baseline.",
                 "elevationM": float(spot.get("dem_elevation_m", spot["elevation_m"])),
                 "handProxyM": float(hydro["hand_proxy_m"]),
                 "imperviousnessProxyPct": float(hydro["imperviousness_proxy_pct"]),
@@ -477,28 +488,38 @@ async def get_east_west_crossings(
         if not spot:
             continue
         slat, slng = float(spot["lat"]), float(spot["lng"])
+        rain_avail = bool(telemetry.get("rainfallAvailable", telemetry.get("rainfallMmHr") is not None))
+        marine_avail = bool(telemetry.get("marineAvailable", telemetry.get("tideHeightM") is not None))
+        r1h = float(telemetry["rainfall1hMm"]) if rain_avail and telemetry.get("rainfall1hMm") is not None else (float(telemetry["rainfallMmHr"]) if rain_avail and telemetry.get("rainfallMmHr") is not None else None)
+        r6h = float(telemetry["rainfall6hMm"]) if rain_avail and telemetry.get("rainfall6hMm") is not None else None
+        r24h = float(telemetry["rainfall24hMm"]) if rain_avail and telemetry.get("rainfall24hMm") is not None else None
+        tide_m = float(telemetry["tideHeightM"]) if marine_avail and telemetry.get("tideHeightM") is not None else None
+        drain_eff = float(telemetry.get("drainageEfficiencyPct") or 85.0)
+        freshness = str(prov.get("weatherStatus") or prov.get("status", "live"))
+        is_fb = bool(prov.get("isFallback", False))
+
         hydro = compute_segment_risk(
-            elevation_m=float(spot["elevation_m"]),
+            elevation_m=float(spot.get("dem_elevation_m", spot["elevation_m"])),
             slope_pct=1.2,
-            twi=float(spot["twi"]),
-            basin_factor=float(spot["basin_depth_factor"]),
-            structure_class="underpass" if "subway" in cid else "surface",
-            telemetry=telemetry,
             hand_proxy_m=float(spot.get("hand_proxy_m", 1.2)),
+            dist_to_drainage_m=float(spot.get("dist_to_drainage_m", 800.0)),
             imperviousness_proxy_pct=float(spot.get("imperviousness_proxy_pct", 78.0)),
+            is_coastal_ward=bool(spot.get("is_coastal_ward", False)),
             drainage_capacity_known=bool(spot.get("drainage_capacity_known", False)),
             near_mapped_pumping_station=bool(spot.get("near_mapped_pumping_station", False)),
-            is_coastal_ward=bool(spot.get("is_coastal_ward", False)),
+            basin_factor=float(spot.get("basin_depth_factor", 1.25)),
+            structure_class="underpass" if "subway" in cid else "surface",
+            rainfall_1h_mm=r1h,
+            rainfall_6h_mm=r6h,
+            rainfall_24h_mm=r24h,
+            tide_height_m=tide_m,
+            rainfall_available=rain_avail,
+            marine_available=marine_avail,
+            drainage_efficiency_pct=drain_eff,
+            data_freshness=freshness,
+            is_weather_fallback=is_fb,
         )
-        ev = resolve_corridor_evidence(
-            lat=slat,
-            lng=slng,
-            corridor_name=spot["name"],
-            reports=reports,
-            incidents=incidents,
-            sensors=sensors,
-            allow_simulated=include_simulated,
-        )
+        ev = resolve_corridor_evidence(slat, slng, reports, sensors, radius_m=550.0)
 
         best_alt = None
         alt_entry = memo_alts.get(cid)
@@ -507,15 +528,23 @@ async def get_east_west_crossings(
             alt_hydro = compute_segment_risk(
                 elevation_m=float(edata.get("elevation_m", 8.0)),
                 slope_pct=float(edata.get("slope_pct", 1.5)),
-                twi=float(edata.get("twi", 2.0)),
-                basin_factor=float(edata.get("basin_factor", 1.0)),
-                structure_class="bridge_deck",
-                telemetry=telemetry,
                 hand_proxy_m=float(edata.get("hand_proxy_m", 4.0)),
+                dist_to_drainage_m=float(edata.get("dist_to_drainage_m", 500.0)),
                 imperviousness_proxy_pct=float(edata.get("imperviousness_proxy_pct", 70.0)),
+                is_coastal_ward=bool(int(edata.get("is_coastal_ward", 0))),
                 drainage_capacity_known=bool(int(edata.get("drainage_capacity_known", 0))),
                 near_mapped_pumping_station=bool(int(edata.get("near_mapped_pumping_station", 0))),
-                is_coastal_ward=bool(int(edata.get("is_coastal_ward", 0))),
+                basin_factor=float(edata.get("basin_factor", 1.0)),
+                structure_class="bridge_deck",
+                rainfall_1h_mm=r1h,
+                rainfall_6h_mm=r6h,
+                rainfall_24h_mm=r24h,
+                tide_height_m=tide_m,
+                rainfall_available=rain_avail,
+                marine_available=marine_avail,
+                drainage_efficiency_pct=drain_eff,
+                data_freshness=freshness,
+                is_weather_fallback=is_fb,
             )
             best_alt = {
                 "edgeId": edge_id,
