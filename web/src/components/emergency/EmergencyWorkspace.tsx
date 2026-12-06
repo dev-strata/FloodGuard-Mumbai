@@ -45,13 +45,17 @@ import {
   fetchIncidents,
   fetchMedicalIsolation,
   fetchOperatorSession,
+  fetchRescueState,
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
   ingestSimulatedSensor,
   loginOperator,
   logoutOperator,
+  registerRescueVolunteer,
   transitionIncident,
+  updateSosRescueStatus,
+  type RescueStateResponse,
 } from '@/lib/api';
 import { formatRelativeIstTime } from '@/lib/citizenStorage';
 import { humanizeInternalKey } from '@/lib/formatters';
@@ -117,6 +121,8 @@ export default function EmergencyWorkspace() {
   const [sensors, setSensors] = useState<SimulatedSensorReading[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
+  const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
+  const [newVolForm, setNewVolForm] = useState({ name: '', ward: 'G/N (Dadar)', specialty: 'Water Rescue' });
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -250,6 +256,7 @@ export default function EmergencyWorkspace() {
       setIncidents(incRes);
       setReports(adminRepRes.reports);
       setSensors(sensRes.sensors);
+      void fetchRescueState().then(setRescueState).catch(() => {});
       if (selectedIncident) {
         const refreshed = incRes.find((i) => i.id === selectedIncident.id);
         if (refreshed) setSelectedIncident(refreshed);
@@ -1513,8 +1520,126 @@ export default function EmergencyWorkspace() {
             <div className="space-y-5">
               <SectionHeader
                 title="Volunteer Registration & Field Roster"
-                subtitle="Coordinate local emergency volunteers by Mumbai ward and support specialty (operator browser staging roster)."
+                subtitle="Coordinate local emergency volunteers by Mumbai ward and respond to Civic Rescue Zones."
               />
+
+              {/* Active Civic Rescue Zones & Stranded Citizens */}
+              <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#102A43]">
+                    Active Civic Rescue Zones ({(rescueState?.emergencyZones ?? []).filter((z) => z.status === 'ACTIVE').length}) &amp; Stranded Citizens ({rescueState?.sosRequests.length ?? 0})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => void fetchRescueState().then(setRescueState).catch(() => {})}
+                    className="text-xs font-semibold text-[#0D9488] hover:underline"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {(rescueState?.sosRequests ?? []).length === 0 ? (
+                  <p className="text-xs text-[#64748B]">No stranded citizen SOS requests right now.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {(rescueState?.sosRequests ?? []).map((sos) => (
+                      <div key={sos.id} className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#102A43]">
+                            {sos.citizenName} · Ward {sos.ward}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {sos.needsMedical && (
+                              <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
+                                MEDICAL
+                              </span>
+                            )}
+                            <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                              {sos.status}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-[#475569]">
+                          {sos.peopleCount} person(s) · {sos.lat.toFixed(4)}, {sos.lng.toFixed(4)}
+                          {sos.assignedVolunteerName ? ` · Assigned: ${sos.assignedVolunteerName}` : ''}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {sos.status !== 'EN_ROUTE' && sos.status !== 'RESCUED_SAFE' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await updateSosRescueStatus(sos.id, 'EN_ROUTE');
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                              }}
+                              className="rounded-lg bg-[#0C2334] px-3 py-1 font-semibold text-white"
+                            >
+                              Accept &amp; En Route
+                            </button>
+                          )}
+                          {sos.status !== 'RESCUED_SAFE' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await updateSosRescueStatus(sos.id, 'RESCUED_SAFE');
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                              }}
+                              className="rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white"
+                            >
+                              Mark Rescued &amp; Safe
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Register Volunteer to Civic Dispatch */}
+              <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3 text-xs">
+                <div className="font-bold text-sm text-[#102A43]">
+                  Register Volunteer for Civic Dispatch
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={newVolForm.name}
+                    onChange={(e) => setNewVolForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="Volunteer Name"
+                    className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                  />
+                  <input
+                    type="text"
+                    value={newVolForm.ward}
+                    onChange={(e) => setNewVolForm((f) => ({ ...f, ward: e.target.value }))}
+                    placeholder="Ward"
+                    className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                  />
+                  <input
+                    type="text"
+                    value={newVolForm.specialty}
+                    onChange={(e) => setNewVolForm((f) => ({ ...f, specialty: e.target.value }))}
+                    placeholder="Specialty"
+                    className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!newVolForm.name.trim()) return;
+                    await registerRescueVolunteer(newVolForm);
+                    setNewVolForm({ name: '', ward: 'G/N (Dadar)', specialty: 'Water Rescue' });
+                    const next = await fetchRescueState();
+                    setRescueState(next);
+                    setToast({ msg: 'Volunteer registered & synced to Civic Dispatch.', tone: 'success' });
+                  }}
+                  className="rounded-lg bg-[#0D9488] px-3.5 py-2 font-semibold text-white"
+                >
+                  Register Volunteer to Civic Dispatch
+                </button>
+              </div>
+
               <VolunteerRegistration theme="light" />
             </div>
           )}

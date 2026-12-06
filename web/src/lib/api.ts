@@ -800,3 +800,189 @@ export async function fetchRailStatus(): Promise<RailStatusResponse> {
 export async function fetchTrafficIncidents(): Promise<TrafficIncidentsResponse> {
   return fetchJson<TrafficIncidentsResponse>(`${API_BASE_URL}/api/traffic/incidents`);
 }
+
+export interface MultimodalRouteResponse {
+  roadOption: {
+    etaMin: number;
+    distanceKm: number;
+    maxDepthCm: number;
+    activeTrafficDelays: number;
+    trafficLive: boolean;
+    safetyScore: number;
+    safeRouteFound: boolean;
+  };
+  railOption: {
+    lines: string[];
+    stations: string[];
+    interchange: string | null;
+    delayMinutes: number;
+    sampleTrains: Array<{
+      trainNumber: string;
+      trainName: string;
+      delayMinutes: number;
+      platform: string;
+      status: string;
+    }>;
+    trackFloodWarnings: string[];
+    firstMileKm: number;
+    lastMileKm: number;
+    totalEtaMin: number;
+    safetyScore: number;
+    railLive: boolean;
+  };
+  recommendedMode: 'RAIL' | 'ROAD';
+  recommendationReason: string;
+}
+
+export async function fetchMultimodalRoute(payload: {
+  originLat: number;
+  originLng: number;
+  destLat: number;
+  destLng: number;
+  originName?: string;
+  destName?: string;
+  vehicleType?: string;
+  offlineMode?: boolean;
+}): Promise<MultimodalRouteResponse> {
+  return fetchJson<MultimodalRouteResponse>(`${API_BASE_URL}/api/routing/multimodal`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export type RescueSosStatus = 'STRANDED' | 'VOLUNTEER_DISPATCHED' | 'EN_ROUTE' | 'RESCUED_SAFE';
+
+export interface RescueSosItem {
+  id: string;
+  citizenName: string;
+  ward: string;
+  lat: number;
+  lng: number;
+  peopleCount: number;
+  waterDepthCm: number;
+  needsMedical: boolean;
+  note: string;
+  status: RescueSosStatus;
+  zoneId: string | null;
+  assignedVolunteerName: string | null;
+  createdAt: string;
+}
+
+export interface RescueZoneItem {
+  id: string;
+  name: string;
+  ward: string;
+  centerLat: number;
+  centerLng: number;
+  radiusMeters: number;
+  severity: 'high' | 'critical' | 'moderate';
+  instructions: string;
+  status: 'ACTIVE' | 'CLEARED_SAFE';
+  assignedVolunteerIds: string[];
+  strandedCitizensCount: number;
+  rescuedCitizensCount: number;
+  allCitizensRescued: boolean;
+  createdAt: string;
+}
+
+export interface RescueVolunteerItem {
+  id: string;
+  name: string;
+  ward: string;
+  specialty: string;
+  phone: string;
+  status: 'AVAILABLE' | 'ASSIGNED';
+  assignedZoneId: string | null;
+}
+
+export interface AllSafeBroadcastItem {
+  id: string;
+  zoneId: string;
+  zoneName: string;
+  ward: string;
+  rescuedCount: number;
+  message: string;
+  clearedAt: string;
+}
+
+export interface RescueStateResponse {
+  sosRequests: RescueSosItem[];
+  emergencyZones: RescueZoneItem[];
+  volunteers: RescueVolunteerItem[];
+  allSafeBroadcasts: AllSafeBroadcastItem[];
+}
+
+export async function fetchRescueState(): Promise<RescueStateResponse> {
+  return fetchJson<RescueStateResponse>(`${API_BASE_URL}/api/rescue/state`);
+}
+
+export async function submitCitizenSos(payload: {
+  citizenName: string;
+  ward: string;
+  lat: number;
+  lng: number;
+  peopleCount: number;
+  waterDepthCm: number;
+  needsMedical: boolean;
+  note: string;
+}): Promise<{ sos: RescueSosItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/sos`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createEmergencyZone(payload: {
+  name: string;
+  ward: string;
+  centerLat: number;
+  centerLng: number;
+  radiusMeters: number;
+  severity: 'high' | 'critical' | 'moderate';
+  instructions: string;
+}): Promise<{ zone: RescueZoneItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/zones`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function dispatchVolunteersToZone(
+  zoneId: string,
+  volunteerIds: string[]
+): Promise<{ zone: RescueZoneItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/zones/${zoneId}/dispatch`, {
+    method: 'POST',
+    body: JSON.stringify({ volunteerIds }),
+  });
+}
+
+export async function updateSosRescueStatus(
+  sosId: string,
+  status: RescueSosStatus
+): Promise<{ sos: RescueSosItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/sos/${sosId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function clearZoneAndBroadcastSafe(
+  zoneId: string
+): Promise<{ zone: RescueZoneItem; broadcast: AllSafeBroadcastItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/zones/${zoneId}/clear-and-broadcast`, {
+    method: 'POST',
+  });
+}
+
+export async function registerRescueVolunteer(payload: {
+  name: string;
+  ward: string;
+  specialty: string;
+  phone?: string;
+}): Promise<{ volunteer: RescueVolunteerItem }> {
+  return fetchJson(`${API_BASE_URL}/api/rescue/volunteers`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

@@ -12,8 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  fetchMultimodalRoute,
   fetchRailStatus,
   fetchTrafficIncidents,
+  type MultimodalRouteResponse,
   type RailStatusResponse,
   type TrafficIncidentsResponse,
 } from '@/lib/api';
@@ -178,6 +180,32 @@ export default function CitizenTravelTab({
   const [mapExpanded, setMapExpanded] = useState(true);
   const [railStatus, setRailStatus] = useState<RailStatusResponse | null>(null);
   const [trafficStatus, setTrafficStatus] = useState<TrafficIncidentsResponse | null>(null);
+  const [multimodal, setMultimodal] = useState<MultimodalRouteResponse | null>(null);
+  const [multimodalLoading, setMultimodalLoading] = useState(false);
+
+  const runMultimodalCompare = async (
+    o: { name: string; lat: number; lng: number },
+    d: { name: string; lat: number; lng: number }
+  ) => {
+    setMultimodalLoading(true);
+    try {
+      const res = await fetchMultimodalRoute({
+        originLat: o.lat,
+        originLng: o.lng,
+        destLat: d.lat,
+        destLng: d.lng,
+        originName: o.name,
+        destName: d.name,
+        vehicleType,
+        offlineMode,
+      });
+      setMultimodal(res);
+    } catch {
+      // keep existing state on transient error
+    } finally {
+      setMultimodalLoading(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -423,6 +451,197 @@ export default function CitizenTravelTab({
             Greater Mumbai corridor spillover context
           </span>
         </div>
+      </section>
+
+      {/* Road vs. Local Train Multimodal Comparison */}
+      <section className="rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="font-heading text-sm font-bold text-[var(--fg-ink)]">
+              Compare Road vs. Local Train
+            </h2>
+            <p className="text-[11px] text-[var(--fg-secondary)]">
+              Side-by-side flood-weighted road vs. Mumbai Suburban Rail (RailCore Live).
+            </p>
+          </div>
+          {origin && dest && (
+            <AnimatedButton
+              size="sm"
+              variant="secondary"
+              loading={multimodalLoading}
+              onClick={() => void runMultimodalCompare(origin, dest)}
+            >
+              Compare Current Route
+            </AnimatedButton>
+          )}
+        </div>
+
+        {/* 1-Tap Mumbai Demo Presets */}
+        <div className="flex flex-wrap gap-2">
+          {[
+            {
+              label: 'Dadar → Andheri',
+              o: { name: 'Dadar', lat: 19.0178, lng: 72.8432 },
+              d: { name: 'Andheri', lat: 19.1197, lng: 72.8464 },
+            },
+            {
+              label: 'CSMT → Thane',
+              o: { name: 'CSMT', lat: 18.9402, lng: 72.8355 },
+              d: { name: 'Thane', lat: 19.186, lng: 72.9759 },
+            },
+            {
+              label: 'Bandra → Kurla',
+              o: { name: 'Bandra', lat: 19.0544, lng: 72.8402 },
+              d: { name: 'Kurla', lat: 19.0658, lng: 72.8794 },
+            },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              disabled={multimodalLoading}
+              onClick={() => {
+                onSelectOrigin(preset.o);
+                onSelectDest(preset.d);
+                void runMultimodalCompare(preset.o, preset.d);
+              }}
+              className="min-h-[34px] rounded-full border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 text-xs font-semibold text-[var(--fg-ink)] hover:border-[var(--fg-teal)] transition-colors whitespace-nowrap"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {multimodal && (
+          <div className="space-y-3">
+            <div className="rounded-md bg-[var(--fg-teal-soft)] border border-[var(--fg-teal)]/25 px-3.5 py-2 text-xs text-[var(--fg-ink)]">
+              <strong className="text-[var(--fg-teal)]">
+                Recommended: {multimodal.recommendedMode === 'RAIL' ? 'Local Train' : 'Road'}
+              </strong>{' '}
+              — {multimodal.recommendationReason}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Road Route Card */}
+              <div
+                className={`rounded-md border p-4 space-y-2.5 ${
+                  multimodal.recommendedMode === 'ROAD'
+                    ? 'border-[var(--fg-teal)] bg-[var(--fg-subtle)]/40'
+                    : 'border-[var(--fg-border)] bg-[var(--fg-surface)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-heading text-sm font-bold text-[var(--fg-ink)]">
+                    <Car className="w-4 h-4 text-[var(--fg-teal)]" />
+                    <span>Road Route (TomTom + Flood Map)</span>
+                  </div>
+                  {multimodal.recommendedMode === 'ROAD' && (
+                    <span className="rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap">
+                      Recommended
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">ETA</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      {multimodal.roadOption.etaMin} min
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">Max Depth</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      {multimodal.roadOption.maxDepthCm} cm
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">Safety</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      {multimodal.roadOption.safetyScore}/100
+                    </div>
+                  </div>
+                </div>
+                <div className="text-[11px] text-[var(--fg-secondary)]">
+                  Distance: <span className="font-mono">{multimodal.roadOption.distanceKm} km</span> · Active TomTom incidents:{' '}
+                  <span className="font-mono">{multimodal.roadOption.activeTrafficDelays}</span>
+                </div>
+              </div>
+
+              {/* Local Train Route Card */}
+              <div
+                className={`rounded-md border p-4 space-y-2.5 ${
+                  multimodal.recommendedMode === 'RAIL'
+                    ? 'border-[var(--fg-teal)] bg-[var(--fg-subtle)]/40'
+                    : 'border-[var(--fg-border)] bg-[var(--fg-surface)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-heading text-sm font-bold text-[var(--fg-ink)]">
+                    <Train className="w-4 h-4 text-[var(--fg-teal)]" />
+                    <span>Local Train Route (RailCore Live)</span>
+                  </div>
+                  {multimodal.recommendedMode === 'RAIL' && (
+                    <span className="rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap">
+                      Recommended
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">Total ETA</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      {multimodal.railOption.totalEtaMin} min
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">Rail Delay</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      +{multimodal.railOption.delayMinutes} min
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--fg-secondary)]">Safety</div>
+                    <div className="font-mono font-bold text-[var(--fg-ink)]">
+                      {multimodal.railOption.safetyScore}/100
+                    </div>
+                  </div>
+                </div>
+
+                {/* Station Pill Trail */}
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  {multimodal.railOption.stations.map((st, idx) => (
+                    <React.Fragment key={`${st}-${idx}`}>
+                      <span className="rounded-full bg-[var(--fg-subtle)] border border-[var(--fg-border)] px-2 py-0.5 font-semibold text-[var(--fg-ink)]">
+                        {st}
+                      </span>
+                      {idx < multimodal.railOption.stations.length - 1 && (
+                        <span className="text-[var(--fg-secondary)]">→</span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                  {multimodal.railOption.interchange && (
+                    <span className="rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 px-2 py-0.5 font-bold">
+                      Change at {multimodal.railOption.interchange}
+                    </span>
+                  )}
+                </div>
+
+                {multimodal.railOption.sampleTrains.length > 0 && (
+                  <div className="text-[11px] text-[var(--fg-secondary)]">
+                    Live board: {multimodal.railOption.sampleTrains[0].trainNumber}{' '}
+                    {multimodal.railOption.sampleTrains[0].trainName} (
+                    {multimodal.railOption.sampleTrains[0].status})
+                  </div>
+                )}
+
+                {multimodal.railOption.trackFloodWarnings.length > 0 && (
+                  <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                    {multimodal.railOption.trackFloodWarnings[0]}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {routeError && <ErrorBanner message={routeError} />}

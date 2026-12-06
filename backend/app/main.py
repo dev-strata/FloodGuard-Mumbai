@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import automation, emergency, incidents, memory, notifications, rail, reports, risk, routing, sensors, traffic, weather
+from app.routers import automation, emergency, incidents, memory, notifications, rail, reports, rescue, risk, routing, sensors, traffic, weather
 from app.services.audit import audit_store
 from app.services.incidents import incident_store
 from app.services.memory import memory_store
@@ -90,6 +90,7 @@ app.include_router(weather.router)
 app.include_router(notifications.router)
 app.include_router(traffic.router)
 app.include_router(rail.router)
+app.include_router(rescue.router)
 
 
 @app.get("/health")

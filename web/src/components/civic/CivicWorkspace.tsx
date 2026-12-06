@@ -41,8 +41,11 @@ import type {
 import {
   ApiError,
   clearSimulatedSensors,
+  clearZoneAndBroadcastSafe,
   compareWhatIfScenario,
+  createEmergencyZone,
   createIncident,
+  dispatchVolunteersToZone,
   fetchAdminReports,
   fetchAuditLog,
   fetchCivicPlaybook,
@@ -53,6 +56,7 @@ import {
   fetchIncidents,
   fetchNotificationDeliveriesAudit,
   fetchOperatorSession,
+  fetchRescueState,
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
@@ -63,6 +67,7 @@ import {
   recordPlaybookAssessment,
   simulatePumpAllocation,
   transitionCitizenReport,
+  type RescueStateResponse,
   transitionIncident,
   type PumpAllocationResult,
 } from '@/lib/api';
@@ -96,6 +101,7 @@ type CivicTab =
   | 'triage'
   | 'verification'
   | 'playbooks'
+  | 'rescue'
   | 'whatif'
   | 'memory'
   | 'audit';
@@ -110,7 +116,7 @@ const VALID_INCIDENT_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 
   rejected: [],
 };
 
-const CIVIC_TABS: readonly CivicTab[] = ['overview', 'triage', 'verification', 'playbooks', 'whatif', 'memory', 'audit'];
+const CIVIC_TABS: readonly CivicTab[] = ['overview', 'triage', 'verification', 'playbooks', 'whatif', 'rescue', 'memory', 'audit'];
 
 export default function CivicWorkspace() {
   const [activeTab, setActiveTab] = useTabHistory<CivicTab>('overview', CIVIC_TABS);
@@ -150,6 +156,17 @@ export default function CivicWorkspace() {
   const [pumpAutoNotice, setPumpAutoNotice] = useState<string | null>(null);
   const [notifyAudit, setNotifyAudit] = useState<NotificationDeliveryAuditResponse | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
+  const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
+  const [zoneForm, setZoneForm] = useState({
+    name: 'Hindmata Rescue Zone',
+    ward: 'F/S',
+    centerLat: 19.0076,
+    centerLng: 72.8424,
+    radiusMeters: 800,
+    severity: 'critical' as 'high' | 'critical' | 'moderate',
+    instructions: 'Move to upper floors; rescue boats dispatched.',
+  });
+  const [selectedVolByZone, setSelectedVolByZone] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -243,6 +260,7 @@ export default function CivicWorkspace() {
       ]);
       if (refreshSeqRef.current !== seq) return;
       if (healthRes) setSystemHealth(healthRes);
+      void fetchRescueState().then(setRescueState).catch(() => {});
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
       if (!sess.authenticated || !('role' in sess) || sess.role !== 'civic_operator') {
@@ -589,6 +607,7 @@ export default function CivicWorkspace() {
     },
     { id: 'playbooks', label: 'Action Plans', icon: <Building2 className="w-4 h-4" /> },
     { id: 'whatif', label: 'What-If', icon: <FlaskConical className="w-4 h-4" /> },
+    { id: 'rescue', label: 'Rescue Ecosystem', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'memory', label: 'Flood Memory', icon: <History className="w-4 h-4" /> },
     { id: 'audit', label: 'Audit & Access', icon: <ShieldCheck className="w-4 h-4" /> },
   ];
@@ -1746,6 +1765,196 @@ export default function CivicWorkspace() {
                     />
                   )}
                   <MapLegendPanel showSimulated />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 6. RESCUE ECOSYSTEM */}
+          {activeTab === 'rescue' && (
+            <div className="space-y-5">
+              <SectionHeader
+                title="Closed-Loop Rescue Ecosystem"
+                subtitle="Monitor stranded citizens, activate Emergency Rescue Zones, dispatch registered volunteers, and broadcast All-Safe."
+              />
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left: Stranded Citizens */}
+                <div className="lg:col-span-5 rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-[#102A43]">
+                      Stranded Citizens ({rescueState?.sosRequests.length ?? 0})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => void fetchRescueState().then(setRescueState).catch(() => {})}
+                      className="text-xs font-semibold text-[#0D9488] hover:underline"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {(rescueState?.sosRequests ?? []).length === 0 ? (
+                    <p className="text-xs text-[#64748B]">No active citizen SOS requests.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {(rescueState?.sosRequests ?? []).map((sos) => (
+                        <div key={sos.id} className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#102A43]">{sos.citizenName}</span>
+                            <div className="flex items-center gap-1">
+                              {sos.needsMedical && (
+                                <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
+                                  MEDICAL
+                                </span>
+                              )}
+                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                                {sos.status}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-[#475569]">
+                            Ward {sos.ward} · {sos.peopleCount} person(s) · {sos.waterDepthCm} cm
+                          </div>
+                          {sos.note && <div className="text-[#64748B]">{sos.note}</div>}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoneForm((f) => ({
+                                ...f,
+                                name: `${sos.ward} Rescue Zone`,
+                                ward: sos.ward,
+                                centerLat: sos.lat,
+                                centerLng: sos.lng,
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-[#0D9488] hover:underline"
+                          >
+                            Use location for Rescue Zone →
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: Create Zone + Active Zones */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3">
+                    <h3 className="text-sm font-bold text-[#102A43]">Create Emergency Rescue Zone</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <input
+                        type="text"
+                        value={zoneForm.name}
+                        onChange={(e) => setZoneForm((f) => ({ ...f, name: e.target.value }))}
+                        placeholder="Zone Name"
+                        className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                      />
+                      <input
+                        type="text"
+                        value={zoneForm.ward}
+                        onChange={(e) => setZoneForm((f) => ({ ...f, ward: e.target.value }))}
+                        placeholder="Ward"
+                        className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                      />
+                    </div>
+                    <MotionButton
+                      size="sm"
+                      variant="primary"
+                      onClick={async () => {
+                        await createEmergencyZone(zoneForm);
+                        const next = await fetchRescueState();
+                        setRescueState(next);
+                        setToast({ msg: 'Emergency Rescue Zone activated.', tone: 'success' });
+                      }}
+                    >
+                      Create Emergency Rescue Zone
+                    </MotionButton>
+                  </div>
+
+                  {(rescueState?.emergencyZones ?? []).map((zone) => {
+                    const pct =
+                      zone.strandedCitizensCount > 0
+                        ? Math.round((zone.rescuedCitizensCount / zone.strandedCitizensCount) * 100)
+                        : 0;
+                    const availableVols = (rescueState?.volunteers ?? []).filter((v) => v.status === 'AVAILABLE');
+                    return (
+                      <div key={zone.id} className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-sm text-[#102A43]">{zone.name}</div>
+                            <div className="text-[#64748B]">Ward {zone.ward} · {zone.severity.toUpperCase()}</div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              zone.status === 'CLEARED_SAFE'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-red-100 text-red-800'
+                            }`}
+                          >
+                            {zone.status}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex justify-between font-mono text-[11px]">
+                            <span>Rescue Progress</span>
+                            <span>
+                              {zone.rescuedCitizensCount} / {zone.strandedCitizensCount} Citizens Rescued
+                            </span>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                            <div className="h-full bg-emerald-600 transition-all" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+
+                        {zone.status === 'ACTIVE' && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <select
+                              value={selectedVolByZone[zone.id] || ''}
+                              onChange={(e) =>
+                                setSelectedVolByZone((prev) => ({ ...prev, [zone.id]: e.target.value }))
+                              }
+                              className="rounded-lg border border-[#DCE4E9] px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="">Select Registered Volunteer...</option>
+                              {availableVols.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name} ({v.ward})
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!selectedVolByZone[zone.id]}
+                              onClick={async () => {
+                                const vid = selectedVolByZone[zone.id];
+                                if (!vid) return;
+                                await dispatchVolunteersToZone(zone.id, [vid]);
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                                setToast({ msg: 'Volunteer dispatched to Rescue Zone.', tone: 'success' });
+                              }}
+                              className="rounded-lg bg-[#0C2334] px-3 py-1.5 font-semibold text-white disabled:opacity-50"
+                            >
+                              Assign Volunteer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await clearZoneAndBroadcastSafe(zone.id);
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                                setToast({ msg: 'Zone cleared & All-Safe broadcast sent.', tone: 'success' });
+                              }}
+                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                            >
+                              Clear Zone &amp; Broadcast All-Safe to Citizens
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

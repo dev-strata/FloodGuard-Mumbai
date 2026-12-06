@@ -57,12 +57,15 @@ import {
   fetchMedicalIsolation,
   fetchPublicIncidents,
   fetchReports,
+  fetchRescueState,
   fetchRiskGrid,
   fetchSimulatedSensors,
   fetchSystemHealth,
   submitCitizenReportWithMeta,
+  submitCitizenSos,
   trackCitizenReports,
   upvoteCitizenReport,
+  type RescueStateResponse,
 } from '@/lib/api';
 import {
   loadCitizenPrefs,
@@ -125,6 +128,17 @@ export default function CitizenWorkspace() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [liveDemoSync, setLiveDemoSync] = useState(false);
   const [simulatedSensors, setSimulatedSensors] = useState<SimulatedSensorReading[]>([]);
+  const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
+  const [mySosId, setMySosId] = useState<string | null>(null);
+  const [sosModalOpen, setSosModalOpen] = useState(false);
+  const [sosSubmitting, setSosSubmitting] = useState(false);
+  const [sosForm, setSosForm] = useState({
+    citizenName: '',
+    peopleCount: 1,
+    waterDepthCm: 45,
+    needsMedical: false,
+    note: '',
+  });
   const [prefs, setPrefs] = useState<CitizenPreferences>(() => loadCitizenPrefs());
 
   const selectedArea = useMemo(
@@ -295,6 +309,13 @@ export default function CitizenWorkspace() {
         .then((healthRes) => {
           if (refreshSeqRef.current !== seq) return;
           if (healthRes) setSystemHealth(healthRes);
+        })
+        .catch(() => {});
+
+      void fetchRescueState()
+        .then((rState) => {
+          if (refreshSeqRef.current !== seq) return;
+          setRescueState(rState);
         })
         .catch(() => {});
 
@@ -898,6 +919,81 @@ export default function CitizenWorkspace() {
           onToggleLive={() => setOfflineMode(false)}
         />
 
+        {rescueState?.allSafeBroadcasts && rescueState.allSafeBroadcasts.length > 0 && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong className="font-bold">Emergency Zone Cleared — Citizens Safe:</strong>{' '}
+              {rescueState.allSafeBroadcasts[0].message}
+            </div>
+            <span className="font-mono text-[10px] font-bold uppercase">
+              {rescueState.allSafeBroadcasts[0].rescuedCount} Rescued
+            </span>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[var(--fg-ink)]">
+            <LifeBuoy className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              <strong>Stranded or in danger?</strong> Request immediate ward rescue coordination.
+            </span>
+          </div>
+          <AnimatedButton
+            size="sm"
+            variant="primary"
+            onClick={() => setSosModalOpen(true)}
+            className="!bg-red-600 hover:!bg-red-700 !text-white"
+          >
+            Need Rescue / Stranded SOS
+          </AnimatedButton>
+        </div>
+
+        {(() => {
+          const mySos =
+            (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) ||
+            rescueState?.sosRequests[0] ||
+            null;
+          if (!mySos) return null;
+          const steps = [
+            { key: 'STRANDED', label: 'SOS Sent' },
+            { key: 'VOLUNTEER_DISPATCHED', label: 'Zone & Volunteer Assigned' },
+            { key: 'EN_ROUTE', label: 'Volunteer En Route' },
+            { key: 'RESCUED_SAFE', label: 'Marked Safe' },
+          ];
+          const activeIdx = Math.max(0, steps.findIndex((s) => s.key === mySos.status));
+          return (
+            <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-[var(--fg-ink)]">
+                  Rescue Status Tracker · {mySos.citizenName} ({mySos.ward})
+                </div>
+                <span className="rounded-full bg-[var(--fg-teal-soft)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--fg-teal)]">
+                  {mySos.status.replaceAll('_', ' ')}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {steps.map((st, idx) => (
+                  <div
+                    key={st.key}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                      idx <= activeIdx
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                        : 'border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-secondary)]'
+                    }`}
+                  >
+                    {idx + 1}. {st.label}
+                  </div>
+                ))}
+              </div>
+              {mySos.assignedVolunteerName && (
+                <div className="text-[11px] text-[var(--fg-secondary)]">
+                  Assigned responder: <strong className="text-[var(--fg-ink)]">{mySos.assignedVolunteerName}</strong>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {outsideMumbaiGps && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
             <span>
@@ -1154,6 +1250,106 @@ export default function CitizenWorkspace() {
         tone={toast?.tone || 'info'}
         onDismiss={() => setToast(null)}
       />
+
+      {sosModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-heading text-base font-bold text-[var(--fg-ink)]">
+                Stranded / Need Rescue SOS
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSosModalOpen(false)}
+                className="text-xs font-semibold text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]"
+              >
+                Close
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Your Name</label>
+                <input
+                  type="text"
+                  value={sosForm.citizenName}
+                  onChange={(e) => setSosForm((f) => ({ ...f, citizenName: e.target.value }))}
+                  placeholder="e.g. Priya Sharma"
+                  className="w-full rounded-lg border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">Ward / Area</label>
+                  <div className="rounded-lg border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 py-2 font-semibold">
+                    {selectedArea.ward} ({selectedArea.name})
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">People Count</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={sosForm.peopleCount}
+                    onChange={(e) => setSosForm((f) => ({ ...f, peopleCount: Number(e.target.value) || 1 }))}
+                    className="w-full rounded-lg border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sosForm.needsMedical}
+                  onChange={(e) => setSosForm((f) => ({ ...f, needsMedical: e.target.checked }))}
+                />
+                <span>Medical / Elderly / Infant priority</span>
+              </label>
+              <div>
+                <label className="block font-semibold mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={sosForm.note}
+                  onChange={(e) => setSosForm((f) => ({ ...f, note: e.target.value }))}
+                  placeholder="Floor, landmark, or water level..."
+                  className="w-full rounded-lg border border-[var(--fg-border)] bg-[var(--fg-subtle)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <AnimatedButton
+              variant="primary"
+              loading={sosSubmitting}
+              className="w-full !bg-red-600 hover:!bg-red-700 !text-white"
+              onClick={async () => {
+                if (!sosForm.citizenName.trim()) return;
+                setSosSubmitting(true);
+                try {
+                  const res = await submitCitizenSos({
+                    citizenName: sosForm.citizenName.trim(),
+                    ward: selectedArea.ward,
+                    lat: userLocation?.lat ?? selectedArea.lat,
+                    lng: userLocation?.lng ?? selectedArea.lng,
+                    peopleCount: sosForm.peopleCount,
+                    waterDepthCm: sosForm.waterDepthCm,
+                    needsMedical: sosForm.needsMedical,
+                    note: sosForm.note,
+                  });
+                  setMySosId(res.sos.id);
+                  setSosModalOpen(false);
+                  setToast({ msg: 'SOS sent to Civic & Emergency Operations.', tone: 'success' });
+                  const nextState = await fetchRescueState();
+                  setRescueState(nextState);
+                } catch {
+                  setToast({ msg: 'Could not send SOS. Please retry.', tone: 'error' });
+                } finally {
+                  setSosSubmitting(false);
+                }
+              }}
+            >
+              Send SOS Now
+            </AnimatedButton>
+          </div>
+        </div>
+      )}
       <CitizenProfileDrawer
         open={profileDrawerOpen}
         onClose={() => setProfileDrawerOpen(false)}
