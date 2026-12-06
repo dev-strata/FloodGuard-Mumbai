@@ -17,6 +17,7 @@ import { MUMBAI_NEIGHBOURHOODS } from '@shared/constants';
 import type { CitizenFloodReport, CreateReportPayload, HazardType } from '@shared/types';
 import { enqueueWebOfflineReport, recordSubmittedReport } from '@/lib/citizenStorage';
 import { submitCitizenReportWithMeta } from '@/lib/api';
+import { loadCitizenProfile } from '@/components/citizen/CitizenProfileDrawer';
 import { Button } from '@/components/ui/Button';
 import { DepthCalibratorCards } from '@/components/citizen/DepthCalibratorCards';
 import { ModalOrBottomSheet } from '@/components/ui/MotionPrimitives';
@@ -26,6 +27,7 @@ interface ReportFloodModalProps {
   offlineMode?: boolean;
   pickedCoord: { lat: number; lng: number; name?: string } | null;
   defaultArea?: { name: string; lat: number; lng: number };
+  reporterEmail?: string | null;
   onClose: () => void;
   onStartPickCoord: () => void;
   onReportCompleted: (outcome: {
@@ -56,6 +58,7 @@ export default function ReportFloodModal({
   offlineMode = false,
   pickedCoord,
   defaultArea,
+  reporterEmail,
   onClose,
   onStartPickCoord,
   onReportCompleted,
@@ -81,6 +84,7 @@ export default function ReportFloodModal({
   const [submittedReport, setSubmittedReport] = useState<CitizenFloodReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shareWithProfile, setShareWithProfile] = useState(true);
+  const [displayName, setDisplayName] = useState<string>(() => loadCitizenProfile(reporterEmail).displayName);
   const [submitState, setSubmitState] = useState<'idle' | 'syncing' | 'submitted' | 'queued' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const clientReportIdRef = useRef<string>('');
@@ -95,6 +99,7 @@ export default function ReportFloodModal({
       setCaptureSource('none');
       setCapturedAt(null);
       setImageMetadata(null);
+      setDisplayName(loadCitizenProfile(reporterEmail).displayName);
       clientReportIdRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     }
   }, [open]);
@@ -258,6 +263,10 @@ export default function ReportFloodModal({
       captureSource,
       capturedAt: capturedAt || undefined,
       imageMetadata: imageMetadata || undefined,
+      anonymous: !shareWithProfile,
+      reporterName: shareWithProfile
+        ? displayName.trim() || reporterEmail?.split('@')[0] || 'Citizen Reporter'
+        : 'Anonymous Citizen',
     };
 
     try {
@@ -607,6 +616,21 @@ export default function ReportFloodModal({
                   Submit Anonymously
                 </button>
               </div>
+              {shareWithProfile && (
+                <div>
+                  <label className="block text-xs font-bold text-[var(--fg-ink)] mb-1">
+                    Display Name on Report
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Your name shown to community & operators"
+                    className="w-full rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)]/50 px-3 py-2 text-xs text-[var(--fg-ink)]"
+                  />
+                </div>
+              )}
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-bold text-[var(--fg-ink)]">
@@ -744,7 +768,9 @@ export default function ReportFloodModal({
                     ? 'Retry'
                     : offlineMode
                       ? 'Save on this device'
-                      : 'Submit Anonymous Report'}
+                      : shareWithProfile
+                        ? 'Submit Report'
+                        : 'Submit Anonymous Report'}
                 </Button>
               </div>
             </div>

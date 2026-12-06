@@ -59,6 +59,8 @@ class CreateReportBody(BaseModel):
     captureSource: Literal["live_camera", "gallery", "none"] = "none"
     capturedAt: str | None = Field(default=None, max_length=64)
     imageMetadata: dict[str, Any] | None = None
+    anonymous: bool = True
+    reporterName: str | None = Field(default=None, max_length=80)
 
     @field_validator("locationName", "description")
     @classmethod
@@ -118,7 +120,10 @@ async def list_public_reports(
     """Public sanitised report feed: omits operator_notes, internal history, clientReportId, creator hashes, and raw photo URLs."""
     _ensure_device_cookie(request, response, fg_device_token)
     reports = [
-        attach_default_trust_fields(r)
+        {
+            "reporterName": "Anonymous Citizen",
+            **attach_default_trust_fields(r),
+        }
         for r in report_store.list_active_reports(include_closed=False, include_operator_details=False)
     ]
     out: dict = {"reports": reports}
@@ -160,7 +165,10 @@ async def track_citizen_reports(
         )
 
     try:
-        tracked = [attach_default_trust_fields(r) for r in report_store.track_reports_by_ids(verified_ids)]
+        tracked = [
+            {"reporterName": "Anonymous Citizen", **attach_default_trust_fields(r)}
+            for r in report_store.track_reports_by_ids(verified_ids)
+        ]
         return {"reports": tracked}
     except DatabasePersistenceError:
         raise HTTPException(
@@ -173,7 +181,10 @@ async def track_citizen_reports(
 async def list_admin_reports(include_closed: bool = Query(default=False)):
     """Operator-only report list with full audit history, notes, and simulated scenario correlation overlays."""
     reports = [
-        attach_default_trust_fields(r)
+        {
+            "reporterName": "Anonymous Citizen",
+            **attach_default_trust_fields(r),
+        }
         for r in report_store.list_active_reports(include_closed=include_closed, include_operator_details=True)
     ]
     sensors = sensor_store.list_active_sensors()
@@ -195,7 +206,7 @@ async def create_report(
     active_before = report_store.list_active_reports(include_operator_details=True)
     try:
         record, deduplicated = report_store.create_report(
-            body.model_dump(exclude={"captureSource", "capturedAt", "imageMetadata"}),
+            body.model_dump(exclude={"captureSource", "capturedAt", "imageMetadata", "anonymous", "reporterName"}),
             creator_token_hash=creator_hash,
             creator_notify_hash=notify_client_hash,
         )
@@ -242,6 +253,10 @@ async def create_report(
         photo_base64=body.photoBase64,
         image_metadata=body.imageMetadata,
     )
+    clean_name = (body.reporterName or "").replace("<", "").replace(">", "").strip()
+    display_reporter = "Anonymous Citizen" if body.anonymous else (clean_name or "Citizen Reporter")
+    trust_data["anonymous"] = body.anonymous
+    trust_data["reporterName"] = display_reporter
     cache_report_trust(record["id"], trust_data)
     sanitized.update(trust_data)
     tracking_token = create_report_tracking_token(record["id"])

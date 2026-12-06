@@ -232,22 +232,75 @@ function AuthPageInner() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-4">
+    <div className="relative min-h-screen overflow-hidden bg-[var(--fg-canvas)] text-[var(--fg-ink)] flex flex-col items-center justify-center p-4">
+      {/* Subtle Animated Mumbai Monsoon Atmosphere */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-28 -left-24 h-80 w-80 rounded-full bg-teal-500/15 blur-3xl"
+        style={{ animation: 'fg-aurora-drift 14s ease-in-out infinite' }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/3 -right-24 h-72 w-72 rounded-full bg-sky-500/15 blur-3xl"
+        style={{ animation: 'fg-aurora-drift 18s ease-in-out infinite reverse' }}
+      />
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 160"
+        preserveAspectRatio="none"
+        className="pointer-events-none fixed bottom-0 left-0 w-[110%] h-24 sm:h-32 opacity-20 text-[#0D9488]"
+        style={{ animation: 'fg-wave-slide 16s ease-in-out infinite' }}
+      >
+        <path
+          fill="currentColor"
+          d="M0,96L80,106.7C160,117,320,139,480,133.3C640,128,800,96,960,85.3C1120,75,1280,85,1360,90.7L1440,96L1440,160L0,160Z"
+        />
+      </svg>
+
+      <div className="relative z-10 w-full max-w-md space-y-4">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2">
-          <Link href="/" className="flex items-center gap-2">
-            <span className="h-8 w-8 rounded-md bg-[var(--fg-navy)] text-white flex items-center justify-center">
-              <Waves className="w-4 h-4" />
+          <Link href="/" className="flex items-center gap-2.5 min-w-0">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--fg-navy)] text-white shadow-sm">
+              <span className="absolute inset-0 rounded-xl bg-[#0D9488]/30 animate-ping" />
+              <Waves className="relative w-4 h-4" />
             </span>
-            <span className="font-heading text-sm font-bold text-[var(--fg-ink)]">FloodGuard Mumbai</span>
+            <span className="font-heading text-sm font-bold text-[var(--fg-ink)] truncate">
+              FloodGuard Mumbai
+            </span>
           </Link>
           <Link
             href="/auth?view=portals"
-            className="min-h-[44px] px-3 rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] text-xs font-semibold text-[var(--fg-ink)] inline-flex items-center"
+            className="min-h-[40px] px-3 rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/80 backdrop-blur-md text-xs font-semibold text-[var(--fg-ink)] inline-flex items-center shrink-0 hover:border-[var(--fg-teal)] transition-colors"
           >
             All Portals
           </Link>
+        </div>
+
+        {/* Portal Selector Pills */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/75 backdrop-blur-md p-1 text-[11px] font-semibold">
+          {(
+            [
+              { id: 'citizen', label: 'Citizen', href: '/auth?role=citizen&mode=signin' },
+              { id: 'dispatch', label: 'Emergency', href: '/dispatch' },
+              { id: 'admin', label: 'Civic Ops', href: '/admin' },
+            ] as const
+          ).map((p) => {
+            const active = role === p.id;
+            return (
+              <Link
+                key={p.id}
+                href={p.href}
+                className={`min-h-[34px] rounded-lg px-2 inline-flex items-center justify-center text-center whitespace-nowrap transition-all active:scale-[0.98] ${
+                  active
+                    ? 'bg-[#0D9488] text-white shadow-sm'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
+                }`}
+              >
+                {p.label}
+              </Link>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -270,7 +323,7 @@ function AuthPageInner() {
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-lg border border-[var(--fg-border)] bg-[var(--fg-surface)] p-6 space-y-4 shadow-sm"
+          className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-xl p-6 space-y-4 shadow-lg"
         >
           <h1 className="font-heading text-lg font-bold text-[var(--fg-ink)]">
             {mode === 'signin' ? `Sign in to ${meta.label}` : `Register for ${meta.label}`}

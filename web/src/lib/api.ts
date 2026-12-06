@@ -749,11 +749,15 @@ declare module '@shared/types' {
       forensicEngine: string;
       forensicSignals: string[];
     };
+    anonymous?: boolean;
+    reporterName?: string;
   }
 
   interface CreateReportPayload {
     captureSource?: 'live_camera' | 'gallery' | 'none';
     capturedAt?: string;
+    anonymous?: boolean;
+    reporterName?: string;
     imageMetadata?: {
       originalWidth: number;
       originalHeight: number;

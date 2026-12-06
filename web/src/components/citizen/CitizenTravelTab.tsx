@@ -736,11 +736,11 @@ export default function CitizenTravelTab({
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-sm font-bold text-[var(--fg-ink)]">Route Screening Map</h2>
           <AnimatedButton size="sm" variant="ghost" onClick={() => setMapExpanded((v) => !v)}>
-            {mapExpanded ? 'Hide map' : 'Show map'}
+            {mapExpanded ? 'Collapse Map' : 'Expand Map'}
           </AnimatedButton>
         </div>
         {mapExpanded && (
-          <div className="h-[340px] rounded-md overflow-hidden border border-[var(--fg-border)]">
+          <div className="h-[380px] sm:h-[440px] rounded-md overflow-hidden border border-[var(--fg-border)]">
             <MapCanvas
               role="citizen"
               riskGrid={riskGrid}

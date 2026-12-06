@@ -783,6 +783,12 @@ export default function EmergencyWorkspace() {
                       <p className="text-sm text-[#172B3A]">
                         <strong>Location:</strong> {selectedIncident.locationName} (
                         {selectedIncident.lat.toFixed(4)}, {selectedIncident.lng.toFixed(4)})
+                        {(() => {
+                          const linkedRep = reports.find(
+                            (r) => r.ward === selectedIncident.ward && r.locationName === selectedIncident.locationName
+                          );
+                          return linkedRep?.reporterName ? ` · Reporter: ${linkedRep.reporterName}` : '';
+                        })()}
                       </p>
                       <p className="text-sm text-[#627586]">{selectedIncident.triggerReason}</p>
 

@@ -22,12 +22,15 @@ import {
   Bell,
   CloudRain,
   Home,
+  Layers,
   LifeBuoy,
   LogOut,
+  Map as MapIcon,
   MoreVertical,
   Navigation,
   PlusCircle,
   Radio,
+  RotateCcw,
   Shield,
   Users,
   WifiOff,
@@ -94,6 +97,13 @@ import {
   StatusBadge,
   ToastNotice,
 } from '@/components/ui/Primitives';
+import MapCanvas, {
+  DEFAULT_LAYER_VISIBILITY,
+  type MapLayerVisibility,
+} from '@/components/MapCanvas';
+import ExplainPopup from '@/components/ExplainPopup';
+import { MapLegendPanel } from '@/components/ui/Primitives';
+import { EastWestCrossingMonitor } from '@/components/citizen/EastWestCrossingMonitor';
 import ReportFloodModal from '@/components/ReportFloodModal';
 import CitizenHomeTab, { type CitizenSection } from '@/components/citizen/CitizenHomeTab';
 import CitizenTravelTab from '@/components/citizen/CitizenTravelTab';
@@ -105,13 +115,13 @@ import { WeatherLocationProvider } from '@/lib/weatherLocationContext';
 
 const NAV_ITEMS: Array<{ id: CitizenSection; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
+  { id: 'map', label: 'Map', icon: <MapIcon className="w-4 h-4" /> },
   { id: 'travel', label: 'Travel', icon: <Navigation className="w-4 h-4" /> },
-  { id: 'community', label: 'Community', icon: <Users className="w-4 h-4" /> },
   { id: 'weather', label: 'Weather', icon: <CloudRain className="w-4 h-4" /> },
   { id: 'alerts', label: 'Safety', icon: <LifeBuoy className="w-4 h-4" /> },
 ];
 
-const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'travel', 'community', 'weather', 'alerts', 'help'];
+const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'map', 'travel', 'community', 'weather', 'alerts', 'help'];
 
 export default function CitizenWorkspace() {
   const prefersReducedMotion = useReducedMotion();
@@ -132,6 +142,10 @@ export default function CitizenWorkspace() {
   const [mySosId, setMySosId] = useState<string | null>(null);
   const [sosModalOpen, setSosModalOpen] = useState(false);
   const [sosSubmitting, setSosSubmitting] = useState(false);
+  const [mapSubTab, setMapSubTab] = useState<'flood' | 'crossings' | 'community'>('flood');
+  const [mapLayers, setMapLayers] = useState<MapLayerVisibility>(DEFAULT_LAYER_VISIBILITY);
+  const [mapLegendOpen, setMapLegendOpen] = useState(false);
+  const [mapResetKey, setMapResetKey] = useState(0);
   const [sosForm, setSosForm] = useState({
     citizenName: '',
     peopleCount: 1,
@@ -729,39 +743,42 @@ export default function CitizenWorkspace() {
 
   return (
     <div
-      className={`min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] pb-24 ${
+      className={`min-h-screen bg-[var(--fg-canvas)] text-[var(--fg-ink)] pb-28 overflow-x-hidden ${
         prefs.textScale === 'large' ? 'text-[16px]' : 'text-[15px]'
       }`}
     >
       {/* Citizen Shell Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]">
+      <header className="sticky top-0 z-30 border-b border-[var(--fg-border)] bg-[var(--fg-surface)]/95 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 md:h-auto md:min-h-[64px] md:py-2 flex flex-nowrap items-center justify-between gap-2 md:gap-3">
           <div className="flex items-center gap-2 md:gap-3 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2 md:gap-2.5 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
+              className="flex items-center gap-2 text-[var(--fg-navy)] hover:opacity-90 min-w-0"
             >
-              <span className="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-md bg-[var(--fg-navy)] text-white">
+              <span className="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--fg-navy)] text-white">
                 <Shield className="w-4 h-4 md:w-5 md:h-5" />
               </span>
-              <div className="min-w-0">
-                <div className="font-heading text-sm md:text-base font-bold leading-tight tracking-tight truncate">
-                  FloodGuard <span className="text-[#0D9488]">Mumbai</span>
-                </div>
-                <div className="hidden sm:block text-[11px] font-medium text-[var(--fg-muted)] leading-snug break-words">
-                  Know before you go • Citizen Portal
-                </div>
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="font-heading text-sm md:text-base font-bold leading-tight tracking-tight truncate">
+                  FloodGuard
+                </span>
+                <span className="rounded-full bg-[var(--fg-teal-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--fg-teal)] whitespace-nowrap">
+                  Ward {selectedArea.ward}
+                </span>
               </div>
             </Link>
           </div>
 
-          {/* Status & Primary Report CTA */}
+          {/* Right Controls: SOS Pill + Bell + Profile Avatar */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {demoMode && (
-              <span className="hidden sm:inline-flex">
-                <StatusBadge tone="simulated" label="SIMULATED DEMO" />
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => setSosModalOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-red-600 hover:bg-red-700 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm active:scale-95 transition-all whitespace-nowrap"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping" />
+              <span>SOS</span>
+            </button>
 
             <NotificationBell
               workspace="citizen"
@@ -772,25 +789,14 @@ export default function CitizenWorkspace() {
                 if (item.reportId) {
                   const found = reports.find((r) => r.id === item.reportId) || null;
                   if (found) setSelectedCommunityReport(found);
-                  setActiveTab('community');
+                  setMapSubTab('community');
+                  setActiveTab('map');
                 } else {
                   setActiveTab('alerts');
                 }
               }}
             />
 
-            <AnimatedButton
-              variant="primary"
-              size="sm"
-              className="!min-h-[36px] !px-3 !py-1.5 text-xs whitespace-nowrap md:!min-h-[40px] md:!px-4"
-              leftIcon={<PlusCircle className="w-3.5 h-3.5 md:w-4 md:h-4" />}
-              onClick={() => setReportModalOpen(true)}
-            >
-              <span className="sm:hidden">Report</span>
-              <span className="hidden sm:inline">Report Waterlogging</span>
-            </AnimatedButton>
-
-            {/* Desktop inline controls */}
             <div className="hidden md:flex items-center gap-2">
               <ThemeToggle />
               <FreshnessIndicator
@@ -805,7 +811,6 @@ export default function CitizenWorkspace() {
                 size="sm"
                 leftIcon={<WifiOff className="w-3.5 h-3.5" />}
                 onClick={() => setOfflineMode((o) => !o)}
-                title="Toggle simulated offline mode to test local queue persistence"
               >
                 {offlineMode ? 'Offline Sim' : 'Network On'}
               </AnimatedButton>
@@ -814,93 +819,25 @@ export default function CitizenWorkspace() {
                 size="sm"
                 leftIcon={<Radio className="w-3.5 h-3.5" />}
                 onClick={toggleLiveDemoSync}
-                title="Sync simulated virtual IoT sensor spikes from /admin or /dispatch every 5s"
               >
                 {liveDemoSync ? 'IoT Sync: ON' : 'IoT Sync'}
               </AnimatedButton>
-              <button
-                type="button"
-                onClick={() => setProfileDrawerOpen(true)}
-                className="min-h-[40px] inline-flex items-center gap-2 rounded-full border border-[var(--fg-border)] bg-[var(--fg-subtle)]/70 pl-1.5 pr-3 text-xs font-semibold text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] transition-colors"
-              >
-                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0C2D48] to-[#0D9488] text-white text-[10px] font-bold inline-flex items-center justify-center">
-                  {(citizenUser?.email?.[0] || 'M').toUpperCase()}
-                </span>
-                <span className="truncate max-w-[110px]">
-                  {loadCitizenProfile(citizenUser?.email).displayName}
-                </span>
-              </button>
             </div>
 
-            {/* Mobile More Popover */}
-            <div className="md:hidden">
-              <Popover
-                align="right"
-                trigger={({ open, toggle, ref }) => (
-                  <button
-                    ref={ref}
-                    type="button"
-                    aria-label="More controls"
-                    aria-expanded={open}
-                    onClick={toggle}
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--fg-border)] bg-[var(--fg-surface)] text-[var(--fg-ink)] hover:bg-[var(--fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)]"
-                  >
-                    <MoreVertical className="w-4 h-4" />
-                  </button>
-                )}
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 min-h-[44px]">
-                    <span className="text-xs font-semibold text-[var(--fg-ink)]">Theme</span>
-                    <ThemeToggle />
-                  </div>
-                  <div className="flex items-center justify-between gap-2 min-h-[44px]">
-                    <span className="text-xs font-semibold text-[var(--fg-ink)]">Feed Health</span>
-                    <FreshnessIndicator
-                      telemetry={telemetry}
-                      offlineMode={offlineMode}
-                      health={systemHealth}
-                      apiReachable={!backendError}
-                      queuedCount={offlineQueue.length}
-                    />
-                  </div>
-                  <AnimatedButton
-                    variant={offlineMode ? 'amber' : 'secondary'}
-                    size="sm"
-                    leftIcon={<WifiOff className="w-3.5 h-3.5" />}
-                    onClick={() => setOfflineMode((o) => !o)}
-                    className="w-full justify-start"
-                  >
-                    {offlineMode ? 'Offline Sim: On' : 'Network On'}
-                  </AnimatedButton>
-                  <AnimatedButton
-                    variant={liveDemoSync ? 'amber' : 'secondary'}
-                    size="sm"
-                    leftIcon={<Radio className="w-3.5 h-3.5" />}
-                    onClick={toggleLiveDemoSync}
-                    className="w-full justify-start"
-                  >
-                    {liveDemoSync ? 'Live IoT Sync: ON' : 'Live IoT Sync: Off'}
-                  </AnimatedButton>
-                  <AnimatedButton
-                    variant="ghost"
-                    size="sm"
-                    leftIcon={<LogOut className="w-3.5 h-3.5" />}
-                    onClick={() => {
-                      if (demoMode) {
-                        disableDevDemoMode();
-                        setDemoMode(false);
-                      } else {
-                        handleCitizenLogout();
-                      }
-                    }}
-                    className="w-full justify-start"
-                  >
-                    {demoMode ? 'Exit Demo' : 'Sign Out'}
-                  </AnimatedButton>
-                </div>
-              </Popover>
-            </div>
+            {/* Visible Profile Avatar Button (Mobile + Desktop) */}
+            <button
+              type="button"
+              aria-label="Open profile and settings"
+              onClick={() => setProfileDrawerOpen(true)}
+              className="h-9 w-9 md:w-auto md:px-2.5 inline-flex items-center justify-center gap-2 rounded-full border border-[var(--fg-border)] bg-[var(--fg-subtle)]/80 text-xs font-semibold text-[var(--fg-ink)] hover:border-[var(--fg-teal)] transition-colors shrink-0"
+            >
+              <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0C2D48] to-[#0D9488] text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                {(loadCitizenProfile(citizenUser?.email).displayName?.[0] || citizenUser?.email?.[0] || 'M').toUpperCase()}
+              </span>
+              <span className="hidden md:inline truncate max-w-[110px]">
+                {loadCitizenProfile(citizenUser?.email).displayName}
+              </span>
+            </button>
           </div>
         </div>
       </header>
@@ -918,81 +855,6 @@ export default function CitizenWorkspace() {
           onRetrySync={syncOfflineQueue}
           onToggleLive={() => setOfflineMode(false)}
         />
-
-        {rescueState?.allSafeBroadcasts && rescueState.allSafeBroadcasts.length > 0 && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <strong className="font-bold">Emergency Zone Cleared — Citizens Safe:</strong>{' '}
-              {rescueState.allSafeBroadcasts[0].message}
-            </div>
-            <span className="font-mono text-[10px] font-bold uppercase">
-              {rescueState.allSafeBroadcasts[0].rescuedCount} Rescued
-            </span>
-          </div>
-        )}
-
-        <div className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-[var(--fg-ink)]">
-            <LifeBuoy className="w-4 h-4 text-red-600 shrink-0" />
-            <span>
-              <strong>Stranded or in danger?</strong> Request immediate ward rescue coordination.
-            </span>
-          </div>
-          <AnimatedButton
-            size="sm"
-            variant="primary"
-            onClick={() => setSosModalOpen(true)}
-            className="!bg-red-600 hover:!bg-red-700 !text-white"
-          >
-            Need Rescue / Stranded SOS
-          </AnimatedButton>
-        </div>
-
-        {(() => {
-          const mySos =
-            (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) ||
-            rescueState?.sosRequests[0] ||
-            null;
-          if (!mySos) return null;
-          const steps = [
-            { key: 'STRANDED', label: 'SOS Sent' },
-            { key: 'VOLUNTEER_DISPATCHED', label: 'Zone & Volunteer Assigned' },
-            { key: 'EN_ROUTE', label: 'Volunteer En Route' },
-            { key: 'RESCUED_SAFE', label: 'Marked Safe' },
-          ];
-          const activeIdx = Math.max(0, steps.findIndex((s) => s.key === mySos.status));
-          return (
-            <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-bold text-[var(--fg-ink)]">
-                  Rescue Status Tracker · {mySos.citizenName} ({mySos.ward})
-                </div>
-                <span className="rounded-full bg-[var(--fg-teal-soft)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--fg-teal)]">
-                  {mySos.status.replaceAll('_', ' ')}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {steps.map((st, idx) => (
-                  <div
-                    key={st.key}
-                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
-                      idx <= activeIdx
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                        : 'border-[var(--fg-border)] bg-[var(--fg-subtle)] text-[var(--fg-secondary)]'
-                    }`}
-                  >
-                    {idx + 1}. {st.label}
-                  </div>
-                ))}
-              </div>
-              {mySos.assignedVolunteerName && (
-                <div className="text-[11px] text-[var(--fg-secondary)]">
-                  Assigned responder: <strong className="text-[var(--fg-ink)]">{mySos.assignedVolunteerName}</strong>
-                </div>
-              )}
-            </div>
-          );
-        })()}
 
         {outsideMumbaiGps && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
@@ -1065,6 +927,8 @@ export default function CitizenWorkspace() {
                 hotspots={hotspots}
                 crossings={crossings}
                 simulatedSensors={liveDemoSync ? simulatedSensors : []}
+                rescueState={rescueState}
+                mySosId={mySosId}
                 reports={reports}
                 publicIncidents={publicIncidents}
                 submittedHistory={submittedHistory}
@@ -1077,6 +941,7 @@ export default function CitizenWorkspace() {
                 onLocateMe={handleLocateMe}
                 onNavigateTab={setActiveTab}
                 onOpenReportModal={() => setReportModalOpen(true)}
+                onOpenSosModal={() => setSosModalOpen(true)}
                 onRouteViaAlternate={(nextOrigin, nextDest) => {
                   setOrigin(nextOrigin);
                   setDest(nextDest);
@@ -1093,6 +958,182 @@ export default function CitizenWorkspace() {
                   setActiveTab('community');
                 }}
               />
+            )}
+
+            {activeTab === 'map' && (
+              <div className="space-y-4">
+                {/* Top Segmented Switcher: Flood Map | Crossings | Community */}
+                <div className="flex justify-center">
+                  <div className="inline-grid grid-cols-3 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md p-1 shadow-sm text-xs font-semibold">
+                    {(
+                      [
+                        { id: 'flood', label: 'Flood Map' },
+                        { id: 'crossings', label: 'Crossings' },
+                        { id: 'community', label: 'Community' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setMapSubTab(sub.id)}
+                        className={`min-h-[34px] px-4 rounded-full transition-colors whitespace-nowrap ${
+                          mapSubTab === sub.id
+                            ? 'bg-[#0D9488] text-white shadow-sm'
+                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {mapSubTab === 'flood' && (
+                  <div className="relative h-[calc(100dvh-180px)] min-h-[460px] md:min-h-[600px] rounded-2xl overflow-hidden border border-[var(--fg-border)] shadow-md">
+                    <MapCanvas
+                      key={mapResetKey}
+                      role="citizen"
+                      riskGrid={riskGrid}
+                      hotspots={hotspots}
+                      reports={reports}
+                      publicIncidents={publicIncidents}
+                      sensors={liveDemoSync ? simulatedSensors : []}
+                      routeResult={null}
+                      isolation={null}
+                      pickMode={pickMode}
+                      originCoord={null}
+                      destCoord={null}
+                      userLocation={userLocation}
+                      selectedEdgeId={selectedInspectTarget?.edgeId || null}
+                      visibleLayers={{
+                        ...mapLayers,
+                        simulated: mapLayers.simulated || (liveDemoSync && simulatedSensors.length > 0),
+                      }}
+                      onMapClick={handleMapClick}
+                    />
+
+                    {/* Floating Layer Filter Chips */}
+                    <div className="absolute top-3 left-3 right-3 z-10 flex flex-nowrap gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto">
+                      {(
+                        [
+                          ['modelledRisk', 'Modelled Risk'],
+                          ['reports', 'Citizen Reports'],
+                          ['verifiedIncidents', 'Verified Incidents'],
+                          ['unknownCoverage', 'Unknown Drainage'],
+                        ] as Array<[keyof MapLayerVisibility, string]>
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setMapLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                          className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-md shadow-sm transition-colors ${
+                            mapLayers[key]
+                              ? 'border-[#0D9488] bg-[#0D9488] text-white'
+                              : 'border-[var(--fg-border)] bg-[var(--fg-surface)]/85 text-[var(--fg-ink)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Floating Right FABs: Reset Mumbai & + Report */}
+                    <div className="absolute bottom-4 right-3 z-10 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMapResetKey((k) => k + 1)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md px-3 py-2 text-xs font-semibold text-[var(--fg-ink)] shadow-md hover:border-[#0D9488]"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Mumbai</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReportModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0D9488] px-3.5 py-2 text-xs font-bold text-white shadow-md hover:opacity-95"
+                      >
+                        <PlusCircle className="w-4 h-4" />
+                        <span>+ Report</span>
+                      </button>
+                    </div>
+
+                    {/* Collapsible Legend Pill */}
+                    <div className="absolute bottom-4 left-3 z-10 max-w-[260px]">
+                      {mapLegendOpen ? (
+                        <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-surface)]/95 backdrop-blur-md p-3 shadow-lg space-y-2">
+                          <div className="flex items-center justify-between text-xs font-bold text-[var(--fg-ink)]">
+                            <span>Map Legend</span>
+                            <button
+                              type="button"
+                              onClick={() => setMapLegendOpen(false)}
+                              className="text-[11px] text-[#0D9488] hover:underline"
+                            >
+                              Hide
+                            </button>
+                          </div>
+                          <MapLegendPanel />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setMapLegendOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/90 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-[var(--fg-ink)] shadow-md"
+                        >
+                          <Layers className="w-3.5 h-3.5 text-[#0D9488]" />
+                          <span>Legend</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {explainData && (
+                      <div className="absolute top-14 left-3 right-3 z-20 max-w-md">
+                        <ExplainPopup
+                          data={explainData}
+                          onClose={() => {
+                            setSelectedInspectTarget(null);
+                            setExplainData(null);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {mapSubTab === 'crossings' && (
+                  <EastWestCrossingMonitor
+                    crossings={crossings}
+                    offlineMode={offlineMode}
+                    onInspectOnMap={(lat, lng, edgeId) => {
+                      setMapSubTab('flood');
+                      handleMapClick(lat, lng, edgeId);
+                    }}
+                    onRouteViaAlternate={(nextOrigin, nextDest) => {
+                      setOrigin(nextOrigin);
+                      setDest(nextDest);
+                      setActiveTab('travel');
+                    }}
+                  />
+                )}
+
+                {mapSubTab === 'community' && (
+                  <CitizenCommunityTab
+                    selectedArea={selectedArea}
+                    userLocation={userLocation}
+                    telemetry={telemetry}
+                    offlineMode={offlineMode}
+                    riskGrid={riskGrid}
+                    hotspots={hotspots}
+                    reports={reports}
+                    publicIncidents={publicIncidents}
+                    confirmedReportIds={confirmedIds}
+                    submittedHistory={submittedHistory}
+                    selectedReport={selectedCommunityReport}
+                    onSelectReport={setSelectedCommunityReport}
+                    onConfirmObservation={handleConfirmObservation}
+                    onOpenReportModal={() => setReportModalOpen(true)}
+                  />
+                )}
+              </div>
             )}
 
             {activeTab === 'travel' && (
@@ -1180,12 +1221,12 @@ export default function CitizenWorkspace() {
         )}
       </main>
 
-      {/* Fixed Bottom Navigation (6 Destinations) */}
+      {/* Floating Pill Bottom Navigation (5 Destinations) */}
       <nav
         aria-label="Citizen bottom navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--fg-border)] bg-[var(--fg-surface)] pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-xl shadow-xl px-2 py-1.5"
       >
-        <div className="mx-auto max-w-3xl grid grid-cols-6 px-1 sm:px-3">
+        <div className="grid grid-cols-5 gap-1">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -1196,10 +1237,10 @@ export default function CitizenWorkspace() {
                 aria-current={active ? 'page' : undefined}
                 aria-label={
                   item.id === 'alerts' && unreadAlertsCount > 0
-                    ? `Alerts, ${unreadAlertsCount} unread`
+                    ? `Safety, ${unreadAlertsCount} unread`
                     : item.label
                 }
-                className={`relative z-10 flex flex-col items-center justify-center gap-1 py-2 px-0.5 text-[11px] font-semibold min-h-[52px] rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-teal)] ${
+                className={`relative z-10 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[10px] font-semibold min-h-[46px] rounded-full transition-all active:scale-95 ${
                   active
                     ? 'text-[var(--fg-teal)]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-ink)]'
@@ -1208,13 +1249,15 @@ export default function CitizenWorkspace() {
                 {active && (
                   <SlidingTabPill
                     layoutId="citizen-bottom-pill"
-                    className="!bg-[var(--fg-teal-soft)] !border-[var(--fg-teal)]/25 !rounded-md"
+                    className="!bg-[var(--fg-teal-soft)] !border-[var(--fg-teal)]/25 !rounded-full"
                   />
                 )}
-                <span className="relative z-10">{item.icon}</span>
+                <span className={`relative z-10 transition-transform ${active ? 'scale-110' : ''}`}>
+                  {item.icon}
+                </span>
                 <span className="relative z-10 truncate max-w-full">{item.label}</span>
                 {item.id === 'alerts' && unreadAlertsCount > 0 && (
-                  <span className="absolute top-1.5 right-2 sm:right-4 z-20 rounded-md bg-[var(--fg-crimson)] px-1.5 py-0.5 text-[10px] font-mono leading-none text-white">
+                  <span className="absolute top-1 right-2 z-20 rounded-full bg-[var(--fg-crimson)] px-1.5 py-0.5 text-[9px] font-mono leading-none text-white">
                     {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
                   </span>
                 )}
@@ -1229,11 +1272,13 @@ export default function CitizenWorkspace() {
         open={reportModalOpen}
         offlineMode={offlineMode}
         pickedCoord={pickedReportCoord}
+        reporterEmail={citizenUser?.email}
         defaultArea={{ name: selectedArea.name, lat: selectedArea.lat, lng: selectedArea.lng }}
         onClose={() => setReportModalOpen(false)}
         onStartPickCoord={() => {
           setPickMode('report');
-          setActiveTab('home');
+          setMapSubTab('flood');
+          setActiveTab('map');
         }}
         onReportCompleted={(outcome) => {
           reloadLocalRecords();

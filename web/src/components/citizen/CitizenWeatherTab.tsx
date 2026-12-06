@@ -230,67 +230,104 @@ export default function CitizenWeatherTab({
       <section
         className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${skyTheme.gradient} text-white p-6 md:p-8 shadow-xl border border-white/15`}
       >
-        {/* Canvas Rain Engine */}
-        {skyTheme.raining && !prefersReducedMotion && (
-          <canvas
-            ref={canvasRef}
-            className="pointer-events-none absolute inset-0 w-full h-full"
-            aria-hidden="true"
-          />
-        )}
+        {/* Background Sky Animation Layer */}
+        <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+          {/* Canvas Rain Engine */}
+          {skyTheme.raining && !prefersReducedMotion && (
+            <canvas
+              ref={canvasRef}
+              className="absolute inset-0 w-full h-full"
+            />
+          )}
 
-        {/* Cloudburst Lightning Flash */}
-        {skyTheme.lightning && !prefersReducedMotion && (
-          <div
-            className="pointer-events-none absolute inset-0 bg-indigo-100"
-            style={{ animation: 'fg-flash 6s infinite' }}
-            aria-hidden="true"
-          />
-        )}
+          {/* Cloudburst Lightning Flash */}
+          {skyTheme.lightning && !prefersReducedMotion && (
+            <div
+              className="absolute inset-0 bg-indigo-100"
+              style={{ animation: 'fg-lightning-flash 6s infinite' }}
+            />
+          )}
 
-        {/* Drifting Volumetric Clouds */}
-        {skyTheme.overcast && !prefersReducedMotion && (
-          <div
-            className="pointer-events-none absolute -top-8 inset-x-0 h-36 opacity-25"
-            style={{ animation: 'fg-drift 22s ease-in-out infinite' }}
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 600 120" className="w-full h-full fill-white">
-              <ellipse cx="140" cy="60" rx="110" ry="36" />
-              <ellipse cx="260" cy="50" rx="130" ry="42" />
-              <ellipse cx="430" cy="64" rx="120" ry="34" />
-            </svg>
-          </div>
-        )}
-
-        {/* Clear Day Rotating Sun Halo / Clear Night Stars */}
-        {!skyTheme.overcast && !isNight && (
-          <div
-            className="pointer-events-none -top-10 -right-10 absolute w-48 h-48 rounded-full bg-amber-300/25 blur-xl"
-            style={prefersReducedMotion ? undefined : { animation: 'fg-spin-slow 24s linear infinite' }}
-            aria-hidden="true"
-          />
-        )}
-        {!skyTheme.overcast && isNight && (
-          <div className="pointer-events-none absolute inset-0 opacity-60" aria-hidden="true">
-            {[
-              { top: '18%', left: '15%' },
-              { top: '28%', left: '42%' },
-              { top: '14%', left: '72%' },
-              { top: '34%', left: '84%' },
-            ].map((s, i) => (
-              <span
-                key={i}
-                className="absolute w-1.5 h-1.5 rounded-full bg-white"
-                style={{
-                  top: s.top,
-                  left: s.left,
-                  animation: prefersReducedMotion ? undefined : `fg-twinkle ${2.5 + i * 0.7}s infinite`,
-                }}
+          {/* Clear / Sunny Solar Halo + Rotating SVG Sunbeams */}
+          {!skyTheme.raining && !isNight && (
+            <div className="absolute -top-12 -right-12 w-56 h-56 flex items-center justify-center">
+              <div
+                className="absolute inset-4 rounded-full bg-amber-300/35 blur-2xl"
+                style={prefersReducedMotion ? undefined : { animation: 'fg-sun-pulse 4s ease-in-out infinite' }}
               />
-            ))}
-          </div>
-        )}
+              <svg
+                viewBox="0 0 120 120"
+                className="w-48 h-48 text-amber-200/40"
+                style={prefersReducedMotion ? undefined : { animation: 'fg-sun-spin 28s linear infinite' }}
+              >
+                <circle cx="60" cy="60" r="22" fill="currentColor" />
+                {Array.from({ length: 12 }).map((_, idx) => (
+                  <rect
+                    key={idx}
+                    x="58"
+                    y="6"
+                    width="4"
+                    height="18"
+                    rx="2"
+                    fill="currentColor"
+                    transform={`rotate(${idx * 30} 60 60)`}
+                  />
+                ))}
+              </svg>
+            </div>
+          )}
+
+          {/* Clear Night Twinkling Stars */}
+          {!skyTheme.raining && isNight && (
+            <div className="absolute inset-0 opacity-65">
+              {[
+                { top: '18%', left: '15%' },
+                { top: '28%', left: '42%' },
+                { top: '14%', left: '72%' },
+                { top: '34%', left: '84%' },
+              ].map((s, i) => (
+                <span
+                  key={i}
+                  className="absolute w-1.5 h-1.5 rounded-full bg-white"
+                  style={{
+                    top: s.top,
+                    left: s.left,
+                    animation: prefersReducedMotion ? undefined : `fg-twinkle ${2.5 + i * 0.7}s infinite`,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Multi-Layer Drifting Clouds (All Modes including Live Feed) */}
+          {!prefersReducedMotion && (
+            <>
+              <div
+                className={`absolute -top-6 -left-10 w-[120%] h-36 ${
+                  skyTheme.lightning ? 'opacity-35' : skyTheme.raining ? 'opacity-30' : 'opacity-20'
+                }`}
+                style={{ animation: 'fg-cloud-drift-slow 24s ease-in-out infinite' }}
+              >
+                <svg viewBox="0 0 600 120" className="w-full h-full fill-white">
+                  <ellipse cx="140" cy="60" rx="110" ry="34" />
+                  <ellipse cx="270" cy="48" rx="130" ry="40" />
+                  <ellipse cx="440" cy="62" rx="120" ry="34" />
+                </svg>
+              </div>
+              <div
+                className={`absolute top-4 -right-10 w-[115%] h-28 ${
+                  skyTheme.lightning ? 'opacity-25' : skyTheme.raining ? 'opacity-20' : 'opacity-15'
+                }`}
+                style={{ animation: 'fg-cloud-drift-fast 16s ease-in-out infinite' }}
+              >
+                <svg viewBox="0 0 600 120" className="w-full h-full fill-white">
+                  <ellipse cx="190" cy="68" rx="95" ry="28" />
+                  <ellipse cx="380" cy="58" rx="115" ry="32" />
+                </svg>
+              </div>
+            </>
+          )}
+        </div>
 
         <div className="relative z-10 space-y-6">
           {/* Top Bar: Location + 3-Pill Interactive Weather Switcher */}
@@ -375,7 +412,7 @@ export default function CitizenWeatherTab({
               </div>
               <div className="text-sm font-semibold text-white/90 mt-1">
                 {skyTheme.name} · Rain {effectiveRain.toFixed(1)} mm/hr ·{' '}
-                {effectiveTide !== null ? `Tide ${effectiveTide.toFixed(2)} m` : 'Tide Unavailable'}
+                {effectiveTide !== null ? `Tide ${effectiveTide.toFixed(2)} m` : 'Coastal tide baseline'}
               </div>
             </div>
 
@@ -409,7 +446,7 @@ export default function CitizenWeatherTab({
             <p className="text-xs text-[var(--fg-muted)]">
               {hoverIdx !== null && chartSeries[hoverIdx]
                 ? `${chartSeries[hoverIdx].label}: ${chartSeries[hoverIdx].val}° · ${chartSeries[hoverIdx].rain}% rain`
-                : 'Hover data nodes to inspect hourly/daily progression'}
+                : 'Tap data nodes to inspect hourly/daily progression'}
             </p>
           </div>
           <div className="relative inline-grid grid-cols-2 rounded-xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)]">
@@ -522,15 +559,24 @@ export default function CitizenWeatherTab({
           </div>
           <div className="flex items-end justify-between gap-4">
             <div className="font-mono text-2xl font-bold text-[var(--fg-ink)]">
-              {effectiveTide !== null ? `${effectiveTide.toFixed(2)} m` : 'Unavailable'}
+              {effectiveTide !== null ? `${effectiveTide.toFixed(2)} m` : 'Baseline'}
             </div>
-            <svg viewBox="0 0 180 34" className="w-44 h-9">
+            <svg viewBox="0 0 180 34" className="w-44 h-9 overflow-hidden">
               <line x1="0" y1="9" x2="180" y2="9" stroke="#DC2626" strokeDasharray="3 3" strokeWidth="1" />
+              <path
+                d={`M 0 26 Q 45 ${32 - tideRatio * 0.2}, 90 20 T 180 ${26 - tideRatio * 0.12}`}
+                fill="none"
+                stroke="#0D9488"
+                strokeOpacity="0.4"
+                strokeWidth="2"
+                style={{ animation: 'fg-wave-slide 8s ease-in-out infinite reverse' }}
+              />
               <path
                 d={`M 0 24 Q 45 ${30 - tideRatio * 0.25}, 90 18 T 180 ${24 - tideRatio * 0.15}`}
                 fill="none"
                 stroke="#0D9488"
                 strokeWidth="2.5"
+                style={{ animation: 'fg-wave-slide 6s ease-in-out infinite' }}
               />
             </svg>
           </div>

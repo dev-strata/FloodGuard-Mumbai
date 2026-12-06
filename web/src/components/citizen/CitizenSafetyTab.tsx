@@ -38,7 +38,7 @@ export default function CitizenSafetyTab({
   const [subTab, setSubTab] = useState<'alerts' | 'help'>('alerts');
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-fade-up">
       {/* Animated Segmented Bar: Alerts & Ward Watch | Help, Safe-Check & Hospitals */}
       <div className="relative grid grid-cols-2 w-full sm:w-auto sm:inline-grid rounded-2xl bg-[var(--fg-subtle)] p-1 border border-[var(--fg-border)]">
         <button

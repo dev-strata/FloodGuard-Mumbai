@@ -269,7 +269,10 @@ export default function CitizenCommunityTab({
                   <div className="space-y-0.5">
                     <h2 className="text-sm font-bold text-[var(--fg-ink)]">{rep.locationName}</h2>
                     <div className="text-xs text-[var(--fg-secondary)]">
-                      {getLabelEntry(rep.hazardType).label} • Ward {rep.ward || 'Mumbai'} • {distKm.toFixed(1)} km away
+                      {getLabelEntry(rep.hazardType).label} • Ward {rep.ward || 'Mumbai'} ({rep.lat.toFixed(4)}, {rep.lng.toFixed(4)}) • {distKm.toFixed(1)} km away
+                    </div>
+                    <div className="text-[11px] font-medium text-[var(--fg-teal)]">
+                      Reported by: {rep.reporterName || 'Anonymous Citizen'}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

@@ -998,7 +998,7 @@ export default function CivicWorkspace() {
                       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#DCE4E9] pb-3">
                         <div>
                           <div className="text-xs font-mono text-[#627586]">
-                            Report {selectedReport.id.slice(0, 10)} • Ward {selectedReport.ward}
+                            Report {selectedReport.id.slice(0, 10)} • Ward {selectedReport.ward} ({selectedReport.lat.toFixed(4)}, {selectedReport.lng.toFixed(4)}) • {selectedReport.reporterName || 'Anonymous Citizen'}
                           </div>
                           <h3 className="text-lg font-bold text-[#102A43]">
                             {selectedReport.locationName}
