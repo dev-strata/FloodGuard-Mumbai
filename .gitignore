@@ -34,3 +34,7 @@ Thumbs.db
 *.backup.graphml
 google-services.json
 web/tsconfig.tsbuildinfo
+
+# Test artifacts & local cache
+test-screenshots/
+cache/
