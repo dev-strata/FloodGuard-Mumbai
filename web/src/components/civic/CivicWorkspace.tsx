@@ -251,18 +251,24 @@ export default function CivicWorkspace() {
     setLoading(true);
     setBackendError(null);
     try {
-      const [sess, healthRes] = await Promise.all([
-        fetchOperatorSession('civic').catch(
-          (): { authenticated: boolean; configured?: boolean; expiresAt?: string } => ({
-            authenticated: false,
-            configured: true,
-          })
-        ),
+      const [sessResult, healthRes] = await Promise.allSettled([
+        fetchOperatorSession('civic'),
         fetchSystemHealth().catch(() => null),
       ]);
       if (refreshSeqRef.current !== seq) return;
-      if (healthRes) setSystemHealth(healthRes);
+      if (healthRes.status === 'fulfilled' && healthRes.value) {
+        setSystemHealth(healthRes.value);
+      }
       void fetchRescueState().then(setRescueState).catch(() => {});
+      if (sessResult.status === 'rejected') {
+        setBackendError(
+          sessResult.reason instanceof Error
+            ? sessResult.reason.message
+            : 'Unable to reach Civic Operations API'
+        );
+        return;
+      }
+      const sess = sessResult.value;
       setAuthConfigured(sess.configured !== false);
       setSessionExpiresAt(sess.expiresAt || null);
       if (!sess.authenticated || !('role' in sess) || sess.role !== 'civic_operator') {

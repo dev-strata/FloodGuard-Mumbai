@@ -78,7 +78,15 @@ app.add_middleware(
     allow_origin_regex=VERCEL_PREVIEW_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Operator-Token", "X-CSRF-Protection", "X-Notify-Client-Token"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Operator-Token",
+        "X-CSRF-Protection",
+        "X-Notify-Client-Token",
+        "X-Automation-Token",
+        "X-Webhook-Secret",
+    ],
 )
 
 app.include_router(risk.router)
