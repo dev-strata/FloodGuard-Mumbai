@@ -38,3 +38,15 @@ web/tsconfig.tsbuildinfo
 # Test artifacts & local cache
 test-screenshots/
 cache/
+backend/.env
+web/.env.local
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+backend/data/local_audit_log.json
+backend/data/local_confirmations.json
+backend/data/local_memory.json
+backend/data/local_reports.json
+backend/data/local_sensors.json
+backend/data/local_weather_snapshots.json
+backend/data/mumbai_roads.v1_arterial.backup.graphml
