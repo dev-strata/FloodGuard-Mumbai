@@ -57,7 +57,7 @@ async def _run_gemini_vision_check(
         return None
 
     clean_b64 = raw_b64.split(",", 1)[1] if "," in raw_b64 and raw_b64.startswith("data:") else raw_b64
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
     prompt = (
         "Analyze this urban flood report image for authenticity and waterlogging. "
         f"Claimed context: location={claim_context.get('locationName', 'Mumbai')}, "
