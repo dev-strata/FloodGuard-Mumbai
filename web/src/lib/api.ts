@@ -1038,3 +1038,38 @@ export async function registerRescueVolunteer(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+
+export interface AssistantQuickAction {
+  label: string;
+  tab: 'home' | 'transit' | 'travel' | 'weather' | 'rescue';
+}
+
+export interface AssistantChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: string[];
+  quickActions?: AssistantQuickAction[];
+  engine?: 'n8n_agent' | 'fastapi_gemini_grounded' | 'fastapi_live_grounded';
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  engine: 'n8n_agent' | 'fastapi_gemini_grounded' | 'fastapi_live_grounded';
+  sources: string[];
+  quickActions: AssistantQuickAction[];
+}
+
+export async function sendAssistantChat(payload: {
+  message: string;
+  ward?: string;
+  lat?: number;
+  lng?: number;
+  history?: Array<{ role: string; content: string }>;
+}): Promise<AssistantChatResponse> {
+  return fetchJson<AssistantChatResponse>(`${API_BASE_URL}/api/assistant/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

@@ -19,6 +19,7 @@ from app.services.security import is_operator_auth_configured, normalize_cors_or
 from app.services.sensors import sensor_store
 from app.services.storage_utils import is_production_env, persistence_health
 from app.services.supabase_db import report_store
+from app.routers import assistant
 
 logger = logging.getLogger("floodguard.app")
 
@@ -93,6 +94,7 @@ app.include_router(notifications.router)
 app.include_router(traffic.router)
 app.include_router(rail.router)
 app.include_router(rescue.router)
+app.include_router(assistant.router)
 
 
 @app.get("/health")

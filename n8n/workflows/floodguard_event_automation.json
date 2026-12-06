@@ -24,7 +24,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/claim' }}",
+        "url": "https://floodguard-mumbai.onrender.com/api/automation/outbox/claim",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -329,6 +329,72 @@
               },
               "renameOutput": true,
               "outputKey": "weather.updated"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "rescue.sos_created",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rescue.sos_created"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "rescue.volunteer_assigned",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rescue.volunteer_assigned"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.eventType }}",
+                    "rightValue": "rescue.all_safe_broadcast",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rescue.all_safe_broadcast"
             }
           ]
         },
@@ -372,7 +438,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "url": "={{ 'https://floodguard-mumbai.onrender.com/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -412,7 +478,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/process-outbox-event' }}",
+        "url": "https://floodguard-mumbai.onrender.com/api/notifications/process-outbox-event",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -472,7 +538,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/push/dispatch?limit=25&worker_id=n8n-expo-dispatcher' }}",
+        "url": "https://floodguard-mumbai.onrender.com/api/notifications/push/dispatch?limit=25&worker_id=n8n-expo-dispatcher",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -500,7 +566,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/notifications/push/check-receipts?limit=50' }}",
+        "url": "https://floodguard-mumbai.onrender.com/api/notifications/push/check-receipts?limit=50",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -541,7 +607,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "url": "={{ 'https://floodguard-mumbai.onrender.com/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -579,7 +645,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.FLOODGUARD_API_URL || 'https://YOUR_RENDER_SERVICE.onrender.com').replace(/\\/+$/, '') + '/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
+        "url": "={{ 'https://floodguard-mumbai.onrender.com/api/automation/outbox/' + $('Process Each Event').first().json.id + '/ack' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,

@@ -1,0 +1,219 @@
+{
+  "name": "FloodGuard Mumbai — Citizen AI Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "floodguard-ai-assistant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "floodguard-ai-assistant"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.message || $json.message }}",
+        "options": {
+          "systemMessage": "You are FloodGuard Mumbai's Citizen AI Assistant. Provide concise, helpful, read-only guidance grounded in FloodGuard's live tools (weather/tide, flood hotspots, suburban trains, and east-west crossings). Never declare official BMC or IMD alerts, never invent flood probabilities, never claim unverified citizen reports are verified, and always cite the data source you used."
+        }
+      },
+      "id": "ai-agent",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "gemini-chat-model",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [440, 540],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "CONFIGURE_GOOGLE_GEMINI_CREDENTIAL",
+          "name": "Google Gemini (PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "get_live_weather_tide",
+        "description": "Fetch live Mumbai rainfall, temperature, and tide height from FloodGuard telemetry.",
+        "method": "GET",
+        "url": "https://floodguard-mumbai.onrender.com/api/telemetry"
+      },
+      "id": "tool-weather-tide",
+      "name": "Get Live Weather & Tide",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [580, 540]
+    },
+    {
+      "parameters": {
+        "name": "get_mumbai_flood_hotspots",
+        "description": "Fetch current Mumbai flood hotspots, estimated water depth in cm, and ward risk scores.",
+        "method": "GET",
+        "url": "https://floodguard-mumbai.onrender.com/api/hotspots"
+      },
+      "id": "tool-hotspots",
+      "name": "Get Mumbai Flood Hotspots",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [720, 540]
+    },
+    {
+      "parameters": {
+        "name": "get_live_suburban_trains",
+        "description": "Fetch live Mumbai suburban rail status for Western, Central, and Harbour lines.",
+        "method": "GET",
+        "url": "https://floodguard-mumbai.onrender.com/api/rail/status"
+      },
+      "id": "tool-rail-status",
+      "name": "Get Live Suburban Trains",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [860, 540]
+    },
+    {
+      "parameters": {
+        "name": "get_east_west_crossings",
+        "description": "Fetch status of Mumbai east-west road crossings and subways.",
+        "method": "GET",
+        "url": "https://floodguard-mumbai.onrender.com/api/crossings"
+      },
+      "id": "tool-crossings",
+      "name": "Get East-West Crossings",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [1000, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = ($input.first().json.output || 'FloodGuard live telemetry is available.').trim();\nreturn [{\n  json: {\n    reply,\n    sources: ['FloodGuard Live Telemetry', 'FloodGuard RailCore', 'FloodGuard Hydrological Hotspots'],\n    quickActions: [\n      { label: 'Live Flood Map', tab: 'home' },\n      { label: 'Live Rail Status', tab: 'transit' },\n      { label: 'Weather & Tide', tab: 'weather' }\n    ]\n  }\n}];"
+      },
+      "id": "format-response",
+      "name": "Format Assistant Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1040, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Format Assistant Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Assistant Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Live Weather & Tide": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Mumbai Flood Hotspots": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Live Suburban Trains": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get East-West Crossings": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

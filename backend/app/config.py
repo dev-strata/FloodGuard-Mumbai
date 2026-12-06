@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     # Optional n8n external automation readiness (never required for core workflows)
     n8n_service_token: str = ""
     n8n_webhook_url: str = ""
+    n8n_ai_assistant_webhook_url: str = ""
     n8n_webhook_secret: str = ""
     n8n_rate_limit_per_min: int = 60
     n8n_webhook_replay_window_seconds: int = 300

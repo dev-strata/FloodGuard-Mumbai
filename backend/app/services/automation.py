@@ -34,6 +34,9 @@ SUPPORTED_AUTOMATION_EVENTS = {
     "incident.created",
     "incident.resolved",
     "weather.updated",
+    "rescue.sos_created",
+    "rescue.volunteer_assigned",
+    "rescue.all_safe_broadcast",
 }
 
 OUTBOX_STATUSES = {"pending", "processing", "retry_waiting", "delivered", "dead_letter"}

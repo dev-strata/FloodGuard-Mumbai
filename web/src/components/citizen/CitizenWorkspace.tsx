@@ -18,6 +18,7 @@ import {
 import { motion, useReducedMotion } from 'framer-motion';
 import { FadeInSection, SlidingTabPill, ThemeToggle } from '@/components/ui/MotionPrimitives';
 import { AnimatedButton } from '@/components/ui/Button';
+import CitizenAiAssistant from './CitizenAiAssistant';
 import {
   Bell,
   CloudRain,
@@ -127,6 +128,7 @@ const CITIZEN_SECTIONS: readonly CitizenSection[] = ['home', 'map', 'travel', 'c
 export default function CitizenWorkspace() {
   const prefersReducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useTabHistory<CitizenSection>('home', CITIZEN_SECTIONS);
+  const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
   const [citizenUser, setCitizenUser] = useState<{ email?: string } | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [sessionChecking, setSessionChecking] = useState(true);
@@ -1085,11 +1087,12 @@ export default function CitizenWorkspace() {
         )}
       </main>
 
-      {/* Floating Pill Bottom Navigation (5 Destinations) */}
-      <nav
-        aria-label="Citizen bottom navigation"
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-xl shadow-xl px-2 py-1.5"
-      >
+      {/* Floating Pill Bottom Navigation (5 Destinations) + Detached AI Orb */}
+      <div className="fixed bottom-3 inset-x-2.5 sm:inset-x-4 z-40 flex items-center justify-center gap-2 max-w-xl mx-auto">
+        <nav
+          aria-label="Citizen bottom navigation"
+          className="flex-1 min-w-0 rounded-full border border-[var(--fg-border)] bg-[var(--fg-surface)]/85 backdrop-blur-xl shadow-xl px-1.5 sm:px-2 py-1.5"
+        >
         <div className="grid grid-cols-5 gap-1">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
@@ -1133,7 +1136,52 @@ export default function CitizenWorkspace() {
             );
           })}
         </div>
-      </nav>
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => setAiAssistantOpen(true)}
+          aria-label="Open FloodGuard AI Assistant"
+          className="shrink-0 relative w-[52px] h-[52px] sm:w-[56px] sm:h-[56px] rounded-full p-[2.5px] bg-white shadow-xl active:scale-95 transition-transform overflow-hidden"
+        >
+          <span
+            aria-hidden="true"
+            className="block w-full h-full rounded-full"
+            style={{
+              background:
+                'conic-gradient(from 0deg, #2563EB, #7C3AED, #F43F5E, #06B6D4, #2563EB)',
+              animation: 'fg-ai-orb-spin 6s linear infinite',
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className="absolute inset-[5px] rounded-full bg-slate-950/80 backdrop-blur-sm flex items-center justify-center"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="w-6 h-6 text-white"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{ animation: 'fg-ai-glyph-breathe 3s ease-in-out infinite' }}
+            >
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+              <path d="M12 3.5v4.2M12 16.3v4.2M4.6 7.8l3.6 2.1M15.8 14.1l3.6 2.1M19.4 7.8l-3.6 2.1M8.2 14.1l-3.6 2.1" />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <CitizenAiAssistant
+        open={aiAssistantOpen}
+        onClose={() => setAiAssistantOpen(false)}
+        activeWard={selectedArea.name}
+        onNavigateTab={(tab) =>
+          setActiveTab(tab === 'rescue' ? 'alerts' : tab === 'transit' ? 'community' : tab)
+        }
+      />
 
       {/* Guided Citizen Reporting Modal */}
       <ReportFloodModal

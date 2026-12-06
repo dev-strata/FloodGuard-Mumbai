@@ -12,6 +12,19 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.config import settings
+from app.services.automation import outbox_store
+
+
+def _safe_enqueue_rescue_event(event_type: str, entity_type: str, entity_id: str, payload: dict[str, Any]) -> None:
+    try:
+        outbox_store.enqueue_event(
+            event_type=event_type,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            payload=payload,
+        )
+    except Exception:
+        pass
 
 router = APIRouter(prefix="/api/rescue", tags=["rescue"])
 
@@ -225,6 +238,17 @@ async def submit_citizen_sos(body: CreateSosBody) -> dict[str, Any]:
                     _recalculate_zone_counts(z)
                     break
         _persist_state()
+        _safe_enqueue_rescue_event(
+            "rescue.sos_created",
+            "sos",
+            sos["id"],
+            {
+                "ward": sos["ward"],
+                "landmark": sos["landmark"],
+                "hazardSeverity": sos["hazardSeverity"],
+                "peopleCount": sos["peopleCount"],
+            },
+        )
         return {"sos": sos}
 
 
@@ -288,6 +312,17 @@ async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody
 
         _recalculate_zone_counts(zone)
         _persist_state()
+        if lead:
+            _safe_enqueue_rescue_event(
+                "rescue.volunteer_assigned",
+                "zone",
+                zone_id,
+                {
+                    "ward": zone.get("ward", ""),
+                    "volunteerName": lead.get("name", "Rescue Volunteer"),
+                    "specialty": lead.get("specialty", "Field Response"),
+                },
+            )
         return {"zone": zone}
 
 
@@ -311,6 +346,16 @@ async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dic
         sos["assignedVolunteerSpecialty"] = vol["specialty"]
         sos["assignedVolunteerStatus"] = "ASSIGNED"
         _persist_state()
+        _safe_enqueue_rescue_event(
+            "rescue.volunteer_assigned",
+            "sos",
+            sos_id,
+            {
+                "ward": sos.get("ward", ""),
+                "volunteerName": vol.get("name", "Rescue Volunteer"),
+                "specialty": vol.get("specialty", "Field Response"),
+            },
+        )
         return {"sos": sos, "volunteer": vol}
 
 
@@ -332,6 +377,17 @@ async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> di
             if zone:
                 _recalculate_zone_counts(zone)
         _persist_state()
+        _safe_enqueue_rescue_event(
+            "rescue.sos_created",
+            "sos",
+            sos["id"],
+            {
+                "ward": sos["ward"],
+                "landmark": sos["landmark"],
+                "hazardSeverity": sos["hazardSeverity"],
+                "peopleCount": sos["peopleCount"],
+            },
+        )
         return {"sos": sos}
 
 
@@ -359,4 +415,14 @@ async def clear_zone_and_broadcast_safe(zone_id: str) -> dict[str, Any]:
         }
         _STATE["allSafeBroadcasts"].insert(0, broadcast)
         _persist_state()
+        _safe_enqueue_rescue_event(
+            "rescue.all_safe_broadcast",
+            "zone",
+            zone_id,
+            {
+                "ward": broadcast["ward"],
+                "zoneName": broadcast["zoneName"],
+                "message": broadcast["message"],
+            },
+        )
         return {"zone": zone, "broadcast": broadcast}

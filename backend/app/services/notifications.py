@@ -855,6 +855,73 @@ class NotificationStore:
             }
             return notif, recipients, None
 
+        if ev_type == "rescue.sos_created":
+            ward = str(payload.get("ward") or "Mumbai")
+            landmark = str(payload.get("landmark") or "").strip()
+            sev = str(payload.get("hazardSeverity") or "Knee-Deep")
+            people = int(payload.get("peopleCount") or 1)
+            loc_note = f" near {landmark}" if landmark else ""
+            notif = {
+                "event_key": ev_key,
+                "outbox_event_id": outbox_ev["id"],
+                "event_type": ev_type,
+                "title": f"Rescue SOS Request (Ward {ward})",
+                "message": f"SOS received for {people} person(s) in Ward {ward}{loc_note} ({sev}). Emergency dispatch review required.",
+                "priority": "urgent",
+                "category": "incident_alert",
+                "target_workspace": "emergency",
+                "report_id": None,
+                "incident_id": None,
+                "ward": ward,
+                "source_verification_status": "reported",
+                "metadata": {"hazardSeverity": sev, "peopleCount": people, "landmark": landmark},
+            }
+            return notif, [("operator", "emergency_operator")], None
+
+        if ev_type == "rescue.volunteer_assigned":
+            ward = str(payload.get("ward") or "Mumbai")
+            vol_name = str(payload.get("volunteerName") or "Rescue Volunteer")
+            specialty = str(payload.get("specialty") or "Field Response")
+            notif = {
+                "event_key": ev_key,
+                "outbox_event_id": outbox_ev["id"],
+                "event_type": ev_type,
+                "title": f"Rescue Volunteer Assigned (Ward {ward})",
+                "message": f"{vol_name} ({specialty}) has been dispatched in Ward {ward}.",
+                "priority": "high",
+                "category": "incident_alert",
+                "target_workspace": "emergency",
+                "report_id": None,
+                "incident_id": None,
+                "ward": ward,
+                "source_verification_status": "verified",
+                "metadata": {"volunteerName": vol_name, "specialty": specialty},
+            }
+            return notif, [("operator", "emergency_operator")], None
+
+        if ev_type == "rescue.all_safe_broadcast":
+            ward = str(payload.get("ward") or "Mumbai")
+            zone_name = str(payload.get("zoneName") or "Rescue Zone")
+            msg = str(payload.get("message") or f"{zone_name} in Ward {ward} has been marked All-Safe.")
+            citizen_recs = self._eligible_citizen_subscribers(ward=ward, category="incident_alert")
+            recipients = [("operator", "emergency_operator")] + [("citizen_device", cid) for cid in citizen_recs]
+            notif = {
+                "event_key": ev_key,
+                "outbox_event_id": outbox_ev["id"],
+                "event_type": ev_type,
+                "title": f"All-Safe Broadcast: {zone_name} (Ward {ward})",
+                "message": msg,
+                "priority": "normal",
+                "category": "incident_alert",
+                "target_workspace": "all",
+                "report_id": None,
+                "incident_id": None,
+                "ward": ward,
+                "source_verification_status": "verified",
+                "metadata": {"zoneName": zone_name},
+            }
+            return notif, recipients, None
+
         return None, [], f"unsupported_event_type:{ev_type}"
 
     def process_outbox_event(self, *, outbox_event_id: str | None = None, event_key: str | None = None) -> dict[str, Any]:
