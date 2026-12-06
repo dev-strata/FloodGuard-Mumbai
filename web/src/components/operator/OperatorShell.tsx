@@ -251,17 +251,17 @@ export default function OperatorShell({
                     key={item.id}
                     type="button"
                     onClick={() => onSelectTab(item.id)}
-                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all duration-150 ${
+                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-all duration-150 ${
                       active
                         ? 'bg-[#0C2334] text-white shadow-sm'
                         : 'text-[#475569] hover:bg-[#F4F7FA] hover:text-[#0C2334]'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5">
-                      <span className={active ? 'text-[#5EEAD4]' : 'text-[#64748B]'}>
+                    <span className="flex items-center gap-3 flex-1 min-w-0">
+                      <span className={`shrink-0 ${active ? 'text-[#5EEAD4]' : 'text-[#64748B]'}`}>
                         {item.icon}
                       </span>
-                      <span>{item.label}</span>
+                      <span className="flex-1 leading-snug">{item.label}</span>
                     </span>
                     {typeof item.badge === 'number' && item.badge > 0 && (
                       <span

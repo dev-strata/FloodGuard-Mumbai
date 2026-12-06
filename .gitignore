@@ -33,3 +33,4 @@ Thumbs.db
 *.log
 *.backup.graphml
 google-services.json
+web/tsconfig.tsbuildinfo
