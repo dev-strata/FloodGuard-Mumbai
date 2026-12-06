@@ -205,7 +205,7 @@ async def assistant_chat(body: AssistantChatRequest) -> AssistantChatResponse:
         if settings.n8n_webhook_secret.strip():
             headers["X-Webhook-Secret"] = settings.n8n_webhook_secret.strip()
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=25.0) as client:
                 resp = await client.post(webhook_url, json=body.model_dump(), headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
