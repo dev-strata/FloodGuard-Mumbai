@@ -208,11 +208,39 @@ export default function CitizenHomeTab({
             <h1 className="font-heading text-xl font-bold text-[var(--fg-ink)]">
               {selectedArea.name} Flood Briefing
             </h1>
-            <p className="text-xs text-[var(--fg-secondary)]">
-              {nearestHotspot
-                ? `Nearest monitored corridor: ${nearestHotspot.spot.name} (${nearestHotspot.distKm.toFixed(1)} km)`
-                : 'Nearest monitored corridor: Unavailable'}
+            <p className="text-xs text-[var(--fg-secondary)] flex flex-wrap items-center gap-2">
+              <span>
+                {nearestHotspot
+                  ? `Nearest monitored corridor: ${nearestHotspot.spot.name} (${nearestHotspot.distKm.toFixed(1)} km)`
+                  : 'Nearest monitored corridor: Unavailable'}
+              </span>
+              {nearestHotspot?.spot.estimatedDepthCm !== undefined && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fg-subtle)] border border-[var(--fg-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fg-ink)]">
+                  <span>Est. Depth: {nearestHotspot.spot.estimatedDepthCm} cm</span>
+                  <span className="text-[var(--fg-teal)]">
+                    ·{' '}
+                    {nearestHotspot.spot.depthSource === 'LIVE_IOT_SENSOR'
+                      ? 'Live Sensor'
+                      : nearestHotspot.spot.depthSource === 'CROWD_CORROBORATED'
+                      ? 'Crowd Verified'
+                      : 'Model Estimate'}
+                  </span>
+                </span>
+              )}
             </p>
+            <details className="text-[11px] text-[var(--fg-secondary)] pt-1">
+              <summary className="cursor-pointer font-semibold text-[var(--fg-teal)] hover:underline">
+                Data Sources &amp; How Routes Are Calculated
+              </summary>
+              <div className="mt-1.5 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)]/60 p-2.5 space-y-1">
+                <div>
+                  <strong>Feeds:</strong> Open-Meteo Rainfall &amp; Tide ({provenanceStatus === 'live' ? 'LIVE' : 'CACHED'}) · TomTom Traffic v5 (CACHED) · RailCore Suburban Rail (CACHED) · BMC Chronic Flood Archive (BASELINE)
+                </div>
+                <div>
+                  <strong>Depth &amp; Route Formula:</strong> Live IoT Sensor &gt; Corroborated Citizen Report &gt; Hydrological Ponding (Rainfall mm/hr + Tide m + Elevation/HAND + Drainage) &gt; BMC Baseline.
+                </div>
+              </div>
+            </details>
           </div>
 
           <div className="w-full md:w-auto flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">

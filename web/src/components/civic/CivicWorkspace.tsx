@@ -1048,7 +1048,9 @@ export default function CivicWorkspace() {
                           DRY_WEATHER_MISMATCH: 'Dry Weather Mismatch',
                           CROWD_CORROBORATED: 'Crowd Corroborated',
                           LIVE_CAMERA_CAPTURE: 'Live Camera Capture',
+                          AI_GENERATED_SUSPECTED: 'Suspected AI Image',
                         };
+                        const forensics = selectedReport.aiForensics;
                         return (
                           <div className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1066,6 +1068,37 @@ export default function CivicWorkspace() {
                               <span>·</span>
                               <span>Cross-Signal: {breakdown.crossSignalPts}/35</span>
                             </div>
+                            {forensics && forensics.aiVerdict !== 'NO_PHOTO' && (
+                              <div className="pt-1 border-t border-[#E2E8F0] space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold text-[#102A43]">
+                                    AI Authenticity Check
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                                      forensics.aiVerdict === 'AUTHENTIC_CAMERA'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : forensics.aiVerdict === 'METADATA_STRIPPED'
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-red-100 text-red-800'
+                                    }`}
+                                  >
+                                    {forensics.aiVerdict === 'AUTHENTIC_CAMERA'
+                                      ? 'Camera Verified'
+                                      : forensics.aiVerdict === 'METADATA_STRIPPED'
+                                      ? 'Metadata Stripped'
+                                      : 'Suspected AI Image — Quarantined'}
+                                  </span>
+                                </div>
+                                {forensics.forensicSignals.length > 0 && (
+                                  <ul className="list-disc pl-4 text-[11px] text-[#475569] space-y-0.5">
+                                    {forensics.forensicSignals.map((sig, i) => (
+                                      <li key={i}>{sig}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
                             {flags.length > 0 && (
                               <div className="flex flex-wrap gap-1.5">
                                 {flags.map((flag) => (

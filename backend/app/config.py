@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     # Optional external traffic & suburban rail feeds (empty = deterministic fallback)
     tomtom_api_key: str = ""
     railcore_api_key: str = ""
+    gemini_api_key: str = ""
 
 
 settings = Settings()

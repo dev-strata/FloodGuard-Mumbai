@@ -749,6 +749,15 @@ def attach_default_trust_fields(report: dict[str, Any]) -> dict[str, Any]:
             {"zoneConsensusPts": 8, "photoIntegrityPts": 10, "crossSignalPts": max(0, score - 18)},
         ),
         "trustFlags": report.get("trustFlags", []),
+        "aiForensics": report.get(
+            "aiForensics",
+            {
+                "aiVerdict": "NO_PHOTO",
+                "syntheticRiskScore": 0,
+                "forensicEngine": "LOCAL_EXIF_C2PA_FORENSICS",
+                "forensicSignals": [],
+            },
+        ),
     }
 
 
@@ -768,6 +777,7 @@ async def compute_report_trust_score(
     rainfall_mm_hr: float | None = None,
     traffic_snapshot: dict[str, Any] | None = None,
     rail_snapshot: dict[str, Any] | None = None,
+    image_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute Multi-Signal Zone Verification Trust Score (0-100) for a citizen flood report."""
     now = datetime.now(IST)
@@ -863,6 +873,23 @@ async def compute_report_trust_score(
 
     photo_integrity_pts = 0 if duplicate_photo else min(25, geofence_recency_pts + live_cam_pts + phash_pts)
 
+    from app.services.ai_forensics import analyze_report_image
+
+    ai_forensics = await analyze_report_image(
+        photo_base64 or report.get("photoBase64"),
+        claim_context={
+            "locationName": report.get("locationName"),
+            "hazardType": report.get("hazardType"),
+            "captureSource": capture_source,
+            "imageMetadata": image_metadata,
+        },
+    )
+    ai_suspected = ai_forensics.get("aiVerdict") == "SUSPECTED_AI_SYNTHETIC"
+    if ai_suspected:
+        photo_integrity_pts = 0
+        if "AI_GENERATED_SUSPECTED" not in trust_flags:
+            trust_flags.append("AI_GENERATED_SUSPECTED")
+
     # 3. Cross-Signal Corroboration (35 pts max)
     rain_pts = 0
     rain_val = rainfall_mm_hr
@@ -928,6 +955,8 @@ async def compute_report_trust_score(
     total_score = min(100, max(0, zone_consensus_pts + photo_integrity_pts + cross_signal_pts))
     if duplicate_photo:
         total_score = min(total_score, 35)
+    if ai_suspected:
+        total_score = min(total_score, 30)
 
     if total_score >= 75:
         tier = "VERIFIED"
@@ -945,4 +974,5 @@ async def compute_report_trust_score(
             "crossSignalPts": cross_signal_pts,
         },
         "trustFlags": trust_flags,
+        "aiForensics": ai_forensics,
     }

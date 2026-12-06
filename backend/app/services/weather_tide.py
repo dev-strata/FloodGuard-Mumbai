@@ -154,6 +154,12 @@ def reset_weather_cache(*, clear_persisted_local: bool = True) -> None:
     _marine_cache.clear()
     _weather_neg_cache.clear()
     _marine_neg_cache.clear()
+    try:
+        from app.routers import risk as _risk_router
+
+        _risk_router._GRAPH_CACHE.clear()
+    except Exception:
+        pass
     _last_known_good_weather = None
     _last_known_good_marine = None
     _last_persisted_at.clear()

@@ -743,11 +743,38 @@ declare module '@shared/types' {
       crossSignalPts: number;
     };
     trustFlags?: string[];
+    aiForensics?: {
+      aiVerdict: 'AUTHENTIC_CAMERA' | 'METADATA_STRIPPED' | 'SUSPECTED_AI_SYNTHETIC' | 'NO_PHOTO';
+      syntheticRiskScore: number;
+      forensicEngine: string;
+      forensicSignals: string[];
+    };
   }
 
   interface CreateReportPayload {
     captureSource?: 'live_camera' | 'gallery' | 'none';
     capturedAt?: string;
+    imageMetadata?: {
+      originalWidth: number;
+      originalHeight: number;
+      originalFileName: string;
+      hasExif: boolean;
+      aiMarkers: string[];
+    };
+  }
+
+  interface HotspotStatus {
+    estimatedDepthCm?: number;
+    depthSource?: 'LIVE_IOT_SENSOR' | 'HYDROLOGICAL_ESTIMATE' | 'CROWD_CORROBORATED' | 'HISTORICAL_BASELINE';
+  }
+
+  interface RouteResponse {
+    routeExplanation?: {
+      avoidedCorridors: number;
+      tomtomDelayMinutes: number;
+      maxEstimatedDepthCm: number;
+      modelMethod: string;
+    };
   }
 }
 

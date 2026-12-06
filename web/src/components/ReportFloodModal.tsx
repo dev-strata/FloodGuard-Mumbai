@@ -71,6 +71,13 @@ export default function ReportFloodModal({
   const [photoName, setPhotoName] = useState<string | null>(null);
   const [captureSource, setCaptureSource] = useState<'live_camera' | 'gallery' | 'none'>('none');
   const [capturedAt, setCapturedAt] = useState<string | null>(null);
+  const [imageMetadata, setImageMetadata] = useState<{
+    originalWidth: number;
+    originalHeight: number;
+    originalFileName: string;
+    hasExif: boolean;
+    aiMarkers: string[];
+  } | null>(null);
   const [submittedReport, setSubmittedReport] = useState<CitizenFloodReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shareWithProfile, setShareWithProfile] = useState(true);
@@ -87,6 +94,7 @@ export default function ReportFloodModal({
       setSubmittedReport(null);
       setCaptureSource('none');
       setCapturedAt(null);
+      setImageMetadata(null);
       clientReportIdRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     }
   }, [open]);
@@ -115,16 +123,48 @@ export default function ReportFloodModal({
     );
   };
 
-  const compressImageToDataUrl = (file: File): Promise<string> =>
+  const inspectRawImageFile = async (
+    file: File
+  ): Promise<{ hasExif: boolean; aiMarkers: string[] }> => {
+    try {
+      const buf = await file.slice(0, 65536).arrayBuffer();
+      const text = new TextDecoder('latin1').decode(new Uint8Array(buf));
+      const lower = text.toLowerCase();
+      const candidates = [
+        'c2pa',
+        'midjourney',
+        'dall-e',
+        'stable diffusion',
+        'firefly',
+        'synthid',
+        'imagen',
+        'comfyui',
+        'openai',
+        'chatgpt',
+        'gemini',
+      ];
+      const aiMarkers = candidates.filter((m) => lower.includes(m));
+      const hasExif = text.includes('Exif');
+      return { hasExif, aiMarkers };
+    } catch {
+      return { hasExif: false, aiMarkers: [] };
+    }
+  };
+
+  const compressImageToDataUrl = (
+    file: File
+  ): Promise<{ dataUrl: string; width: number; height: number }> =>
     new Promise((resolve, reject) => {
       const objectUrl = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
         try {
+          const origW = img.width || 1;
+          const origH = img.height || 1;
           const encodeAt = (maxEdge: number, quality: number): string => {
-            const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
-            const w = Math.max(1, Math.round((img.width || 1) * scale));
-            const h = Math.max(1, Math.round((img.height || 1) * scale));
+            const scale = Math.min(1, maxEdge / Math.max(origW, origH));
+            const w = Math.max(1, Math.round(origW * scale));
+            const h = Math.max(1, Math.round(origH * scale));
             const canvas = document.createElement('canvas');
             canvas.width = w;
             canvas.height = h;
@@ -140,7 +180,7 @@ export default function ReportFloodModal({
           if (out.length > 380_000) {
             out = encodeAt(720, 0.5);
           }
-          resolve(out);
+          resolve({ dataUrl: out, width: origW, height: origH });
         } catch (err) {
           reject(err);
         } finally {
@@ -174,13 +214,24 @@ export default function ReportFloodModal({
     setCaptureSource(source);
     setCapturedAt(new Date().toISOString());
     try {
-      const compressed = await compressImageToDataUrl(file);
-      setPhotoPreview(compressed);
+      const [rawScan, compressed] = await Promise.all([
+        inspectRawImageFile(file),
+        compressImageToDataUrl(file),
+      ]);
+      setPhotoPreview(compressed.dataUrl);
+      setImageMetadata({
+        originalWidth: compressed.width,
+        originalHeight: compressed.height,
+        originalFileName: file.name,
+        hasExif: rawScan.hasExif,
+        aiMarkers: rawScan.aiMarkers,
+      });
     } catch (err) {
       setPhotoPreview(null);
       setPhotoName(null);
       setCaptureSource('none');
       setCapturedAt(null);
+      setImageMetadata(null);
       setError(err instanceof Error ? err.message : 'Could not process selected photo.');
     }
   };
@@ -206,6 +257,7 @@ export default function ReportFloodModal({
       photoBase64: photoPreview || undefined,
       captureSource,
       capturedAt: capturedAt || undefined,
+      imageMetadata: imageMetadata || undefined,
     };
 
     try {
@@ -312,6 +364,26 @@ export default function ReportFloodModal({
                     : 'Unverified'}
                 </span>
               </div>
+              {submittedReport.aiForensics && submittedReport.aiForensics.aiVerdict !== 'NO_PHOTO' && (
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <span className="text-[11px] text-[var(--fg-secondary)]">AI Authenticity Check:</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                      submittedReport.aiForensics.aiVerdict === 'AUTHENTIC_CAMERA'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : submittedReport.aiForensics.aiVerdict === 'METADATA_STRIPPED'
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                    }`}
+                  >
+                    {submittedReport.aiForensics.aiVerdict === 'AUTHENTIC_CAMERA'
+                      ? 'Camera Verified'
+                      : submittedReport.aiForensics.aiVerdict === 'METADATA_STRIPPED'
+                      ? 'Metadata Stripped'
+                      : 'Suspected AI Image — Quarantined'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
           <Button variant="primary" onClick={onClose} className="w-full">

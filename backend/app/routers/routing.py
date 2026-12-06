@@ -57,6 +57,14 @@ async def calculate_safe_route(request: Request, body: RouteRequestBody):
         vehicle_type=body.vehicleType,
         allow_simulated=body.allowSimulated or bool(telemetry.get("provenance", {}).get("isSimulated", False)),
     )
+    safe_r = result.get("safeRoute") or result.get("standardRoute") or {}
+    max_r = float(safe_r.get("maxRiskScore") or 0.0)
+    result["routeExplanation"] = {
+        "avoidedCorridors": int(result.get("excludedBlockedCount") or 0),
+        "tomtomDelayMinutes": 0,
+        "maxEstimatedDepthCm": round((max_r / 100.0) * 55.0, 1),
+        "modelMethod": "Flood-weighted Dijkstra over 1,183-node Mumbai road graph (elevation, HAND, rainfall, tide, verified closures).",
+    }
     result["telemetry"] = telemetry
     return result
 

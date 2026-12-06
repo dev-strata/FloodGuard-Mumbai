@@ -451,6 +451,19 @@ export default function CitizenTravelTab({
             Greater Mumbai corridor spillover context
           </span>
         </div>
+        <details className="text-[11px] text-[var(--fg-secondary)]">
+          <summary className="cursor-pointer font-semibold text-[var(--fg-teal)] hover:underline">
+            Data Sources &amp; How Routes Are Calculated
+          </summary>
+          <div className="mt-1.5 rounded-md border border-[var(--fg-border)] bg-[var(--fg-subtle)]/60 p-2.5 space-y-1">
+            <div>
+              <strong>Feeds:</strong> Open-Meteo Rainfall &amp; Tide · TomTom Traffic v5 ({trafficStatus?.live ? 'LIVE' : 'CACHED'}) · RailCore Suburban Rail ({railStatus?.live ? 'LIVE' : 'CACHED'})
+            </div>
+            <div>
+              <strong>Routing:</strong> Flood-weighted Dijkstra over 1,183-node Mumbai road graph (elevation, HAND, rainfall, tide, verified closures) compared against 3-line Suburban Rail topology.
+            </div>
+          </div>
+        </details>
       </section>
 
       {/* Road vs. Local Train Multimodal Comparison */}

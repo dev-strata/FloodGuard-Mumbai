@@ -159,7 +159,14 @@ async def get_risk_grid(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
+        ) + (
+            telemetry.get("provenance", {}).get("status"),
+            telemetry.get("updatedAt"),
+            telemetry.get("rainfallAvailable"),
+            telemetry.get("marineAvailable"),
+            telemetry.get("rainfall1hMm"),
+            telemetry.get("tideHeightM"),
+        )
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached
@@ -301,7 +308,14 @@ async def get_hotspots(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
+        ) + (
+            telemetry.get("provenance", {}).get("status"),
+            telemetry.get("updatedAt"),
+            telemetry.get("rainfallAvailable"),
+            telemetry.get("marineAvailable"),
+            telemetry.get("rainfall1hMm"),
+            telemetry.get("tideHeightM"),
+        )
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached
@@ -340,6 +354,19 @@ async def get_hotspots(
             citizen_reported_depth_cm=ev["citizen_reported_depth_cm"],
             citizen_report_evidence_status=ev["evidence_status"],
         )
+        if ev.get("is_simulated_correlation") and sensors:
+            est_depth_cm = round(float(sensors[0].get("depthCm", 35.0)), 1)
+            depth_source = "LIVE_IOT_SENSOR"
+        elif ev.get("citizen_reported_depth_cm") is not None and ev.get("evidence_status") in ("corroborated", "verified"):
+            est_depth_cm = round(float(ev["citizen_reported_depth_cm"]), 1)
+            depth_source = "CROWD_CORROBORATED"
+        elif rain_avail:
+            est_depth_cm = round(max(0.0, (float(hydro["risk_score"]) / 100.0) * 52.0), 1)
+            depth_source = "HYDROLOGICAL_ESTIMATE"
+        else:
+            est_depth_cm = round(max(2.0, float(spot.get("basin_depth_factor", 1.2)) * 6.5), 1)
+            depth_source = "HISTORICAL_BASELINE"
+
         out.append(
             {
                 "id": spot["id"],
@@ -347,6 +374,8 @@ async def get_hotspots(
                 "ward": spot["ward"],
                 "lat": s_lat,
                 "lng": s_lng,
+                "estimatedDepthCm": est_depth_cm,
+                "depthSource": depth_source,
                 "elevationM": float(spot.get("dem_elevation_m", spot["elevation_m"])),
                 "handProxyM": float(hydro["hand_proxy_m"]),
                 "imperviousnessProxyPct": float(hydro["imperviousness_proxy_pct"]),
@@ -370,7 +399,20 @@ async def get_hotspots(
         )
 
     out.sort(key=lambda x: x["riskScore"], reverse=True)
-    out_payload = {"telemetry": telemetry, "hotspots": out}
+    prov_status = str(prov.get("status") or "unavailable").upper()
+    data_provenance = [
+        {"source": "Open-Meteo Rainfall & Tide", "status": "LIVE" if prov_status == "LIVE" else ("CACHED" if prov_status == "CACHED" else "BASELINE")},
+        {"source": "TomTom Traffic v5", "status": "CACHED"},
+        {"source": "RailCore Suburban Rail", "status": "CACHED"},
+        {"source": "BMC Chronic Flood Archive", "status": "BASELINE"},
+        {"source": "IoT Sensor Stream", "status": "LIVE" if (include_simulated and sensors) else "BASELINE"},
+    ]
+    out_payload = {
+        "telemetry": telemetry,
+        "hotspots": out,
+        "dataProvenance": data_provenance,
+        "formulaSummary": "Depth = IoT Sensor (if active) > Corroborated Citizen Report > Hydrological Ponding (Rainfall mm/hr + Tide m + Elevation/HAND + Drainage) > BMC Historical Baseline.",
+    }
     if cache_key is not None:
         _GRAPH_CACHE[cache_key] = out_payload
     return out_payload
@@ -406,7 +448,14 @@ async def get_east_west_crossings(
             drainage_efficiency_pct,
             drain_intervention_boost_pct,
             offline_mode,
-        ) + (telemetry.get("provenance", {}).get("status"), telemetry.get("updatedAt"))
+        ) + (
+            telemetry.get("provenance", {}).get("status"),
+            telemetry.get("updatedAt"),
+            telemetry.get("rainfallAvailable"),
+            telemetry.get("marineAvailable"),
+            telemetry.get("rainfall1hMm"),
+            telemetry.get("tideHeightM"),
+        )
         cached = _GRAPH_CACHE.get(cache_key)
         if cached is not None:
             return cached

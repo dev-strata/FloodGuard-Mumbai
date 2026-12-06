@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -58,6 +58,7 @@ class CreateReportBody(BaseModel):
     photoBase64: str | None = Field(default=None, max_length=1000000)
     captureSource: Literal["live_camera", "gallery", "none"] = "none"
     capturedAt: str | None = Field(default=None, max_length=64)
+    imageMetadata: dict[str, Any] | None = None
 
     @field_validator("locationName", "description")
     @classmethod
@@ -194,7 +195,7 @@ async def create_report(
     active_before = report_store.list_active_reports(include_operator_details=True)
     try:
         record, deduplicated = report_store.create_report(
-            body.model_dump(exclude={"captureSource", "capturedAt"}),
+            body.model_dump(exclude={"captureSource", "capturedAt", "imageMetadata"}),
             creator_token_hash=creator_hash,
             creator_notify_hash=notify_client_hash,
         )
@@ -239,6 +240,7 @@ async def create_report(
         capture_source=body.captureSource,
         captured_at=body.capturedAt,
         photo_base64=body.photoBase64,
+        image_metadata=body.imageMetadata,
     )
     cache_report_trust(record["id"], trust_data)
     sanitized.update(trust_data)
