@@ -920,6 +920,8 @@ export interface RescueZoneItem {
   strandedCitizensCount: number;
   rescuedCitizensCount: number;
   allCitizensRescued: boolean;
+  depthCm?: number | null;
+  source?: string;
   createdAt: string;
 }
 
@@ -943,15 +945,30 @@ export interface AllSafeBroadcastItem {
   clearedAt: string;
 }
 
+export interface RescueTacticalSummary {
+  activeZonesCount: number;
+  clearedZonesCount: number;
+  totalInboundSos: number;
+  pendingSosCount: number;
+  unitsDeployedCount: number;
+  rescuedSafeCount: number;
+  inboundByWard: Record<string, number>;
+}
+
 export interface RescueStateResponse {
   sosRequests: RescueSosItem[];
   emergencyZones: RescueZoneItem[];
   volunteers: RescueVolunteerItem[];
   allSafeBroadcasts: AllSafeBroadcastItem[];
+  tacticalSummary?: RescueTacticalSummary;
 }
 
-export async function fetchRescueState(): Promise<RescueStateResponse> {
-  return fetchJson<RescueStateResponse>(`${API_BASE_URL}/api/rescue/state`);
+export async function fetchRescueState(ticketIds?: string[]): Promise<RescueStateResponse> {
+  const qs =
+    ticketIds && ticketIds.length > 0
+      ? `?ticket_id=${encodeURIComponent(ticketIds.join(','))}`
+      : '';
+  return fetchJson<RescueStateResponse>(`${API_BASE_URL}/api/rescue/state${qs}`);
 }
 
 export async function submitCitizenSos(payload: {
@@ -992,6 +1009,8 @@ export async function createEmergencyZone(payload: {
   radiusMeters: number;
   severity: 'high' | 'critical' | 'moderate';
   instructions: string;
+  depthCm?: number;
+  source?: string;
 }): Promise<{ zone: RescueZoneItem }> {
   return fetchJson(`${API_BASE_URL}/api/rescue/zones`, {
     method: 'POST',

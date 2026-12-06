@@ -27,7 +27,15 @@ import {
   markCitizenNotificationRead,
   markOperatorNotificationRead,
 } from '@/lib/api';
-import { formatRelativeIstTime } from '@/lib/citizenStorage';
+import {
+  LOCAL_ALERTS_EVENT,
+  archiveLocalCitizenAlert,
+  formatRelativeIstTime,
+  loadLocalCitizenAlerts,
+  markAllLocalCitizenAlertsRead,
+  markLocalCitizenAlertRead,
+  type LocalCitizenAlertRecord,
+} from '@/lib/citizenStorage';
 
 export function formatNotificationBadgeCount(unreadCount: number): string {
   if (!Number.isFinite(unreadCount) || unreadCount <= 0) return '';
@@ -96,6 +104,7 @@ export function NotificationBell({
   const [open, setOpen] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
   const [items, setItems] = useState<InAppNotificationItem[]>([]);
+  const [localAlerts, setLocalAlerts] = useState<LocalCitizenAlertRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -110,10 +119,19 @@ export function NotificationBell({
 
   useEffect(() => {
     mountedRef.current = true;
+    if (!isOperator) {
+      setLocalAlerts(loadLocalCitizenAlerts());
+      const onLocalUpdate = () => setLocalAlerts(loadLocalCitizenAlerts());
+      window.addEventListener(LOCAL_ALERTS_EVENT, onLocalUpdate);
+      return () => {
+        mountedRef.current = false;
+        window.removeEventListener(LOCAL_ALERTS_EVENT, onLocalUpdate);
+      };
+    }
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [isOperator]);
 
   const loadInbox = useCallback(
     async (opts?: { offset?: number; append?: boolean; unreadOnly?: boolean }) => {
@@ -183,6 +201,10 @@ export function NotificationBell({
 
   const handleMarkRead = async (item: InAppNotificationItem) => {
     if (item.isRead) return;
+    if (item.id.startsWith('local-')) {
+      setLocalAlerts(markLocalCitizenAlertRead(item.id));
+      return;
+    }
     setBusyId(item.id);
     try {
       if (isOperator) {
@@ -205,6 +227,9 @@ export function NotificationBell({
 
   const handleMarkAllRead = async () => {
     setBusyId('__all__');
+    if (!isOperator) {
+      setLocalAlerts(markAllLocalCitizenAlertsRead());
+    }
     try {
       if (isOperator) {
         await markAllOperatorNotificationsRead(workspace);
@@ -225,6 +250,10 @@ export function NotificationBell({
   };
 
   const handleArchive = async (item: InAppNotificationItem) => {
+    if (item.id.startsWith('local-')) {
+      setLocalAlerts(archiveLocalCitizenAlert(item.id));
+      return;
+    }
     setBusyId(item.id);
     try {
       if (isOperator) {
@@ -254,7 +283,31 @@ export function NotificationBell({
     }
   };
 
-  const badgeLabel = formatNotificationBadgeCount(unreadCount);
+  const localMapped: InAppNotificationItem[] = isOperator
+    ? []
+    : localAlerts
+        .filter((a) => (filterMode === 'unread' ? !a.isRead : true))
+        .map((a) => ({
+          id: a.id,
+          recipientRecordId: a.id,
+          eventKey: a.dedupeKey || a.id,
+          eventType: 'rescue.sos_status',
+          targetWorkspace: 'citizen',
+          title: a.title,
+          message: a.message,
+          priority: a.priority,
+          category: a.category,
+          ward: a.ward ?? null,
+          sourceVerificationStatus: 'reported',
+          createdAt: a.createdAt,
+          isRead: a.isRead,
+          readAt: a.readAt ?? null,
+          isArchived: false,
+        }));
+  const mergedItems = [...localMapped, ...items];
+  const localUnreadCount = isOperator ? 0 : localAlerts.filter((a) => !a.isRead).length;
+  const totalUnread = unreadCount + localUnreadCount;
+  const badgeLabel = formatNotificationBadgeCount(totalUnread);
   const triggerClasses =
     variant === 'dark'
       ? 'border-white/20 bg-white/10 text-white hover:bg-white/15'
@@ -271,7 +324,7 @@ export function NotificationBell({
             void loadInbox({ offset: 0, append: false });
           }
         }}
-        aria-label={`Open notifications (${unreadCount} unread)`}
+        aria-label={`Open notifications (${totalUnread} unread)`}
         aria-expanded={open}
         className={`relative inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold min-h-[34px] transition-colors ${triggerClasses}`}
       >
@@ -297,9 +350,9 @@ export function NotificationBell({
             <div>
               <div className="text-sm font-bold flex items-center gap-2">
                 <span>Notification Centre</span>
-                {unreadCount > 0 && (
+                {totalUnread > 0 && (
                   <span className="rounded-full bg-[#C65B50] px-2 py-0.5 text-[10px] font-bold">
-                    {unreadCount} unread
+                    {totalUnread} unread
                   </span>
                 )}
               </div>
@@ -341,7 +394,7 @@ export function NotificationBell({
                   filterMode === 'all' ? 'bg-[#102A43] text-white' : 'text-[#627586]'
                 }`}
               >
-                All ({total})
+                All ({total + (isOperator ? 0 : localAlerts.length)})
               </button>
               <button
                 type="button"
@@ -350,7 +403,7 @@ export function NotificationBell({
                   filterMode === 'unread' ? 'bg-[#102A43] text-white' : 'text-[#627586]'
                 }`}
               >
-                Unread ({unreadCount})
+                Unread ({totalUnread})
               </button>
             </div>
 
@@ -369,7 +422,7 @@ export function NotificationBell({
               )}
               <button
                 type="button"
-                disabled={unreadCount === 0 || busyId === '__all__'}
+                disabled={totalUnread === 0 || busyId === '__all__'}
                 onClick={handleMarkAllRead}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4E9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#102A43] hover:bg-[#E6F4F4] disabled:opacity-45"
               >
@@ -405,12 +458,12 @@ export function NotificationBell({
               </div>
             )}
 
-            {loading && items.length === 0 ? (
+            {loading && mergedItems.length === 0 ? (
               <div className="p-6 space-y-2">
                 <div className="h-12 rounded-xl bg-slate-100 animate-pulse" />
                 <div className="h-12 rounded-xl bg-slate-100 animate-pulse" />
               </div>
-            ) : items.length === 0 ? (
+            ) : mergedItems.length === 0 ? (
               <div className="p-6 text-center space-y-2">
                 <Bell className="w-7 h-7 mx-auto text-[#94A3B8]" />
                 <div className="text-sm font-semibold text-[#102A43]">
@@ -423,7 +476,7 @@ export function NotificationBell({
                 </p>
               </div>
             ) : (
-              items.map((item) => {
+              mergedItems.map((item) => {
                 const prio = getPriorityBadgeStyle(item.priority);
                 return (
                   <div

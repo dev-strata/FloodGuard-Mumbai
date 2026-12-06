@@ -94,6 +94,15 @@ export default function CitizenHomeTab({
   const prefersReducedMotion = useReducedMotion();
   const [layerVisibility, setLayerVisibility] = useState<MapLayerVisibility>(DEFAULT_LAYER_VISIBILITY);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [mapFocusTarget, setMapFocusTarget] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
+  const [focusedSensor, setFocusedSensor] = useState<{
+    lat: number;
+    lng: number;
+    name: string;
+    depthCm: number;
+    ward?: string;
+    floodStage: string;
+  } | null>(null);
 
   const refPoint = userLocation || { lat: selectedArea.lat, lng: selectedArea.lng };
 
@@ -107,9 +116,8 @@ export default function CitizenHomeTab({
   const riskBand = resolveRiskBand(nearestHotspot?.spot.riskScore ?? null);
 
   const mySos =
-    (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) ||
-    rescueState?.sosRequests[0] ||
-    null;
+    (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) || null;
+  const activeDangerZones = (rescueState?.emergencyZones ?? []).filter((z) => z.status === 'ACTIVE');
   const activeBroadcast = rescueState?.allSafeBroadcasts?.[0] ?? null;
 
   const toggleLayer = (key: keyof MapLayerVisibility) => {
@@ -126,10 +134,34 @@ export default function CitizenHomeTab({
       {simulatedSensors.length > 0 && (() => {
         const topSpike = [...simulatedSensors].sort((a, b) => b.depthCm - a.depthCm)[0];
         const critical = topSpike.depthCm > 35;
+        const floodStage =
+          topSpike.depthCm >= 60
+            ? 'Severe Surge (Avoid Corridor)'
+            : topSpike.depthCm >= 35
+            ? 'Critical Waterlogging'
+            : 'Elevated Runoff Watch';
+        const handleFocusSensor = () => {
+          setMapFocusTarget({ lat: topSpike.lat, lng: topSpike.lng, zoom: 15.2 });
+          setFocusedSensor({
+            lat: topSpike.lat,
+            lng: topSpike.lng,
+            name: topSpike.locationName,
+            depthCm: topSpike.depthCm,
+            floodStage,
+          });
+          onMapInspect(topSpike.lat, topSpike.lng);
+          const el = document.getElementById('citizen-home-map-card');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
         return (
           <div
-            role="status"
-            className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            role="button"
+            tabIndex={0}
+            onClick={handleFocusSensor}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') handleFocusSensor();
+            }}
+            className={`cursor-pointer rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs transition-all hover:shadow-md ${
               critical
                 ? 'border-[#E11D48]/40 bg-[#E11D48]/10 text-[#9F1239] dark:text-rose-200'
                 : 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
@@ -144,13 +176,9 @@ export default function CitizenHomeTab({
                 {topSpike.locationName} ({Math.round(topSpike.depthCm)} cm)
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('map')}
-              className="font-semibold underline underline-offset-2 shrink-0"
-            >
-              View Transit →
-            </button>
+            <span className="font-semibold underline underline-offset-2 shrink-0">
+              Focus Sensor on Map →
+            </span>
           </div>
         );
       })()}
@@ -313,7 +341,7 @@ export default function CitizenHomeTab({
                 </div>
               ) : (
                 <div className="text-[11px] text-[var(--fg-secondary)]">
-                  Awaiting Civic volunteer assignment ·{' '}
+                  Awaiting Emergency Tactical Dispatch assignment ·{' '}
                   <button
                     type="button"
                     onClick={() => onNavigateTab('alerts')}
@@ -329,7 +357,10 @@ export default function CitizenHomeTab({
       )}
 
       {/* 4. LARGE INTERACTIVE MUMBAI FLOOD MAP (ZERO OVERLAP) */}
-      <section className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3 shadow-sm">
+      <section
+        id="citizen-home-map-card"
+        className="rounded-2xl border border-[var(--fg-border)] bg-[var(--fg-surface)] p-4 sm:p-5 space-y-3 shadow-sm"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <MapIcon className="w-4 h-4 text-[#2563EB]" />
@@ -382,6 +413,48 @@ export default function CitizenHomeTab({
           ))}
         </div>
 
+        {/* Active Synchronized Danger Zone Hazard Pill */}
+        {activeDangerZones.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeDangerZones.slice(0, 2).map((zone) => {
+              const depthText = zone.depthCm ? `${Math.round(zone.depthCm)} cm` : zone.severity.toUpperCase();
+              return (
+                <div
+                  key={zone.id}
+                  className="inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 py-1 text-[11px] font-bold text-rose-700 dark:text-rose-200"
+                >
+                  <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+                  <span>
+                    Active Waterlogging Zone: {depthText} — Avoid Low-Lying Corridors ({zone.name})
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Active Sensor Surge Telemetry Callout Card */}
+        {focusedSensor && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-rose-800 dark:text-rose-200">
+                Active Sensor Surge: {focusedSensor.name}
+              </div>
+              <div className="text-[11px] text-rose-700 dark:text-rose-300">
+                Measured Depth: <strong>{Math.round(focusedSensor.depthCm)} cm</strong> · Stage:{' '}
+                <strong>{focusedSensor.floodStage}</strong>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFocusedSensor(null)}
+              className="rounded-lg border border-rose-400/40 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-200"
+            >
+              Clear Focus
+            </button>
+          </div>
+        )}
+
         <div className="h-[420px] sm:h-[500px] rounded-2xl overflow-hidden border border-[var(--fg-border)]">
           <MapCanvas
             role="citizen"
@@ -390,6 +463,9 @@ export default function CitizenHomeTab({
             reports={reports}
             publicIncidents={publicIncidents}
             sensors={simulatedSensors}
+            emergencyZones={rescueState?.emergencyZones ?? []}
+            highlightedSensor={focusedSensor}
+            focusTarget={mapFocusTarget}
             routeResult={null}
             isolation={null}
             pickMode={null}

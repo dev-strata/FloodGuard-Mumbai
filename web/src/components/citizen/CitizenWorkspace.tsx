@@ -69,16 +69,20 @@ import {
   submitCitizenSos,
   trackCitizenReports,
   upvoteCitizenReport,
+  type RescueSosItem,
   type RescueStateResponse,
 } from '@/lib/api';
 import {
   loadCitizenPrefs,
   loadConfirmedReportIds,
+  loadMySosIds,
   loadSubmittedReports,
   loadWebOfflineQueue,
   markReportConfirmedLocally,
+  pushLocalCitizenAlert,
   recordSubmittedReport,
   saveCitizenPrefs,
+  saveMySosId,
   saveWebOfflineQueue,
   type CitizenPreferences,
   type QueuedWebReport,
@@ -142,7 +146,7 @@ export default function CitizenWorkspace() {
   const [liveDemoSync, setLiveDemoSync] = useState(false);
   const [simulatedSensors, setSimulatedSensors] = useState<SimulatedSensorReading[]>([]);
   const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
-  const [mySosId, setMySosId] = useState<string | null>(null);
+  const [mySosId, setMySosId] = useState<string | null>(() => loadMySosIds()[0] ?? null);
   const [sosModalOpen, setSosModalOpen] = useState(false);
   const [sosSubmitting, setSosSubmitting] = useState(false);
   const [mapSubTab, setMapSubTab] = useState<'flood' | 'crossings' | 'community'>('flood');
@@ -329,10 +333,38 @@ export default function CitizenWorkspace() {
         })
         .catch(() => {});
 
-      void fetchRescueState()
+      const myTicketIds = loadMySosIds();
+      void fetchRescueState(myTicketIds)
         .then((rState) => {
           if (refreshSeqRef.current !== seq) return;
           setRescueState(rState);
+          const activeTicket =
+            rState.sosRequests.find((s) => myTicketIds.includes(s.id)) || null;
+          if (activeTicket) {
+            setMySosId((prev) => prev || activeTicket.id);
+            if (
+              activeTicket.status === 'VOLUNTEER_DISPATCHED' ||
+              activeTicket.status === 'EN_ROUTE'
+            ) {
+              pushLocalCitizenAlert({
+                dedupeKey: `sos:${activeTicket.id}:assigned`,
+                title: `Rescue Unit Assigned · #${activeTicket.id}`,
+                message: 'NDRF / Fire Brigade unit assigned to your location.',
+                priority: 'high',
+                category: 'incident',
+                ward: activeTicket.ward,
+              });
+            } else if (activeTicket.status === 'RESCUED_SAFE') {
+              pushLocalCitizenAlert({
+                dedupeKey: `sos:${activeTicket.id}:safe`,
+                title: `Rescued & Safe · #${activeTicket.id}`,
+                message: 'Rescue confirmed complete. Field unit marked all safe.',
+                priority: 'normal',
+                category: 'incident',
+                ward: activeTicket.ward,
+              });
+            }
+          }
         })
         .catch(() => {});
 
@@ -761,12 +793,17 @@ export default function CitizenWorkspace() {
               <span className="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--fg-navy)] text-white">
                 <Shield className="w-4 h-4 md:w-5 md:h-5" />
               </span>
-              <div className="min-w-0 flex items-center gap-1.5">
-                <span className="font-heading text-sm md:text-base font-bold leading-tight tracking-tight truncate">
-                  FloodGuard
-                </span>
-                <span className="rounded-full bg-[var(--fg-teal-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--fg-teal)] whitespace-nowrap">
-                  Ward {selectedArea.ward}
+              <div className="min-w-0 flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-heading text-sm md:text-base font-bold leading-tight tracking-tight truncate">
+                    FloodGuard
+                  </span>
+                  <span className="rounded-full bg-[var(--fg-teal-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--fg-teal)] whitespace-nowrap">
+                    Ward {selectedArea.ward}
+                  </span>
+                </div>
+                <span className="hidden sm:block text-[10px] font-medium text-[var(--fg-secondary)] truncate">
+                  Citizen Portal &amp; Commuter Safety
                 </span>
               </div>
             </Link>
@@ -1055,9 +1092,38 @@ export default function CitizenWorkspace() {
                 onUpdatePrefs={handleUpdatePrefs}
                 rescueState={rescueState}
                 mySosId={mySosId}
-                onSosCreated={setMySosId}
+                onSosCreated={(sosId, sosRecord) => {
+                  saveMySosId(sosId);
+                  setMySosId(sosId);
+                  if (sosRecord) {
+                    setRescueState((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            sosRequests: [
+                              sosRecord,
+                              ...prev.sosRequests.filter((s) => s.id !== sosId),
+                            ],
+                          }
+                        : {
+                            sosRequests: [sosRecord],
+                            emergencyZones: [],
+                            volunteers: [],
+                            allSafeBroadcasts: [],
+                          }
+                    );
+                  }
+                  pushLocalCitizenAlert({
+                    dedupeKey: `sos:${sosId}:created`,
+                    title: `SOS Logged · #${sosId}`,
+                    message: `SOS Reference #${sosId} logged with Emergency Tactical Dispatch.`,
+                    priority: 'urgent',
+                    category: 'incident',
+                    ward: sosRecord?.ward || selectedArea.ward,
+                  });
+                }}
                 onRefreshRescue={async () => {
-                  const next = await fetchRescueState();
+                  const next = await fetchRescueState(loadMySosIds());
                   setRescueState(next);
                 }}
                 selectedArea={selectedArea}
@@ -1294,10 +1360,38 @@ export default function CitizenWorkspace() {
                     needsMedical: sosForm.needsMedical,
                     note: sosForm.note,
                   });
+                  saveMySosId(res.sos.id);
                   setMySosId(res.sos.id);
+                  setRescueState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          sosRequests: [
+                            res.sos,
+                            ...prev.sosRequests.filter((s) => s.id !== res.sos.id),
+                          ],
+                        }
+                      : {
+                          sosRequests: [res.sos],
+                          emergencyZones: [],
+                          volunteers: [],
+                          allSafeBroadcasts: [],
+                        }
+                  );
+                  pushLocalCitizenAlert({
+                    dedupeKey: `sos:${res.sos.id}:created`,
+                    title: `SOS Logged · #${res.sos.id}`,
+                    message: `SOS Reference #${res.sos.id} logged with Emergency Tactical Dispatch.`,
+                    priority: 'urgent',
+                    category: 'incident',
+                    ward: res.sos.ward,
+                  });
                   setSosModalOpen(false);
-                  setToast({ msg: 'SOS sent to Civic & Emergency Operations.', tone: 'success' });
-                  const nextState = await fetchRescueState();
+                  setToast({
+                    msg: `SOS Reference #${res.sos.id} logged with Emergency Tactical Dispatch.`,
+                    tone: 'success',
+                  });
+                  const nextState = await fetchRescueState(loadMySosIds());
                   setRescueState(nextState);
                 } catch {
                   setToast({ msg: 'Could not send SOS. Please retry.', tone: 'error' });

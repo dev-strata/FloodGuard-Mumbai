@@ -40,13 +40,11 @@ import type {
 } from '@shared/types';
 import {
   ApiError,
-  assignVolunteerToSos,
   clearSimulatedSensors,
   clearZoneAndBroadcastSafe,
   compareWhatIfScenario,
   createEmergencyZone,
   createIncident,
-  dispatchVolunteersToZone,
   fetchAdminReports,
   fetchAuditLog,
   fetchCivicPlaybook,
@@ -159,16 +157,14 @@ export default function CivicWorkspace() {
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
   const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
   const [zoneForm, setZoneForm] = useState({
-    name: 'Hindmata Rescue Zone',
+    name: 'Hindmata Hazard Zone',
     ward: 'F/S',
     centerLat: 19.0076,
     centerLng: 72.8424,
     radiusMeters: 800,
     severity: 'critical' as 'high' | 'critical' | 'moderate',
-    instructions: 'Move to upper floors; rescue boats dispatched.',
+    instructions: 'Avoid low-lying corridors; Emergency Tactical Dispatch alerted.',
   });
-  const [selectedVolByZone, setSelectedVolByZone] = useState<Record<string, string>>({});
-  const [selectedVolBySos, setSelectedVolBySos] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -288,37 +284,49 @@ export default function CivicWorkspace() {
         evalRes,
         audRes,
         notifyAudRes,
+        rState,
       ] = await Promise.all([
-        fetchRiskGrid(queryParams),
-        fetchHotspots(queryParams),
-        fetchIncidents(),
-        fetchAdminReports(),
+        fetchRiskGrid(queryParams).catch(() => null),
+        fetchHotspots(queryParams).catch(() => null),
+        fetchIncidents().catch(() => null),
+        fetchAdminReports().catch(() => null),
         fetchSimulatedSensors().catch(() => ({
           sensors: [] as SimulatedSensorReading[],
           simulatedCorrelations: [] as SimulatedCorrelation[],
         })),
-        fetchCivicPlaybook(queryParams),
-        fetchFloodArchive(),
-        fetchEvaluationMetrics(),
-        fetchAuditLog(80),
+        fetchCivicPlaybook(queryParams).catch(() => null),
+        fetchFloodArchive().catch(() => null),
+        fetchEvaluationMetrics().catch(() => null),
+        fetchAuditLog(80).catch(() => null),
         fetchNotificationDeliveriesAudit(50).catch(() => null),
+        fetchRescueState().catch(() => null),
       ]);
       if (refreshSeqRef.current !== seq) return;
 
-      setRiskGrid(gridRes);
-      setTelemetry(gridRes.telemetry);
-      setHotspots(spotsRes.hotspots);
-      setIncidents(incRes);
-      setReports(adminReps.reports);
-      setSimCorrelations(adminReps.simulatedCorrelations);
-      setSensors(sensRes.sensors);
-      setPlaybook(playRes);
-      setArchiveEvents(archRes.events);
-      setEvaluation(evalRes);
-      setAuditData(audRes);
-      setNotifyAudit(notifyAudRes);
+      if (!gridRes && !spotsRes) {
+        setBackendError('Unable to reach Civic Operations API');
+        return;
+      }
 
-      if (!queryParams.includeSimulated) {
+      if (gridRes) {
+        setRiskGrid(gridRes);
+        setTelemetry(gridRes.telemetry);
+      }
+      if (spotsRes) setHotspots(spotsRes.hotspots);
+      if (incRes) setIncidents(incRes);
+      if (adminReps) {
+        setReports(adminReps.reports);
+        setSimCorrelations(adminReps.simulatedCorrelations);
+      }
+      setSensors(sensRes.sensors);
+      if (playRes) setPlaybook(playRes);
+      if (archRes) setArchiveEvents(archRes.events);
+      if (evalRes) setEvaluation(evalRes);
+      if (audRes) setAuditData(audRes);
+      setNotifyAudit(notifyAudRes);
+      if (rState) setRescueState(rState);
+
+      if (gridRes && !queryParams.includeSimulated) {
         setSim((prev) => {
           const nextRain = gridRes.telemetry.rainfallMmHr ?? prev.rainfallMmHr;
           const nextTide = gridRes.telemetry.tideHeightM ?? prev.tideHeightM;
@@ -615,7 +623,7 @@ export default function CivicWorkspace() {
     },
     { id: 'playbooks', label: 'Action Plans', icon: <Building2 className="w-4 h-4" /> },
     { id: 'whatif', label: 'What-If', icon: <FlaskConical className="w-4 h-4" /> },
-    { id: 'rescue', label: 'Rescue Ecosystem', icon: <ShieldCheck className="w-4 h-4" /> },
+    { id: 'rescue', label: 'Hazard Zones & Oversight', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'memory', label: 'Flood Memory', icon: <History className="w-4 h-4" /> },
     { id: 'audit', label: 'Audit & Access', icon: <ShieldCheck className="w-4 h-4" /> },
   ];
@@ -624,8 +632,8 @@ export default function CivicWorkspace() {
 
   return (
     <OperatorShell
-      workspaceTitle="Civic Operations"
-      workspaceSubtitle="Evidence Review, Triage, What-If Modeling & Audit Governance"
+      workspaceTitle="Civic & Hydro-Met Command"
+      workspaceSubtitle="BMC / IMD Operations · Hydrology, IoT Sumps & Hazard Zone Oversight"
       navItems={navItems}
       activeTab={activeTab}
       onSelectTab={(id) => setActiveTab(id as CivicTab)}
@@ -702,6 +710,89 @@ export default function CivicWorkspace() {
                   subtext="Unverified literature/reference log"
                 />
               </div>
+
+              {/* Real-Time Emergency Response Summary (Macro Oversight Only) */}
+              {(() => {
+                const zones = rescueState?.emergencyZones ?? [];
+                const activeZonesCount =
+                  rescueState?.tacticalSummary?.activeZonesCount ??
+                  zones.filter((z) => z.status === 'ACTIVE').length;
+                const unitsDeployedCount =
+                  rescueState?.tacticalSummary?.unitsDeployedCount ??
+                  (rescueState?.volunteers ?? []).filter((v) => v.status === 'ASSIGNED').length;
+                const rescuesCompleted =
+                  rescueState?.tacticalSummary?.rescuedSafeCount ??
+                  (rescueState?.sosRequests ?? []).filter((s) => s.status === 'RESCUED_SAFE').length;
+                const inboundByWard = rescueState?.tacticalSummary?.inboundByWard ?? {};
+                const wardSummaryText =
+                  Object.keys(inboundByWard).length > 0
+                    ? Object.entries(inboundByWard)
+                        .map(([w, c]) => `${w}: ${c}`)
+                        .join(' · ')
+                    : 'No inbound SOS tickets';
+                const topSpike =
+                  sensors.length > 0 ? [...sensors].sort((a, b) => b.depthCm - a.depthCm)[0] : null;
+
+                return (
+                  <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#102A43]">
+                          Emergency Response Summary (Read-Only Macro Awareness)
+                        </h3>
+                        <p className="text-[11px] text-[#627586]">
+                          Live tactical life-safety telemetry synced from Emergency Tactical Dispatch. Unit assignment is restricted to Emergency Dispatch.
+                        </p>
+                      </div>
+                      {topSpike && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await createEmergencyZone({
+                              name: `${topSpike.locationName} Hazard Zone`,
+                              ward: 'F/S',
+                              centerLat: topSpike.lat,
+                              centerLng: topSpike.lng,
+                              radiusMeters: 800,
+                              severity: topSpike.depthCm >= 50 ? 'critical' : 'high',
+                              depthCm: Math.round(topSpike.depthCm),
+                              source: 'iot_sensor_spike',
+                              instructions: `Active Waterlogging Zone (${Math.round(topSpike.depthCm)} cm) declared from IoT sump spike.`,
+                            });
+                            const next = await fetchRescueState();
+                            setRescueState(next);
+                            setToast({
+                              msg: `Hazard Zone declared from ${topSpike.locationName} (${Math.round(topSpike.depthCm)} cm).`,
+                              tone: 'success',
+                            });
+                          }}
+                          className="rounded-lg bg-rose-600 hover:bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          Declare Hazard Zone from Sensor Spike ({Math.round(topSpike.depthCm)} cm)
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                      <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                        <div className="text-[11px] text-rose-700 font-semibold">Total Active Zones</div>
+                        <div className="text-lg font-bold text-rose-900 font-mono">{activeZonesCount}</div>
+                      </div>
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                        <div className="text-[11px] text-amber-800 font-semibold">Inbound SOS Volume by Ward</div>
+                        <div className="text-xs font-bold text-amber-950 mt-0.5">{wardSummaryText}</div>
+                      </div>
+                      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                        <div className="text-[11px] text-blue-700 font-semibold">Active Field Deployments</div>
+                        <div className="text-lg font-bold text-blue-900 font-mono">{unitsDeployedCount}</div>
+                      </div>
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                        <div className="text-[11px] text-emerald-800 font-semibold">Rescues Completed</div>
+                        <div className="text-lg font-bold text-emerald-900 font-mono">{rescuesCompleted}</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-6 rounded-2xl border border-[#DCE4E9] bg-white p-4 shadow-sm space-y-3">
@@ -1222,6 +1313,36 @@ export default function CivicWorkspace() {
                         ))}
                       </div>
                     )}
+                    {sensors.length > 0 && (() => {
+                      const topSpike = [...sensors].sort((a, b) => b.depthCm - a.depthCm)[0];
+                      return (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await createEmergencyZone({
+                              name: `${topSpike.locationName} Hazard Zone`,
+                              ward: 'F/S',
+                              centerLat: topSpike.lat,
+                              centerLng: topSpike.lng,
+                              radiusMeters: 800,
+                              severity: topSpike.depthCm >= 50 ? 'critical' : 'high',
+                              depthCm: Math.round(topSpike.depthCm),
+                              source: 'iot_sensor_spike',
+                              instructions: `Active Waterlogging Zone (${Math.round(topSpike.depthCm)} cm) declared from IoT sump spike.`,
+                            });
+                            const next = await fetchRescueState();
+                            setRescueState(next);
+                            setToast({
+                              msg: `Shared Danger Zone declared from ${topSpike.locationName} (${Math.round(topSpike.depthCm)} cm).`,
+                              tone: 'success',
+                            });
+                          }}
+                          className="rounded-lg bg-rose-600 hover:bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          Declare Hazard Zone from Sensor Spike ({topSpike.locationName} · {Math.round(topSpike.depthCm)} cm)
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -1788,6 +1909,7 @@ export default function CivicWorkspace() {
                       isolation={null}
                       reports={reports}
                       sensors={sensors}
+                      emergencyZones={rescueState?.emergencyZones ?? []}
                       pumpMarkers={pumpResult?.recommendedJunctions || []}
                       pickMode={null}
                       originCoord={null}
@@ -1811,20 +1933,20 @@ export default function CivicWorkspace() {
             </div>
           )}
 
-          {/* 6. RESCUE ECOSYSTEM */}
+          {/* 6. DANGER ZONES & MACRO OVERSIGHT */}
           {activeTab === 'rescue' && (
             <div className="space-y-5">
               <SectionHeader
-                title="Closed-Loop Rescue Ecosystem"
-                subtitle="Monitor stranded citizens, activate Emergency Rescue Zones, dispatch registered volunteers, and broadcast All-Safe."
+                title="Civic Danger Zones & Macro Rescue Oversight"
+                subtitle="Declare hydrological Danger Zones from sensor spikes, monitor aggregated SOS & rescue progress across wards, and normalize sectors once rescues complete. Tactical field unit dispatch is handled by Emergency Tactical Dispatch."
               />
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Left: Stranded Citizens */}
+                {/* Left: Read-Only Macro SOS & Ward Oversight */}
                 <div className="lg:col-span-5 rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-[#102A43]">
-                      Stranded Citizens ({rescueState?.sosRequests.length ?? 0})
+                      Ward SOS Volume &amp; Rescue Tally ({rescueState?.sosRequests.length ?? 0})
                     </h3>
                     <button
                       type="button"
@@ -1841,104 +1963,66 @@ export default function CivicWorkspace() {
                       {(rescueState?.sosRequests ?? []).map((sos) => (
                         <div key={sos.id} className="rounded-xl border border-[#DCE4E9] bg-[#F8FAFB] p-3 text-xs space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#102A43]">{sos.citizenName}</span>
+                            <span className="font-bold text-[#102A43]">
+                              Ticket #{sos.id} · Ward {sos.ward}
+                            </span>
                             <div className="flex items-center gap-1">
                               {sos.needsMedical && (
                                 <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
                                   MEDICAL
                                 </span>
                               )}
-                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  sos.status === 'RESCUED_SAFE'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
                                 {sos.status}
                               </span>
                             </div>
                           </div>
                           <div className="text-[#475569]">
-                            Ward {sos.ward} · {sos.peopleCount} person(s) · {sos.hazardSeverity || `${sos.waterDepthCm} cm`}
+                            {sos.peopleCount} person(s) · {sos.hazardSeverity || `${sos.waterDepthCm} cm`}
                             {sos.landmark ? ` · ${sos.landmark}` : ''}
                           </div>
-                          {sos.immediateNeeds && sos.immediateNeeds.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {sos.immediateNeeds.map((need) => (
-                                <span
-                                  key={need}
-                                  className="rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold"
-                                >
-                                  {need}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {sos.note && <div className="text-[#64748B]">{sos.note}</div>}
                           {sos.assignedVolunteerName && (
                             <div className="text-[11px] font-semibold text-emerald-700">
-                              Assigned: {sos.assignedVolunteerName} ({sos.assignedVolunteerStatus || sos.status})
+                              Emergency Unit Assigned: {sos.assignedVolunteerName} ({sos.assignedVolunteerStatus || sos.status})
                             </div>
                           )}
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <select
-                              value={selectedVolBySos[sos.id] || ''}
-                              onChange={(e) =>
-                                setSelectedVolBySos((prev) => ({ ...prev, [sos.id]: e.target.value }))
-                              }
-                              className="rounded-lg border border-[#DCE4E9] bg-white px-2 py-1 text-[11px]"
-                            >
-                              <option value="">Assign Volunteer...</option>
-                              {(rescueState?.volunteers ?? [])
-                                .filter((v) => v.status === 'AVAILABLE')
-                                .map((v) => (
-                                  <option key={v.id} value={v.id}>
-                                    {v.name} ({v.ward})
-                                  </option>
-                                ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={!selectedVolBySos[sos.id]}
-                              onClick={async () => {
-                                const vid = selectedVolBySos[sos.id];
-                                if (!vid) return;
-                                await assignVolunteerToSos(sos.id, vid);
-                                const next = await fetchRescueState();
-                                setRescueState(next);
-                                setToast({ msg: 'Volunteer assigned directly to citizen SOS.', tone: 'success' });
-                              }}
-                              className="rounded-lg bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
-                            >
-                              Assign
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setZoneForm((f) => ({
-                                  ...f,
-                                  name: `${sos.ward} Rescue Zone`,
-                                  ward: sos.ward,
-                                  centerLat: sos.lat,
-                                  centerLng: sos.lng,
-                                }))
-                              }
-                              className="text-[11px] font-semibold text-[#0D9488] hover:underline ml-auto"
-                            >
-                              Pre-fill Zone →
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoneForm((f) => ({
+                                ...f,
+                                name: `${sos.ward} Hazard Zone`,
+                                ward: sos.ward,
+                                centerLat: sos.lat,
+                                centerLng: sos.lng,
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-[#0D9488] hover:underline"
+                          >
+                            Pre-fill Hazard Zone →
+                          </button>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
 
-                {/* Right: Create Zone + Active Zones */}
+                {/* Right: Declare Hazard Zone + Normalize Sector */}
                 <div className="lg:col-span-7 space-y-4">
                   <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3">
-                    <h3 className="text-sm font-bold text-[#102A43]">Create Emergency Rescue Zone</h3>
+                    <h3 className="text-sm font-bold text-[#102A43]">Declare Hydrological Danger / Hazard Zone</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <input
                         type="text"
                         value={zoneForm.name}
                         onChange={(e) => setZoneForm((f) => ({ ...f, name: e.target.value }))}
-                        placeholder="Zone Name"
+                        placeholder="Hazard Zone Name"
                         className="rounded-lg border border-[#DCE4E9] px-3 py-2"
                       />
                       <input
@@ -1953,13 +2037,13 @@ export default function CivicWorkspace() {
                       size="sm"
                       variant="primary"
                       onClick={async () => {
-                        await createEmergencyZone(zoneForm);
+                        await createEmergencyZone({ ...zoneForm, source: 'civic' });
                         const next = await fetchRescueState();
                         setRescueState(next);
-                        setToast({ msg: 'Emergency Rescue Zone activated.', tone: 'success' });
+                        setToast({ msg: 'Synchronized Danger Zone declared across all portals.', tone: 'success' });
                       }}
                     >
-                      Create Emergency Rescue Zone
+                      Declare Hazard Zone
                     </MotionButton>
                   </div>
 
@@ -1968,13 +2052,15 @@ export default function CivicWorkspace() {
                       zone.strandedCitizensCount > 0
                         ? Math.round((zone.rescuedCitizensCount / zone.strandedCitizensCount) * 100)
                         : 0;
-                    const availableVols = (rescueState?.volunteers ?? []).filter((v) => v.status === 'AVAILABLE');
                     return (
                       <div key={zone.id} className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="font-bold text-sm text-[#102A43]">{zone.name}</div>
-                            <div className="text-[#64748B]">Ward {zone.ward} · {zone.severity.toUpperCase()}</div>
+                            <div className="text-[#64748B]">
+                              Ward {zone.ward} · {zone.severity.toUpperCase()}
+                              {zone.depthCm ? ` · ${Math.round(zone.depthCm)} cm` : ''}
+                            </div>
                           </div>
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
@@ -1989,7 +2075,7 @@ export default function CivicWorkspace() {
 
                         <div className="space-y-1">
                           <div className="flex justify-between font-mono text-[11px]">
-                            <span>Rescue Progress</span>
+                            <span>Aggregate Rescue Progress</span>
                             <span>
                               {zone.rescuedCitizensCount} / {zone.strandedCitizensCount} Citizens Rescued
                             </span>
@@ -2001,46 +2087,20 @@ export default function CivicWorkspace() {
 
                         {zone.status === 'ACTIVE' && (
                           <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <select
-                              value={selectedVolByZone[zone.id] || ''}
-                              onChange={(e) =>
-                                setSelectedVolByZone((prev) => ({ ...prev, [zone.id]: e.target.value }))
-                              }
-                              className="rounded-lg border border-[#DCE4E9] px-2.5 py-1.5 text-xs"
-                            >
-                              <option value="">Select Registered Volunteer...</option>
-                              {availableVols.map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.name} ({v.ward})
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={!selectedVolByZone[zone.id]}
-                              onClick={async () => {
-                                const vid = selectedVolByZone[zone.id];
-                                if (!vid) return;
-                                await dispatchVolunteersToZone(zone.id, [vid]);
-                                const next = await fetchRescueState();
-                                setRescueState(next);
-                                setToast({ msg: 'Volunteer dispatched to Rescue Zone.', tone: 'success' });
-                              }}
-                              className="rounded-lg bg-[#0C2334] px-3 py-1.5 font-semibold text-white disabled:opacity-50"
-                            >
-                              Assign Volunteer
-                            </button>
                             <button
                               type="button"
                               onClick={async () => {
                                 await clearZoneAndBroadcastSafe(zone.id);
                                 const next = await fetchRescueState();
                                 setRescueState(next);
-                                setToast({ msg: 'Zone cleared & All-Safe broadcast sent.', tone: 'success' });
+                                setToast({
+                                  msg: 'Sector normalized to green baseline & All-Safe broadcast sent.',
+                                  tone: 'success',
+                                });
                               }}
                               className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
                             >
-                              Clear Zone &amp; Broadcast All-Safe to Citizens
+                              Normalize Sector / Clear Hazard
                             </button>
                           </div>
                         )}

@@ -181,3 +181,108 @@ export function formatRelativeIstTime(iso?: string | null): string {
     minute: '2-digit',
   });
 }
+
+
+const MY_SOS_IDS_KEY = 'floodguard:my_sos_ids_v1';
+const LOCAL_ALERTS_KEY = 'floodguard:local_citizen_alerts_v1';
+export const LOCAL_ALERTS_EVENT = 'floodguard:local-alerts-updated';
+
+export interface LocalCitizenAlertRecord {
+  id: string;
+  dedupeKey?: string;
+  title: string;
+  message: string;
+  priority: 'urgent' | 'high' | 'normal';
+  category: string;
+  ward?: string | null;
+  createdAt: string;
+  isRead: boolean;
+  readAt?: string | null;
+}
+
+export function loadMySosIds(): string[] {
+  const arr = safeReadJson<string[]>(MY_SOS_IDS_KEY, []);
+  return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : [];
+}
+
+export function saveMySosId(sosId: string): string[] {
+  const clean = sosId.trim();
+  if (!clean) return loadMySosIds();
+  const prev = loadMySosIds();
+  if (prev.includes(clean)) return prev;
+  const next = [clean, ...prev].slice(0, 20);
+  safeWriteJson(MY_SOS_IDS_KEY, next);
+  return next;
+}
+
+export function loadLocalCitizenAlerts(): LocalCitizenAlertRecord[] {
+  const arr = safeReadJson<LocalCitizenAlertRecord[]>(LOCAL_ALERTS_KEY, []);
+  return Array.isArray(arr) ? arr : [];
+}
+
+export function pushLocalCitizenAlert(entry: {
+  dedupeKey?: string;
+  title: string;
+  message: string;
+  priority?: 'urgent' | 'high' | 'normal';
+  category?: string;
+  ward?: string | null;
+}): LocalCitizenAlertRecord[] {
+  const existing = loadLocalCitizenAlerts();
+  if (entry.dedupeKey && existing.some((a) => a.dedupeKey === entry.dedupeKey)) {
+    return existing;
+  }
+  const rec: LocalCitizenAlertRecord = {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    dedupeKey: entry.dedupeKey,
+    title: entry.title,
+    message: entry.message,
+    priority: entry.priority || 'high',
+    category: entry.category || 'incident',
+    ward: entry.ward ?? null,
+    createdAt: new Date().toISOString(),
+    isRead: false,
+    readAt: null,
+  };
+  const next = [rec, ...existing].slice(0, 30);
+  safeWriteJson(LOCAL_ALERTS_KEY, next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCAL_ALERTS_EVENT));
+  }
+  return next;
+}
+
+export function markLocalCitizenAlertRead(alertId: string): LocalCitizenAlertRecord[] {
+  const now = new Date().toISOString();
+  const next = loadLocalCitizenAlerts().map((a) =>
+    a.id === alertId ? { ...a, isRead: true, readAt: a.readAt || now } : a
+  );
+  safeWriteJson(LOCAL_ALERTS_KEY, next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCAL_ALERTS_EVENT));
+  }
+  return next;
+}
+
+export function markAllLocalCitizenAlertsRead(): LocalCitizenAlertRecord[] {
+  const now = new Date().toISOString();
+  const next = loadLocalCitizenAlerts().map((a) => ({
+    ...a,
+    isRead: true,
+    readAt: a.readAt || now,
+  }));
+  safeWriteJson(LOCAL_ALERTS_KEY, next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCAL_ALERTS_EVENT));
+  }
+  return next;
+}
+
+export function archiveLocalCitizenAlert(alertId: string): LocalCitizenAlertRecord[] {
+  const next = loadLocalCitizenAlerts().filter((a) => a.id !== alertId);
+  safeWriteJson(LOCAL_ALERTS_KEY, next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCAL_ALERTS_EVENT));
+  }
+  return next;
+}

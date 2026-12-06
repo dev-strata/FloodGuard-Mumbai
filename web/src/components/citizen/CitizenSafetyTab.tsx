@@ -13,6 +13,7 @@ import type {
 import {
   registerRescueVolunteer,
   submitCitizenSos,
+  type RescueSosItem,
   type RescueStateResponse,
 } from '@/lib/api';
 import type { CitizenPreferences } from '@/lib/citizenStorage';
@@ -46,7 +47,7 @@ interface CitizenSafetyTabProps {
   onSelectReport?: (reportId: string) => void;
   rescueState?: RescueStateResponse | null;
   mySosId?: string | null;
-  onSosCreated?: (sosId: string) => void;
+  onSosCreated?: (sosId: string, sosRecord?: RescueSosItem) => void;
   onRefreshRescue?: () => Promise<void> | void;
   selectedArea?: { id: string; name: string; ward: string; lat: number; lng: number };
   userLocation?: { lat: number; lng: number } | null;
@@ -98,9 +99,7 @@ export default function CitizenSafetyTab({
   };
 
   const mySos =
-    (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) ||
-    rescueState?.sosRequests[0] ||
-    null;
+    (mySosId && rescueState?.sosRequests.find((s) => s.id === mySosId)) || null;
 
   const wardOnCallVolunteers = (rescueState?.volunteers ?? []).filter(
     (v) => v.status === 'AVAILABLE'
@@ -108,8 +107,8 @@ export default function CitizenSafetyTab({
 
   const statusSteps = [
     { key: 'STRANDED', label: 'Request Sent' },
-    { key: 'VOLUNTEER_DISPATCHED', label: 'Zone Activated' },
-    { key: 'EN_ROUTE', label: 'Volunteer Confirmed' },
+    { key: 'VOLUNTEER_DISPATCHED', label: 'Unit Dispatched / Assigned' },
+    { key: 'EN_ROUTE', label: 'Rescue En Route' },
     { key: 'RESCUED_SAFE', label: 'Rescued & Safe' },
   ];
   const activeIdx = mySos
@@ -168,9 +167,9 @@ export default function CitizenSafetyTab({
                   immediateNeeds,
                   callbackNote: callbackNote.trim(),
                 });
-                onSosCreated?.(res.sos.id);
+                onSosCreated?.(res.sos.id, res.sos);
                 await onRefreshRescue?.();
-                setSosMsg('Assistance request sent! Live status tracker updated.');
+                setSosMsg(`SOS Reference #${res.sos.id} logged with Emergency Tactical Dispatch.`);
               } catch {
                 setSosMsg('Could not submit request. Please retry or call BMC 1916.');
               } finally {
@@ -184,7 +183,7 @@ export default function CitizenSafetyTab({
                 Request Ward Rescue Assistance
               </h2>
               <p className="text-[11px] text-[var(--fg-secondary)]">
-                Routes directly to Civic Operations &amp; Emergency Volunteer Dispatch.
+                Private personal ticket routed strictly to Emergency Tactical Dispatch (hidden from public citizens).
               </p>
             </div>
 
@@ -363,11 +362,37 @@ export default function CitizenSafetyTab({
                 ))}
               </div>
 
-              {mySos?.assignedVolunteerName ? (
+              {mySos && (
+                <div className="rounded-xl border border-[#2563EB]/30 bg-[#EFF6FF] dark:bg-[#1E3A8A]/35 p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-bold text-[#2563EB] dark:text-[#93C5FD]">
+                      SOS Reference #{mySos.id}
+                    </span>
+                    <span className="rounded-full bg-white/80 dark:bg-slate-900/60 px-2 py-0.5 text-[10px] font-bold uppercase text-[#1E3A8A] dark:text-blue-200">
+                      {mySos.status.replaceAll('_', ' ')}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-ink)]">
+                    Assigned Relief Hub: <strong>BMC Ward {mySos.ward} Tactical Hub</strong>
+                  </div>
+                </div>
+              )}
+
+              {mySos?.status === 'RESCUED_SAFE' ? (
+                <div className="rounded-xl border border-[#059669]/50 bg-[#059669]/15 p-3.5 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-[#065F46] dark:text-emerald-200">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Rescue Confirmed Complete — Marked All Safe</span>
+                  </div>
+                  <div className="text-[11px] text-[#065F46] dark:text-emerald-300">
+                    Field unit ({mySos.assignedVolunteerName || 'Emergency Unit'}) marked your ticket safe.
+                  </div>
+                </div>
+              ) : mySos?.assignedVolunteerName ? (
                 <div className="rounded-xl border border-[#059669]/40 bg-[#059669]/10 p-3.5 space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-[#065F46] dark:text-emerald-200">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Assigned Volunteer Confirmed</span>
+                    <span>NDRF / Fire Brigade Unit Assigned</span>
                   </div>
                   <div className="font-semibold text-[var(--fg-ink)]">
                     {mySos.assignedVolunteerName}
@@ -380,8 +405,8 @@ export default function CitizenSafetyTab({
               ) : (
                 <div className="rounded-xl border border-[var(--fg-border)] bg-[var(--fg-subtle)] p-3 text-[11px] text-[var(--fg-secondary)]">
                   {mySos
-                    ? `Request active for ${mySos.citizenName} (Ward ${mySos.ward}). Waiting for Civic volunteer assignment.`
-                    : 'Submit an assistance request on the left to track live volunteer dispatch.'}
+                    ? `Request #${mySos.id} active for ${mySos.citizenName} (Ward ${mySos.ward}). Waiting for Emergency Tactical Dispatch assignment.`
+                    : 'Submit an assistance request on the left to track live dispatch.'}
                 </div>
               )}
 

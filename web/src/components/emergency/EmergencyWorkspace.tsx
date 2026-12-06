@@ -13,6 +13,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -37,8 +38,12 @@ import type {
 } from '@shared/types';
 import {
   ApiError,
+  assignVolunteerToSos,
   calculateSafeRoute,
+  clearZoneAndBroadcastSafe,
+  createEmergencyZone,
   createIncident,
+  dispatchVolunteersToZone,
   fetchAdminReports,
   fetchExplain,
   fetchHotspots,
@@ -87,7 +92,7 @@ type DispatchTab =
   | 'facilities'
   | 'routes'
   | 'map'
-  | 'activity'
+  | 'rescue'
   | 'volunteers';
 
 const VALID_NEXT: Record<IncidentStatus, Array<Exclude<IncidentStatus, 'new'>>> = {
@@ -122,6 +127,16 @@ export default function EmergencyWorkspace() {
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(null);
   const [rescueState, setRescueState] = useState<RescueStateResponse | null>(null);
+  const [selectedUnitBySos, setSelectedUnitBySos] = useState<Record<string, string>>({});
+  const [zoneForm, setZoneForm] = useState({
+    name: 'Hindmata Staging Zone',
+    ward: 'F/S',
+    centerLat: 19.0076,
+    centerLng: 72.8424,
+    radiusMeters: 800,
+    severity: 'critical' as 'high' | 'critical' | 'moderate',
+    instructions: 'Operational staging zone open; NDRF boat & MFB rescue deployed.',
+  });
   const [newVolForm, setNewVolForm] = useState({ name: '', ward: 'G/N (Dadar)', specialty: 'Water Rescue' });
 
   const [loading, setLoading] = useState(true);
@@ -241,30 +256,39 @@ export default function EmergencyWorkspace() {
       setApiReachable(true);
 
       const q = { offlineMode, includeSimulated: layers.simulated || showVirtualIoT };
-      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes] =
+      const [gridRes, spotsRes, isoRes, incRes, adminRepRes, sensRes, rState] =
         await Promise.all([
-          fetchRiskGrid(q),
-          fetchHotspots(q),
-          fetchMedicalIsolation(q),
-          fetchIncidents(),
-          fetchAdminReports(),
+          fetchRiskGrid(q).catch(() => null),
+          fetchHotspots(q).catch(() => null),
+          fetchMedicalIsolation(q).catch(() => null),
+          fetchIncidents().catch(() => null),
+          fetchAdminReports().catch(() => null),
           fetchSimulatedSensors().catch(() => ({
             sensors: [] as SimulatedSensorReading[],
             simulatedCorrelations: [],
           })),
+          fetchRescueState().catch(() => null),
         ]);
-      setRiskGrid(gridRes);
-      setTelemetry(gridRes.telemetry);
-      setHotspots(spotsRes.hotspots);
-      setIsolation(isoRes);
-      setIncidents(incRes);
-      setReports(adminRepRes.reports);
-      setSensors(sensRes.sensors);
-      void fetchRescueState().then(setRescueState).catch(() => {});
-      if (selectedIncident) {
-        const refreshed = incRes.find((i) => i.id === selectedIncident.id);
-        if (refreshed) setSelectedIncident(refreshed);
+      if (!gridRes && !spotsRes) {
+        setBackendError('Unable to reach emergency operations backend');
+        return;
       }
+      if (gridRes) {
+        setRiskGrid(gridRes);
+        setTelemetry(gridRes.telemetry);
+      }
+      if (spotsRes) setHotspots(spotsRes.hotspots);
+      if (isoRes) setIsolation(isoRes);
+      if (incRes) {
+        setIncidents(incRes);
+        if (selectedIncident) {
+          const refreshed = incRes.find((i) => i.id === selectedIncident.id);
+          if (refreshed) setSelectedIncident(refreshed);
+        }
+      }
+      if (adminRepRes) setReports(adminRepRes.reports);
+      setSensors(sensRes.sensors);
+      if (rState) setRescueState(rState);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setApiReachable(true);
@@ -454,7 +478,12 @@ export default function EmergencyWorkspace() {
     { id: 'facilities', label: 'Facilities', icon: <Hospital className="w-4 h-4" /> },
     { id: 'routes', label: 'Route Analysis', icon: <Navigation className="w-4 h-4" /> },
     { id: 'map', label: 'Situation Map', icon: <MapIcon className="w-4 h-4" /> },
-    { id: 'activity', label: 'Activity Log', icon: <Activity className="w-4 h-4" /> },
+    {
+      id: 'rescue',
+      label: 'Rescue',
+      icon: <ShieldCheck className="w-4 h-4" />,
+      badge: (rescueState?.sosRequests ?? []).filter((s) => s.status !== 'RESCUED_SAFE').length,
+    },
     { id: 'volunteers', label: 'Volunteer Registration', icon: <UserPlus className="w-4 h-4" /> },
   ];
 
@@ -484,8 +513,8 @@ export default function EmergencyWorkspace() {
 
   return (
     <OperatorShell
-      workspaceTitle="Emergency Operations"
-      workspaceSubtitle="Incident Assessment, Hospital Graph Screening & Exposure Analysis"
+      workspaceTitle="Emergency Tactical Dispatch"
+      workspaceSubtitle="NDRF / Fire Brigade / Disaster Management Unit"
       navItems={navItems}
       activeTab={activeTab}
       onSelectTab={(id) => setActiveTab(id as DispatchTab)}
@@ -649,10 +678,10 @@ export default function EmergencyWorkspace() {
                       <h3 className="text-base font-semibold text-[#0C2334]">Recent Activity</h3>
                       <button
                         type="button"
-                        onClick={() => setActiveTab('activity')}
+                        onClick={() => setActiveTab('rescue')}
                         className="text-xs font-semibold text-[#0D9488] hover:text-[#0F766E] hover:underline transition-colors"
                       >
-                        Full log →
+                        Rescue Queue →
                       </button>
                     </div>
                     {auditEntries.slice(0, 4).map((a) => (
@@ -1465,6 +1494,7 @@ export default function EmergencyWorkspace() {
                     isolation={isolation}
                     reports={reports}
                     sensors={sensors}
+                    emergencyZones={rescueState?.emergencyZones ?? []}
                     visibleLayers={layers}
                     pickMode={null}
                     originCoord={null}
@@ -1494,69 +1524,342 @@ export default function EmergencyWorkspace() {
             </div>
           )}
 
-          {/* 6. ACTIVITY LOG */}
-          {activeTab === 'activity' && (
-            <div className="space-y-4">
-              <SectionHeader
-                title="Immutable Operator Activity Log"
-                subtitle="Read-only audit stream of incident transitions, report verifications, and operational notes."
-              />
-              {auditEntries.length === 0 ? (
-                <EmptyState
-                  title="No activity logged yet"
-                  description="Operator actions and transitions will be recorded chronologically here."
+          {/* 6. TACTICAL RESCUE DISPATCH */}
+          {activeTab === 'rescue' && (() => {
+            const zones = rescueState?.emergencyZones ?? [];
+            const activeZones = zones.filter((z) => z.status === 'ACTIVE');
+            const sosList = rescueState?.sosRequests ?? [];
+            const availableUnits = (rescueState?.volunteers ?? []).filter((v) => v.status === 'AVAILABLE');
+            const unitsDeployed = (rescueState?.volunteers ?? []).filter((v) => v.status === 'ASSIGNED').length;
+            const rescuedSafe = sosList.filter((s) => s.status === 'RESCUED_SAFE').length;
+            const activeZoneIds = new Set(activeZones.map((z) => z.id));
+            const sortedSos = [...sosList].sort((a, b) => {
+              const aInActive = a.zoneId && activeZoneIds.has(a.zoneId) ? 1 : 0;
+              const bInActive = b.zoneId && activeZoneIds.has(b.zoneId) ? 1 : 0;
+              if (aInActive !== bInActive) return bInActive - aInActive;
+              if (a.needsMedical !== b.needsMedical) return a.needsMedical ? -1 : 1;
+              return (b.waterDepthCm || 0) - (a.waterDepthCm || 0);
+            });
+
+            return (
+              <div className="space-y-5">
+                <SectionHeader
+                  title="Emergency Tactical Rescue Dispatch"
+                  subtitle="Declare operational staging zones, triage incoming SOS tickets by active Danger Zone, assign NDRF/Fire Brigade units, and execute field rescuer status transitions."
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => void fetchRescueState().then(setRescueState).catch(() => {})}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE4E9] bg-white px-3 py-1.5 text-xs font-semibold text-[#102A43] hover:bg-slate-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh Queue</span>
+                    </button>
+                  }
                 />
-              ) : (
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(12,35,52,0.05)] overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] uppercase">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">Timestamp</th>
-                        <th className="px-4 py-3 font-semibold">Action</th>
-                        <th className="px-4 py-3 font-semibold">Actor</th>
-                        <th className="px-4 py-3 font-semibold">Entity ID</th>
-                        <th className="px-4 py-3 font-semibold">Audit Notes</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
-                      {auditEntries.map((entry) => {
-                        const actionLabel = humanizeInternalKey(entry.action);
-                        const pillClass =
-                          entry.action === 'operator_login_succeeded'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : entry.action === 'operator_logout'
-                            ? 'bg-slate-100 text-slate-700 border-slate-200'
-                            : entry.action === 'simulated_sensor_ingest'
-                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                            : 'bg-teal-50 text-teal-700 border-teal-200';
-                        return (
-                          <tr key={entry.id} className="hover:bg-[#F8FAFC] transition-colors">
-                            <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap text-[#64748B]">
-                              {formatRelativeIstTime(entry.createdAt)}
-                            </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <span
-                                className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}
-                              >
-                                {actionLabel}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-[#334155] font-medium whitespace-nowrap">
-                              {humanizeInternalKey(entry.operatorRole)}
-                            </td>
-                            <td className="px-4 py-3 font-mono text-[#0D9488] whitespace-nowrap">
-                              {entry.targetId ? humanizeInternalKey(entry.targetId) : '—'}
-                            </td>
-                            <td className="px-4 py-3 text-[#0C2334]">{entry.notes || '—'}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <MetricCard
+                    label="Active Zones"
+                    value={`${activeZones.length}`}
+                    subtext="Synchronized danger/staging sectors"
+                    tone="coral"
+                  />
+                  <MetricCard
+                    label="Inbound SOS Queue"
+                    value={`${sosList.filter((s) => s.status !== 'RESCUED_SAFE').length}`}
+                    subtext={`${sosList.length} total tickets logged`}
+                    tone="amber"
+                  />
+                  <MetricCard
+                    label="Units Deployed"
+                    value={`${unitsDeployed}`}
+                    subtext={`${availableUnits.length} standby units ready`}
+                    tone="teal"
+                  />
+                  <MetricCard
+                    label="Citizens Rescued Safe"
+                    value={`${rescuedSafe}`}
+                    subtext="Confirmed by field units"
+                    tone="teal"
+                  />
                 </div>
-              )}
-            </div>
-          )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* Left: Incoming SOS Triage Queue */}
+                  <div className="lg:col-span-7 space-y-3">
+                    <h3 className="text-sm font-bold text-[#102A43]">
+                      Incoming SOS Triage Queue (Prioritized by Active Danger Zone)
+                    </h3>
+                    {sortedSos.length === 0 ? (
+                      <EmptyState
+                        title="No inbound SOS tickets"
+                        description="Resident SOS tickets submitted from Citizen Portal appear here immediately for tactical dispatch."
+                      />
+                    ) : (
+                      sortedSos.map((sos) => {
+                        const zoneMatch = zones.find((z) => z.id === sos.zoneId);
+                        const isDeepWater =
+                          (sos.waterDepthCm ?? 0) >= 60 ||
+                          (sos.hazardSeverity || '').toLowerCase().includes('waist');
+                        const isElderly =
+                          (sos.note || '').toLowerCase().includes('elder') ||
+                          (sos.immediateNeeds || []).some((n) => n.toLowerCase().includes('senior'));
+                        const defaultUnitId =
+                          selectedUnitBySos[sos.id] || availableUnits[0]?.id || '';
+
+                        return (
+                          <div
+                            key={sos.id}
+                            className={`rounded-2xl border bg-white p-4 space-y-2.5 text-xs shadow-sm ${
+                              zoneMatch?.status === 'ACTIVE'
+                                ? 'border-rose-300 ring-1 ring-rose-500/20'
+                                : 'border-[#DCE4E9]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-sm text-[#102A43]">
+                                  {sos.citizenName}
+                                </span>
+                                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                  #{sos.id}
+                                </span>
+                                <span className="text-[#475569] font-semibold">Ward {sos.ward}</span>
+                                {zoneMatch && (
+                                  <span className="rounded-full bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 text-[10px] font-bold">
+                                    Zone: {zoneMatch.name}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                  sos.status === 'RESCUED_SAFE'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : sos.status === 'EN_ROUTE'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : sos.status === 'VOLUNTEER_DISPATCHED'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {sos.status.replaceAll('_', ' ')}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {isElderly && (
+                                <span className="rounded-full bg-purple-100 text-purple-800 px-2 py-0.5 text-[10px] font-bold">
+                                  ELDERLY PRIORITY
+                                </span>
+                              )}
+                              {sos.needsMedical && (
+                                <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
+                                  MEDICAL
+                                </span>
+                              )}
+                              {isDeepWater && (
+                                <span className="rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[10px] font-bold">
+                                  DEEP WATER ({Math.round(sos.waterDepthCm)} cm)
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="text-[#334155]">
+                              {sos.peopleCount} person(s) · {sos.hazardSeverity || `${sos.waterDepthCm} cm`}
+                              {sos.landmark ? ` · Near ${sos.landmark}` : ''} ·{' '}
+                              <span className="font-mono text-[11px]">
+                                {sos.lat.toFixed(4)}, {sos.lng.toFixed(4)}
+                              </span>
+                            </div>
+                            {(sos.note || sos.callbackNote) && (
+                              <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1.5 text-[#475569]">
+                                {sos.note && <div>Notes: {sos.note}</div>}
+                                {sos.callbackNote && <div>Contact Note: {sos.callbackNote}</div>}
+                              </div>
+                            )}
+
+                            {/* One-Click Tactical Unit Dispatch */}
+                            {sos.status !== 'RESCUED_SAFE' && (
+                              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+                                <select
+                                  value={defaultUnitId}
+                                  onChange={(e) =>
+                                    setSelectedUnitBySos((prev) => ({ ...prev, [sos.id]: e.target.value }))
+                                  }
+                                  className="flex-1 min-w-[200px] rounded-lg border border-[#DCE4E9] bg-white px-2.5 py-1.5 text-xs font-medium"
+                                >
+                                  {availableUnits.length === 0 ? (
+                                    <option value="">All units currently deployed</option>
+                                  ) : (
+                                    availableUnits.map((u) => (
+                                      <option key={u.id} value={u.id}>
+                                        {u.name} ({u.ward})
+                                      </option>
+                                    ))
+                                  )}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={!defaultUnitId}
+                                  onClick={async () => {
+                                    await assignVolunteerToSos(sos.id, defaultUnitId);
+                                    const next = await fetchRescueState();
+                                    setRescueState(next);
+                                    setToast({
+                                      msg: `Tactical unit dispatched to SOS #${sos.id}.`,
+                                      tone: 'success',
+                                    });
+                                  }}
+                                  className="rounded-lg bg-[#2563EB] hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                                >
+                                  {sos.assignedVolunteerName ? 'Reassign Unit' : 'Dispatch Unit'}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Inline Field Rescuer Execution Lifecycle Toggle */}
+                            {(sos.assignedVolunteerName || sos.status !== 'STRANDED') && (
+                              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-[11px]">
+                                  <span className="font-bold text-[#102A43]">Field Rescuer Update:</span>{' '}
+                                  <span className="text-[#475569]">
+                                    {sos.assignedVolunteerName || 'Assigned Unit'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {sos.status !== 'EN_ROUTE' && sos.status !== 'RESCUED_SAFE' && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await updateSosRescueStatus(sos.id, 'EN_ROUTE');
+                                        const next = await fetchRescueState();
+                                        setRescueState(next);
+                                        setToast({ msg: `Unit marked En Route for #${sos.id}.`, tone: 'info' });
+                                      }}
+                                      className="rounded-lg bg-[#0C2334] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                    >
+                                      Mark Unit En Route
+                                    </button>
+                                  )}
+                                  {sos.status !== 'RESCUED_SAFE' && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await updateSosRescueStatus(sos.id, 'RESCUED_SAFE');
+                                        const next = await fetchRescueState();
+                                        setRescueState(next);
+                                        setToast({
+                                          msg: `Ticket #${sos.id} marked Rescued & Safe! Citizen notified.`,
+                                          tone: 'success',
+                                        });
+                                      }}
+                                      className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                                    >
+                                      Mark Rescued &amp; Safe
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Right: Operational Staging Zone Control */}
+                  <div className="lg:col-span-5 space-y-4">
+                    <div className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-3 text-xs">
+                      <h3 className="text-sm font-bold text-[#102A43]">
+                        Declare Operational Staging Zone
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={zoneForm.name}
+                          onChange={(e) => setZoneForm((f) => ({ ...f, name: e.target.value }))}
+                          placeholder="Staging Zone Name"
+                          className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                        />
+                        <input
+                          type="text"
+                          value={zoneForm.ward}
+                          onChange={(e) => setZoneForm((f) => ({ ...f, ward: e.target.value }))}
+                          placeholder="Ward (e.g. F/S)"
+                          className="rounded-lg border border-[#DCE4E9] px-3 py-2"
+                        />
+                      </div>
+                      <MotionButton
+                        size="sm"
+                        variant="primary"
+                        onClick={async () => {
+                          await createEmergencyZone({ ...zoneForm, source: 'emergency' });
+                          const next = await fetchRescueState();
+                          setRescueState(next);
+                          setToast({ msg: 'Operational staging zone declared.', tone: 'success' });
+                        }}
+                      >
+                        Activate Staging Zone
+                      </MotionButton>
+                    </div>
+
+                    {zones.map((zone) => (
+                      <div key={zone.id} className="rounded-2xl border border-[#DCE4E9] bg-white p-4 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-sm text-[#102A43]">{zone.name}</div>
+                            <div className="text-[#64748B]">
+                              Ward {zone.ward} · {zone.rescuedCitizensCount}/{zone.strandedCitizensCount} rescued
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              zone.status === 'CLEARED_SAFE'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {zone.status}
+                          </span>
+                        </div>
+                        {zone.status === 'ACTIVE' && (
+                          <div className="flex flex-wrap gap-2">
+                            {availableUnits[0] && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await dispatchVolunteersToZone(zone.id, [availableUnits[0].id]);
+                                  const next = await fetchRescueState();
+                                  setRescueState(next);
+                                  setToast({ msg: `${availableUnits[0].name} dispatched to ${zone.name}.`, tone: 'success' });
+                                }}
+                                className="rounded-lg bg-[#0C2334] px-3 py-1.5 font-semibold text-white"
+                              >
+                                Dispatch {availableUnits[0].name}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await clearZoneAndBroadcastSafe(zone.id);
+                                const next = await fetchRescueState();
+                                setRescueState(next);
+                                setToast({ msg: 'Zone cleared & All-Safe broadcast sent.', tone: 'success' });
+                              }}
+                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white"
+                            >
+                              Clear Zone &amp; All-Safe
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 7. VOLUNTEER REGISTRATION */}
           {activeTab === 'volunteers' && (

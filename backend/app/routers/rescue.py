@@ -8,12 +8,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.services.automation import outbox_store
-from app.services.security import require_operator
+from app.services.security import (
+    OPERATOR_COOKIE_NAME,
+    require_emergency_operator,
+    require_operator,
+    verify_operator_session_token,
+    verify_operator_token,
+)
 
 
 def _safe_enqueue_rescue_event(event_type: str, entity_type: str, entity_id: str, payload: dict[str, Any]) -> None:
@@ -51,6 +57,33 @@ def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 def _default_volunteers() -> list[dict[str, Any]]:
     return [
         {
+            "id": "unit-ndrf-boat-02",
+            "name": "NDRF Motorised Boat Unit 02",
+            "ward": "F/S (Hindmata / Dadar)",
+            "specialty": "NDRF Motorised Water Rescue",
+            "phone": "",
+            "status": "AVAILABLE",
+            "assignedZoneId": None,
+        },
+        {
+            "id": "unit-mfb-water-01",
+            "name": "Mumbai Fire Brigade Water Rescue",
+            "ward": "Greater Mumbai",
+            "specialty": "MFB Flood & Rope Extraction",
+            "phone": "",
+            "status": "AVAILABLE",
+            "assignedZoneId": None,
+        },
+        {
+            "id": "unit-ward-qrt-01",
+            "name": "Ward Quick Response Team",
+            "ward": "L / H/W / K/W",
+            "specialty": "Rapid Ward Evacuation & Relief",
+            "phone": "",
+            "status": "AVAILABLE",
+            "assignedZoneId": None,
+        },
+        {
             "id": "vol-dadar-1",
             "name": "Aarav Kulkarni",
             "ward": "G/N (Dadar)",
@@ -80,6 +113,15 @@ def _default_volunteers() -> list[dict[str, Any]]:
     ]
 
 
+def _ensure_tactical_units(vols: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    existing_ids = {v.get("id") for v in vols}
+    merged = list(vols)
+    for unit in _default_volunteers()[:3]:
+        if unit["id"] not in existing_ids:
+            merged.insert(0, unit)
+    return merged
+
+
 def _load_initial_state() -> dict[str, Any]:
     if _STATE_FILE.exists():
         try:
@@ -88,7 +130,7 @@ def _load_initial_state() -> dict[str, Any]:
                 return {
                     "sosRequests": raw.get("sosRequests") or [],
                     "emergencyZones": raw.get("emergencyZones") or [],
-                    "volunteers": raw.get("volunteers") or _default_volunteers(),
+                    "volunteers": _ensure_tactical_units(raw.get("volunteers") or _default_volunteers()),
                     "allSafeBroadcasts": raw.get("allSafeBroadcasts") or [],
                 }
         except Exception:
@@ -149,6 +191,8 @@ class CreateZoneBody(BaseModel):
     radiusMeters: int = Field(default=800, ge=100, le=5000)
     severity: Literal["high", "critical", "moderate"] = "critical"
     instructions: str = Field(default="Move to higher ground; rescue team dispatched.", max_length=400)
+    depthCm: float | None = Field(default=None, ge=0.0, le=500.0)
+    source: str = Field(default="civic", max_length=60)
 
 
 class DispatchVolunteersBody(BaseModel):
@@ -170,14 +214,89 @@ class RegisterVolunteerBody(BaseModel):
     phone: str = Field(default="", max_length=32)
 
 
+def _compute_tactical_summary() -> dict[str, Any]:
+    active_zones = [z for z in _STATE["emergencyZones"] if z.get("status") == "ACTIVE"]
+    cleared_zones = [z for z in _STATE["emergencyZones"] if z.get("status") == "CLEARED_SAFE"]
+    sos_list = _STATE["sosRequests"]
+    inbound_by_ward: dict[str, int] = {}
+    pending_count = 0
+    rescued_safe_count = 0
+    for s in sos_list:
+        w = str(s.get("ward") or "Unknown")
+        inbound_by_ward[w] = inbound_by_ward.get(w, 0) + 1
+        if s.get("status") == "RESCUED_SAFE":
+            rescued_safe_count += 1
+        else:
+            pending_count += 1
+    units_deployed = sum(1 for v in _STATE["volunteers"] if v.get("status") == "ASSIGNED")
+    return {
+        "activeZonesCount": len(active_zones),
+        "clearedZonesCount": len(cleared_zones),
+        "totalInboundSos": len(sos_list),
+        "pendingSosCount": pending_count,
+        "unitsDeployedCount": units_deployed,
+        "rescuedSafeCount": rescued_safe_count,
+        "inboundByWard": inbound_by_ward,
+    }
+
+
+def _is_authenticated_operator(
+    fg_operator_session: str | None,
+    authorization: str | None,
+    x_operator_token: str | None,
+) -> bool:
+    if fg_operator_session and verify_operator_session_token(fg_operator_session) is not None:
+        return True
+    tok = (x_operator_token or "").strip()
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization[7:].strip()
+    if tok and (verify_operator_token(tok, "civic") or verify_operator_token(tok, "emergency")):
+        return True
+    return False
+
+
 @router.get("/state")
-async def get_rescue_state() -> dict[str, Any]:
+async def get_rescue_state(
+    ticket_id: str | None = Query(default=None),
+    fg_operator_session: str | None = Cookie(default=None, alias=OPERATOR_COOKIE_NAME),
+    authorization: str | None = Header(default=None),
+    x_operator_token: str | None = Header(default=None, alias="X-Operator-Token"),
+) -> dict[str, Any]:
     with _LOCK:
+        is_op = _is_authenticated_operator(fg_operator_session, authorization, x_operator_token)
+        summary = _compute_tactical_summary()
+        if is_op:
+            return {
+                "sosRequests": list(_STATE["sosRequests"]),
+                "emergencyZones": list(_STATE["emergencyZones"]),
+                "volunteers": list(_STATE["volunteers"]),
+                "allSafeBroadcasts": list(_STATE["allSafeBroadcasts"]),
+                "tacticalSummary": summary,
+            }
+        allowed_ids = {
+            tid.strip()
+            for tid in (ticket_id or "").split(",")
+            if tid.strip()
+        }
+        scoped_sos = [s for s in _STATE["sosRequests"] if s.get("id") in allowed_ids] if allowed_ids else []
+        public_vols = [
+            {
+                "id": v["id"],
+                "name": v["name"],
+                "ward": v["ward"],
+                "specialty": v["specialty"],
+                "phone": "",
+                "status": v["status"],
+                "assignedZoneId": v.get("assignedZoneId"),
+            }
+            for v in _STATE["volunteers"]
+        ]
         return {
-            "sosRequests": list(_STATE["sosRequests"]),
+            "sosRequests": scoped_sos,
             "emergencyZones": list(_STATE["emergencyZones"]),
-            "volunteers": list(_STATE["volunteers"]),
+            "volunteers": public_vols,
             "allSafeBroadcasts": list(_STATE["allSafeBroadcasts"]),
+            "tacticalSummary": summary,
         }
 
 
@@ -265,6 +384,8 @@ async def create_emergency_zone(body: CreateZoneBody) -> dict[str, Any]:
             "radiusMeters": body.radiusMeters,
             "severity": body.severity,
             "instructions": body.instructions.strip(),
+            "depthCm": body.depthCm,
+            "source": body.source.strip(),
             "status": "ACTIVE",
             "assignedVolunteerIds": [],
             "strandedCitizensCount": 0,
@@ -284,7 +405,7 @@ async def create_emergency_zone(body: CreateZoneBody) -> dict[str, Any]:
         return {"zone": zone}
 
 
-@router.post("/zones/{zone_id}/dispatch", dependencies=[Depends(require_operator)])
+@router.post("/zones/{zone_id}/dispatch", dependencies=[Depends(require_emergency_operator)])
 async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody) -> dict[str, Any]:
     with _LOCK:
         zone = next((z for z in _STATE["emergencyZones"] if z["id"] == zone_id), None)
@@ -327,7 +448,7 @@ async def dispatch_volunteers_to_zone(zone_id: str, body: DispatchVolunteersBody
         return {"zone": zone}
 
 
-@router.post("/sos/{sos_id}/assign", dependencies=[Depends(require_operator)])
+@router.post("/sos/{sos_id}/assign", dependencies=[Depends(require_emergency_operator)])
 async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dict[str, Any]:
     with _LOCK:
         sos = next((s for s in _STATE["sosRequests"] if s["id"] == sos_id), None)
@@ -360,7 +481,7 @@ async def assign_volunteer_to_sos(sos_id: str, body: AssignVolunteerBody) -> dic
         return {"sos": sos, "volunteer": vol}
 
 
-@router.patch("/sos/{sos_id}/status", dependencies=[Depends(require_operator)])
+@router.patch("/sos/{sos_id}/status", dependencies=[Depends(require_emergency_operator)])
 async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> dict[str, Any]:
     with _LOCK:
         sos = next((s for s in _STATE["sosRequests"] if s["id"] == sos_id), None)
@@ -372,23 +493,47 @@ async def update_sos_rescue_status(sos_id: str, body: UpdateSosStatusBody) -> di
             sos["assignedVolunteerStatus"] = "EN_ROUTE"
         elif body.status == "RESCUED_SAFE":
             sos["assignedVolunteerStatus"] = "RESCUED_SAFE"
+            vid = sos.get("assignedVolunteerId")
+            if vid:
+                still_busy = any(
+                    other["id"] != sos_id
+                    and other.get("assignedVolunteerId") == vid
+                    and other.get("status") != "RESCUED_SAFE"
+                    for other in _STATE["sosRequests"]
+                )
+                if not still_busy:
+                    for v in _STATE["volunteers"]:
+                        if v["id"] == vid:
+                            v["status"] = "AVAILABLE"
+                            v["assignedZoneId"] = None
         zid = sos.get("zoneId")
         if zid:
             zone = next((z for z in _STATE["emergencyZones"] if z["id"] == zid), None)
             if zone:
                 _recalculate_zone_counts(zone)
         _persist_state()
-        _safe_enqueue_rescue_event(
-            "rescue.sos_created",
-            "sos",
-            sos["id"],
-            {
-                "ward": sos["ward"],
-                "landmark": sos["landmark"],
-                "hazardSeverity": sos["hazardSeverity"],
-                "peopleCount": sos["peopleCount"],
-            },
-        )
+        if body.status == "RESCUED_SAFE":
+            _safe_enqueue_rescue_event(
+                "rescue.all_safe_broadcast",
+                "sos",
+                sos["id"],
+                {
+                    "ward": sos["ward"],
+                    "zoneName": f"SOS {sos['id']}",
+                    "message": f"Citizen SOS {sos['id']} in Ward {sos['ward']} marked Rescued & Safe.",
+                },
+            )
+        elif body.status == "EN_ROUTE":
+            _safe_enqueue_rescue_event(
+                "rescue.volunteer_assigned",
+                "sos",
+                sos["id"],
+                {
+                    "ward": sos["ward"],
+                    "volunteerName": sos.get("assignedVolunteerName") or "Emergency Rescue Unit",
+                    "specialty": sos.get("assignedVolunteerSpecialty") or "Field Response",
+                },
+            )
         return {"sos": sos}
 
 

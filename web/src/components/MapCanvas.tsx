@@ -15,6 +15,7 @@ import type {
   SimulatedSensorReading,
   UserRole,
 } from '@shared/types';
+import type { RescueZoneItem } from '@/lib/api';
 
 const DARK_STYLE =
   process.env.NEXT_PUBLIC_MAP_STYLE_DARK ||
@@ -66,6 +67,8 @@ interface MapCanvasProps {
   initialCenter?: { lat: number; lng: number; zoom?: number };
   onLocateMe?: () => void;
   showQuickControls?: boolean;
+  emergencyZones?: RescueZoneItem[];
+  highlightedSensor?: { lat: number; lng: number; name: string; depthCm: number; ward?: string } | null;
   pumpMarkers?: Array<{
     lat?: number;
     lon?: number;
@@ -111,6 +114,8 @@ export default function MapCanvas({
   initialCenter,
   onLocateMe,
   showQuickControls = true,
+  emergencyZones = [],
+  highlightedSensor = null,
   pumpMarkers = [],
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -139,6 +144,8 @@ export default function MapCanvas({
     userLocation,
     selectedEdgeId,
     layersCfg,
+    emergencyZones,
+    highlightedSensor,
   });
   latestDataRef.current = {
     riskGrid,
@@ -154,6 +161,8 @@ export default function MapCanvas({
     userLocation,
     selectedEdgeId,
     layersCfg,
+    emergencyZones,
+    highlightedSensor,
   };
 
   const syncMapSourcesAndLayers = (map: maplibregl.Map) => {
@@ -355,6 +364,61 @@ export default function MapCanvas({
       });
     } else {
       (map.getSource('isolation-zones') as maplibregl.GeoJSONSource).setData(isoGeoJson);
+    }
+
+    // 2b. Synchronized Civic/Emergency Danger Zones across all panels
+    const dzFeatures: GeoJSON.Feature[] = (d.emergencyZones || []).map((z) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [makeCirclePolygon(z.centerLat, z.centerLng, z.radiusMeters || 800)],
+      },
+      properties: {
+        status: z.status,
+        severity: z.severity,
+        name: z.name,
+        ward: z.ward,
+        depthCm: z.depthCm ?? 0,
+      },
+    }));
+    const dzGeoJson: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: dzFeatures };
+    if (!map.getSource('danger-zones')) {
+      map.addSource('danger-zones', { type: 'geojson', data: dzGeoJson });
+      map.addLayer({
+        id: 'danger-zones-fill',
+        type: 'fill',
+        source: 'danger-zones',
+        paint: {
+          'fill-color': [
+            'case',
+            ['==', ['get', 'status'], 'CLEARED_SAFE'],
+            '#059669',
+            ['==', ['get', 'severity'], 'critical'],
+            '#E11D48',
+            '#F59E0B',
+          ],
+          'fill-opacity': ['case', ['==', ['get', 'status'], 'CLEARED_SAFE'], 0.08, 0.22],
+        },
+      });
+      map.addLayer({
+        id: 'danger-zones-outline',
+        type: 'line',
+        source: 'danger-zones',
+        paint: {
+          'line-color': [
+            'case',
+            ['==', ['get', 'status'], 'CLEARED_SAFE'],
+            '#059669',
+            ['==', ['get', 'severity'], 'critical'],
+            '#BE123C',
+            '#D97706',
+          ],
+          'line-width': 2.5,
+          'line-opacity': 0.9,
+        },
+      });
+    } else {
+      (map.getSource('danger-zones') as maplibregl.GeoJSONSource).setData(dzGeoJson);
     }
 
     // 3. Fastest candidate route (muted navy dashed)
@@ -571,6 +635,28 @@ export default function MapCanvas({
       });
     }
 
+    if (d.highlightedSensor) {
+      const hs = d.highlightedSensor;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `Active Sensor Surge: ${hs.name} (${Math.round(hs.depthCm)} cm)`;
+      el.innerHTML = `
+        <div class="relative flex items-center justify-center">
+          <span class="animate-ping absolute inline-flex h-10 w-10 rounded-full bg-rose-500 opacity-60"></span>
+          <span class="relative px-2 py-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold border-2 border-white shadow-lg">
+            SURGE ${Math.round(hs.depthCm)}cm
+          </span>
+        </div>
+      `;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onMapClickRef.current(hs.lat, hs.lng);
+      });
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([hs.lng, hs.lat]).addTo(map)
+      );
+    }
+
     if (d.userLocation) {
       const el = document.createElement('div');
       el.title = 'Your granted device location';
@@ -694,6 +780,8 @@ export default function MapCanvas({
     layersCfg.facilities,
     layersCfg.routes,
     layersCfg.simulated,
+    emergencyZones,
+    highlightedSensor,
   ]);
 
   useEffect(() => {
